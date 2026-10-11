@@ -1,0 +1,117 @@
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { api } from '../lib/api';
+import type { AllData, CollectionName, Settings } from '../types';
+
+export interface StoreApi {
+  data: AllData;
+  settings: Settings;
+  ready: boolean;
+  savedAt: Date | null;
+  create: (c: CollectionName, item: Record<string, unknown>) => Promise<any>;
+  update: (c: CollectionName, id: string, patch: Record<string, unknown>) => Promise<any>;
+  remove: (c: CollectionName, id: string) => Promise<void>;
+  updateSettings: (patch: Partial<Settings>) => Promise<void>;
+  reload: () => Promise<void>;
+}
+
+const EMPTY_DATA: AllData = {
+  tasks: [],
+  memos: [],
+  ideas: [],
+  contentItems: [],
+  publishStats: [],
+  projects: [],
+  projectTasks: [],
+  devLogs: [],
+  clients: [],
+  followUps: [],
+  commLogs: [],
+  timeEntries: [],
+  workoutLogs: [],
+  weightLogs: [],
+  mealDays: [],
+  gameItems: [],
+  playLogs: [],
+};
+
+const DEFAULT_SETTINGS: Settings = {
+  theme: 'light',
+  platforms: ['小红书', '抖音', 'B站', '公众号', '其他'],
+  weeklyPlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
+  waterGoal: 8,
+};
+
+const StoreContext = createContext<StoreApi | null>(null);
+
+export function StoreProvider({ children }: { children: ReactNode }) {
+  const [data, setData] = useState<AllData>(EMPTY_DATA);
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [ready, setReady] = useState(false);
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
+
+  const reload = useCallback(async () => {
+    const r = await api.all();
+    setData(r.data);
+    setSettings(r.settings);
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
+    reload().catch((e) => console.error('加载数据失败：', e));
+  }, [reload]);
+
+  const create = useCallback(async (c: CollectionName, item: Record<string, unknown>) => {
+    const created = await api.create(c, item);
+    setData((prev) => ({ ...prev, [c]: [...(prev[c] as unknown[]), created] }) as AllData);
+    setSavedAt(new Date());
+    return created;
+  }, []);
+
+  const update = useCallback(async (c: CollectionName, id: string, patch: Record<string, unknown>) => {
+    const updated = await api.update(c, id, patch);
+    setData(
+      (prev) =>
+        ({
+          ...prev,
+          [c]: (prev[c] as any[]).map((x) => (x.id === id ? updated : x)),
+        }) as AllData,
+    );
+    setSavedAt(new Date());
+    return updated;
+  }, []);
+
+  const remove = useCallback(async (c: CollectionName, id: string) => {
+    await api.remove(c, id);
+    setData((prev) => ({ ...prev, [c]: (prev[c] as any[]).filter((x) => x.id !== id) }) as AllData);
+    setSavedAt(new Date());
+  }, []);
+
+  const updateSettings = useCallback(async (patch: Partial<Settings>) => {
+    const s = await api.settings(patch);
+    setSettings(s);
+    setSavedAt(new Date());
+  }, []);
+
+  useEffect(() => {
+    const apply = () => {
+      const dark =
+        settings.theme === 'dark' ||
+        (settings.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    };
+    apply();
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [settings.theme]);
+
+  const value: StoreApi = { data, settings, ready, savedAt, create, update, remove, updateSettings, reload };
+  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
+}
+
+export function useStore(): StoreApi {
+  const ctx = useContext(StoreContext);
+  if (!ctx) throw new Error('useStore 必须在 StoreProvider 内使用');
+  return ctx;
+}

@@ -1,0 +1,20 @@
+{
+  "name": "long-app-server",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server/server.js",
+    "build:web": "npm --prefix web run build",
+    "e2e:serve": "npm run build:web && node server/server.js",
+    "test:server": "node --test",
+    "test:e2e": "playwright test",
+    "test": "npm run test:server && npm run test:e2e"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.0"
+  }
+}
