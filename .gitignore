@@ -6,3 +6,6 @@ data/
 .shots/
 test-results/
 playwright-report/
+
+# QQ 机器人密钥（本地保存，不进仓库）
+app/tools/qqbot/config.json

@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  answerFor,
+  clip,
+  validateConfig,
+  parseEvent,
+  replyPath,
+  INTENTS,
+  HELP_TEXT,
+} from '../tools/qqbot/bridge.mjs';
+
+const pad = (n) => String(n).padStart(2, '0');
+const ds = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const addDay = (n) => {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  return ds(d);
+};
+
+test('机器人问答：今天/日报 返回简报', () => {
+  const data = { briefing: '🌸 工作台日报 · 测试' };
+  assert.equal(answerFor('今天', data), '🌸 工作台日报 · 测试');
+  assert.equal(answerFor('日报', data), '🌸 工作台日报 · 测试');
+  assert.equal(answerFor('<@!12345678> 今天', data), '🌸 工作台日报 · 测试'); // @标记会被去掉
+  assert.equal(answerFor('<@!12345678> 今天呀', data), '🌸 工作台日报 · 测试'); // 宽容匹配：带语气词也认
+});
+
+test('机器人问答：明天 → 只列明天截止的作业', () => {
+  const tmr = addDay(1);
+  const data = {
+    briefing: '',
+    studyItems: [
+      { title: '实验报告', course: '物理', due: tmr, done: false },
+      { title: '后天的事', due: addDay(2), done: false },
+      { title: '已完成的', due: tmr, done: true },
+    ],
+  };
+  const r = answerFor('明天', data);
+  assert.ok(r.includes('实验报告（物理）'));
+  assert.ok(!r.includes('后天的事'));
+  assert.ok(!r.includes('已完成的'));
+  assert.equal(answerFor('明天', { briefing: '', studyItems: [] }), '明天没有截止的作业，轻松一点 🌸');
+});
+
+test('机器人问答：作业 → 按截止时间升序列未完成项', () => {
+  const data = {
+    briefing: '',
+    studyItems: [
+      { title: '乙作业', due: addDay(3), done: false },
+      { title: '甲作业', course: '高数', due: addDay(1), done: false },
+      { title: '无日期的', due: '', done: false },
+      { title: '做完的', due: addDay(1), done: true },
+    ],
+  };
+  const r = answerFor('作业', data);
+  const iA = r.indexOf('甲作业');
+  const iB = r.indexOf('乙作业');
+  const iN = r.indexOf('无日期的');
+  assert.ok(iA > 0 && iB > iA && iN > iB, '顺序应为：有日期的在前（按截止升序）、无日期的在后');
+  assert.ok(!r.includes('做完的'));
+  assert.equal(answerFor('学习', { briefing: '', studyItems: [] }), '学习任务都清完啦 🎉');
+});
+
+test('机器人问答：任务 → 只列今天未完成', () => {
+  const today = ds(new Date());
+  const data = {
+    briefing: '',
+    tasks: [
+      { title: '今天要交的方案', date: today, done: false },
+      { title: '明天的事', date: addDay(1), done: false },
+      { title: '今天做完的', date: today, done: true },
+    ],
+  };
+  const r = answerFor('任务', data);
+  assert.ok(r.includes('今天要交的方案'));
+  assert.ok(!r.includes('明天的事'));
+  assert.ok(!r.includes('今天做完的'));
+  assert.equal(answerFor('待办', { briefing: '', tasks: [] }), '今天没有待办任务，享受一天吧 🌸');
+});
+
+test('机器人问答：看不懂的话给出帮助', () => {
+  assert.equal(answerFor('你好呀', { briefing: 'x' }), HELP_TEXT);
+  assert.equal(answerFor('', {}), HELP_TEXT);
+  assert.ok(HELP_TEXT.includes('今天'));
+});
+
+test('回复太长会截断', () => {
+  const long = 'a'.repeat(2000);
+  const c = clip(long);
+  assert.ok(c.length <= 900);
+  assert.ok(c.includes('太长啦'));
+  assert.equal(clip('短内容'), '短内容');
+});
+
+test('配置校验：缺 AppID 和密钥都报出来；填好就没问题', () => {
+  const p1 = validateConfig({ appId: '', secret: '', token: '' });
+  assert.equal(p1.length, 2);
+  assert.ok(p1[0].includes('appId'));
+  assert.ok(p1[1].includes('secret'));
+  assert.equal(validateConfig({ appId: '102345678', secret: 'abc1234567890' }).length, 0);
+  assert.equal(validateConfig({ appId: '102345678', token: 'abc1234567890' }).length, 0);
+  assert.equal(validateConfig({ appId: 'abc', secret: 'abc1234567890' }).length, 1);
+});
+
+test('事件解析与回复路径：群/单聊/频道/频道私信', () => {
+  const g = parseEvent('GROUP_AT_MESSAGE_CREATE', { group_openid: 'G1', content: '<@!1> 今天', id: 'M1' });
+  assert.deepEqual(g, { kind: 'group', target: 'G1', text: '<@!1> 今天', msgId: 'M1' });
+  assert.equal(replyPath(g), '/v2/groups/G1/messages');
+
+  const c = parseEvent('C2C_MESSAGE_CREATE', { author: { user_openid: 'U1' }, content: '今天', id: 'M2' });
+  assert.equal(c.kind, 'c2c');
+  assert.equal(replyPath(c), '/v2/users/U1/messages');
+
+  const ch = parseEvent('AT_MESSAGE_CREATE', { channel_id: 'C1', content: 'hi', id: 'M3' });
+  assert.equal(ch.kind, 'channel');
+  assert.equal(replyPath(ch), '/channels/C1/messages');
+
+  const dm = parseEvent('DIRECT_MESSAGE_CREATE', { guild_id: 'D1', content: 'hi', id: 'M4' });
+  assert.equal(dm.kind, 'dms');
+  assert.equal(replyPath(dm), '/dms/D1/messages');
+
+  assert.equal(parseEvent('SOMETHING_ELSE', {}), null);
+  assert.equal(parseEvent('C2C_MESSAGE_CREATE', { author: {}, content: 'x' }).target, undefined);
+});
+
+test('意图位与官方定义一致', () => {
+  assert.equal(INTENTS.GROUP_AT_MESSAGE_CREATE, 1 << 25);
+  assert.equal(INTENTS.C2C_MESSAGE_CREATE, 1 << 26);
+  assert.equal(INTENTS.PUBLIC_GUILD_MESSAGES, 1 << 30);
+  assert.equal(INTENTS.DIRECT_MESSAGE, 1 << 12);
+});
