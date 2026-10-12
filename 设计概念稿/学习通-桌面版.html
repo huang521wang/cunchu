@@ -1,0 +1,1001 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>学习通 · 概念重设计（桌面版）</title>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="icon" href="./icons/学习通.png" />
+    <style>
+      /* ===== 桌面版：粉蓝主题（浅蓝主色 + 粉色点缀） ===== */
+      body {
+        --accent: #7ea8dc;
+        --accent-soft: #eef3fa;
+        --pink: #f2a6c4;
+        --pink-soft: #fbeff5;
+        --rail: #455c8c;
+        --ok: #5fae92;
+      }
+
+      .win {
+        width: 1060px;
+        max-width: 100%;
+        margin: 0 auto;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #fcfbfd;
+        box-shadow: 0 40px 80px rgba(60, 55, 85, 0.22), 0 0 0 1px rgba(193, 161, 95, 0.3);
+        display: flex;
+        flex-direction: column;
+      }
+
+      .win-bar {
+        height: 40px;
+        flex: 0 0 auto;
+        background: #f2f1f6;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 6px 0 14px;
+        border-bottom: 1px solid #e8e6ee;
+      }
+
+      .win-ico svg {
+        width: 20px;
+        height: 20px;
+        border-radius: 6px;
+        display: block;
+      }
+
+      .win-title {
+        font-size: 12.5px;
+        color: #6e6878;
+        letter-spacing: 0.08em;
+        flex: 1;
+      }
+
+      .win-btns {
+        display: flex;
+      }
+
+      .win-btns span {
+        width: 40px;
+        height: 40px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        color: #8a8494;
+        cursor: default;
+      }
+
+      .win-btns .close:hover {
+        background: #e81123;
+        color: #fff;
+      }
+
+      .win-body {
+        display: flex;
+        height: 624px;
+        min-height: 0;
+      }
+
+      /* 左导航条：深粉蓝 */
+      .rail {
+        width: 72px;
+        flex: 0 0 auto;
+        background: linear-gradient(180deg, #4a6394, #3d5480);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 16px 0 14px;
+        gap: 20px;
+      }
+
+      .rail-avatar {
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #f7b8d0, #8fb8e8);
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 600;
+        font-size: 17px;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+        flex: 0 0 auto;
+      }
+
+      .rail-icons {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex: 1;
+      }
+
+      .rail-btn {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        border: 0;
+        background: transparent;
+        color: #c3d0e8;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        position: relative;
+      }
+
+      .rail-btn svg {
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.6;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .rail-btn:hover {
+        background: rgba(255, 255, 255, 0.1);
+        color: #fff;
+      }
+
+      .rail-btn.on {
+        color: #fff;
+        background: rgba(255, 255, 255, 0.16);
+      }
+
+      .rail-bottom {
+        color: #93a6c9;
+        font-size: 16px;
+      }
+
+      /* 中间列表栏 */
+      .list-col {
+        width: 258px;
+        flex: 0 0 auto;
+        background: #f5f6fa;
+        border-right: 1px solid #e9e9f0;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+
+      .list-head {
+        padding: 14px 16px 8px;
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        color: #46506b;
+        flex: 0 0 auto;
+      }
+
+      .list-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 2px 10px 10px;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 11px;
+        border-radius: 12px;
+        cursor: pointer;
+        background: transparent;
+      }
+
+      .row:hover {
+        background: #edeff6;
+      }
+
+      .row.on {
+        background: #e6ebf6;
+      }
+
+      .row .main {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .row .t {
+        font-size: 13px;
+        font-weight: 600;
+        color: #414b66;
+      }
+
+      .row .s {
+        font-size: 11.5px;
+        color: #9299ab;
+        margin-top: 3px;
+      }
+
+      .ck {
+        width: 20px;
+        height: 20px;
+        border-radius: 7px;
+        border: 2px solid #b9c9e6;
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        color: #fff;
+        cursor: pointer;
+        transition: transform 0.14s ease;
+      }
+
+      .ck:hover {
+        transform: scale(1.1);
+      }
+
+      .ck.done {
+        background: linear-gradient(135deg, #f2a6c4, #7ea8dc);
+        border-color: transparent;
+      }
+
+      .chip {
+        font-size: 10px;
+        font-weight: 600;
+        border-radius: 999px;
+        padding: 2px 9px;
+        flex: 0 0 auto;
+        background: var(--accent-soft);
+        color: #5a7fb5;
+      }
+
+      .chip.pink {
+        background: var(--pink-soft);
+        color: #c96f95;
+      }
+
+      .chip.gold {
+        background: #fbf6ef;
+        color: #a98a47;
+        border: 1px solid #eedfc4;
+      }
+
+      .mini-bar {
+        height: 6px;
+        border-radius: 999px;
+        background: #e4e8f2;
+        overflow: hidden;
+        margin-top: 7px;
+      }
+
+      .mini-bar i {
+        display: block;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #f2a6c4, #7ea8dc);
+        transition: width 0.3s ease;
+      }
+
+      /* 右侧主区域 */
+      .main-col {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        background: #fcfbfd;
+        min-width: 0;
+        min-height: 0;
+      }
+
+      .pane {
+        display: none;
+        flex: 1;
+        flex-direction: column;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 22px 26px;
+      }
+
+      .pane.on {
+        display: flex;
+      }
+
+      .greet b {
+        font-size: 19px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        color: #414b66;
+        display: block;
+      }
+
+      .greet .s {
+        font-size: 12.5px;
+        color: #9299ab;
+        margin-top: 6px;
+      }
+
+      .hero {
+        margin-top: 16px;
+        border-radius: 18px;
+        padding: 18px 20px;
+        background: linear-gradient(135deg, #f9c6da, #9fc0ea);
+        color: #3f4a66;
+        box-shadow: 0 16px 34px rgba(151, 176, 220, 0.28);
+      }
+
+      .hero .row1 {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        font-weight: 700;
+      }
+
+      .hero .row1 .n {
+        font-size: 18px;
+        letter-spacing: 0.04em;
+      }
+
+      .hero .bar {
+        height: 9px;
+        background: rgba(255, 255, 255, 0.75);
+        border-radius: 999px;
+        margin-top: 12px;
+        overflow: hidden;
+      }
+
+      .hero .bar i {
+        display: block;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #f2a6c4, #7ea8dc);
+        transition: width 0.35s ease;
+      }
+
+      .focus-btn {
+        margin-top: 16px;
+        border: 0;
+        border-radius: 12px;
+        padding: 14px;
+        width: 100%;
+        text-align: center;
+        color: #fff;
+        font: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        background: linear-gradient(135deg, #9fc0ea, #7ea8dc);
+        box-shadow: 0 12px 26px rgba(126, 168, 220, 0.32);
+        cursor: pointer;
+      }
+
+      .focus-btn.running {
+        background: #fff;
+        color: #5a7fb5;
+        box-shadow: inset 0 0 0 2px #c9d9f0;
+      }
+
+      .stats-line {
+        margin-top: 16px;
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .course-block {
+        background: #fff;
+        border: 1px solid #e9e9f0;
+        border-radius: 16px;
+        padding: 16px 18px;
+        box-shadow: 0 6px 18px rgba(90, 95, 130, 0.05);
+      }
+
+      .course-head {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+      }
+
+      .course-head b {
+        font-size: 16px;
+        color: #414b66;
+        letter-spacing: 0.04em;
+      }
+
+      .course-head .pct {
+        margin-left: auto;
+        font-size: 13px;
+        font-weight: 700;
+        color: #7ea8dc;
+      }
+
+      .course-bar {
+        height: 8px;
+        border-radius: 999px;
+        background: #e9edf5;
+        margin: 12px 0 16px;
+        overflow: hidden;
+      }
+
+      .course-bar i {
+        display: block;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #f2a6c4, #7ea8dc);
+        transition: width 0.3s ease;
+      }
+
+      .chapter {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        padding: 10px 6px;
+        border-radius: 10px;
+        cursor: pointer;
+      }
+
+      .chapter:hover {
+        background: #f7f8fc;
+      }
+
+      .chapter .t {
+        font-size: 13.5px;
+        color: #46506b;
+      }
+
+      .chapter.done .t {
+        color: #a8adbd;
+        text-decoration: line-through;
+      }
+
+      .streak {
+        border-radius: 18px;
+        padding: 20px;
+        text-align: center;
+        background: linear-gradient(135deg, #fbe3ee, #e4edfa);
+        color: #3f4a66;
+        border: 1px solid rgba(255, 255, 255, 0.7);
+        box-shadow: 0 16px 34px rgba(151, 176, 220, 0.2);
+      }
+
+      .streak .big {
+        font-size: 26px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+      }
+
+      .streak .s {
+        font-size: 12.5px;
+        margin-top: 6px;
+        opacity: 0.85;
+      }
+
+      .bars {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 10px;
+        height: 120px;
+        margin: 22px 4px 0;
+        padding: 0 4px;
+        border-bottom: 1px solid #e9e9f0;
+      }
+
+      .bars .b {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        height: 100%;
+      }
+
+      .bars .b i {
+        display: block;
+        width: 100%;
+        border-radius: 8px 8px 4px 4px;
+        background: #dfe7f3;
+      }
+
+      .bars .b.on i {
+        background: linear-gradient(180deg, #f2a6c4, #8fb8e8);
+      }
+
+      .bars .b .d {
+        font-size: 10.5px;
+        color: #a2a8ba;
+      }
+
+      .badges {
+        display: flex;
+        gap: 12px;
+        margin-top: 20px;
+      }
+
+      .badge {
+        flex: 1;
+        background: #fff;
+        border: 1px solid #e9e9f0;
+        border-radius: 14px;
+        padding: 14px 6px;
+        text-align: center;
+        box-shadow: 0 6px 16px rgba(90, 95, 130, 0.05);
+      }
+
+      .badge .e {
+        font-size: 22px;
+      }
+
+      .badge .n {
+        font-size: 11px;
+        color: #9299ab;
+        margin-top: 6px;
+      }
+
+      .profile-card {
+        border-radius: 18px;
+        padding: 22px;
+        text-align: center;
+        background: linear-gradient(135deg, #fbe3ee, #e4edfa);
+        color: #3f4a66;
+        border: 1px solid rgba(255, 255, 255, 0.7);
+        box-shadow: 0 16px 34px rgba(151, 176, 220, 0.2);
+      }
+
+      .profile-card .big {
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+
+      .profile-card .s {
+        font-size: 12px;
+        margin-top: 7px;
+        opacity: 0.85;
+      }
+
+      .stat-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 12px;
+        margin-top: 18px;
+      }
+
+      .stat-box {
+        background: #fff;
+        border: 1px solid #e9e9f0;
+        border-radius: 14px;
+        padding: 16px;
+        text-align: center;
+        box-shadow: 0 6px 16px rgba(90, 95, 130, 0.05);
+      }
+
+      .stat-box .n {
+        font-size: 20px;
+        font-weight: 700;
+        color: #7ea8dc;
+      }
+
+      .stat-box .l {
+        font-size: 11.5px;
+        color: #9299ab;
+        margin-top: 5px;
+      }
+
+      .quote-line {
+        text-align: center;
+        font-size: 12.5px;
+        color: #a2a8ba;
+        padding: 22px 10px 0;
+        line-height: 2;
+      }
+
+      .empty-hint {
+        padding: 24px 12px;
+        color: #a2a8ba;
+        font-size: 12.5px;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="crumbs"><a href="./index.html">← 返回总览</a></div>
+      <div class="head">
+        <h1>学习通 · 概念重设计（桌面版）</h1>
+        <span class="tag">非官方 · 概念稿</span>
+        <span class="live-tag">本地演示 · 不联网</span>
+      </div>
+      <div class="sub">
+        和微信桌面版同一套思路：<b>左边深色导航条 + 中间列表 + 右边工作区</b>，配色换成<b>粉蓝为主</b>（浅蓝主色、粉色点缀、粉→蓝渐变）。
+        勾任务、勾章节、打卡、25 分钟专注计时全部可以点，依然纯本地、不联网。
+      </div>
+
+      <div class="win">
+        <div class="win-bar">
+          <span class="win-ico">
+            <svg viewBox="0 0 96 96" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="g-cxd" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#D8A9B8" />
+                  <stop offset="1" stop-color="#7EA8DC" />
+                </linearGradient>
+              </defs>
+              <rect width="96" height="96" rx="24" fill="url(#g-cxd)" />
+              <path
+                d="M23 34 C32 29, 40 29, 48 35 C56 29, 64 29, 73 34 L73 62 C64 57, 56 57, 48 63 C40 57, 32 57, 23 62 Z"
+                fill="#ffffff"
+              />
+              <path d="M48 35 L48 63" stroke="#D8A9B8" stroke-width="2.5" stroke-linecap="round" />
+              <path d="M62 22l1.8 4.4 4.4 1.8-4.4 1.8-1.8 4.4-1.8-4.4-4.4-1.8 4.4-1.8z" fill="#ffffff" fill-opacity="0.95" />
+            </svg>
+          </span>
+          <span class="win-title">学习通 · 概念重设计（桌面版）— 本地演示</span>
+          <span class="win-btns"><span>─</span><span>▢</span><span class="close">✕</span></span>
+        </div>
+        <div class="win-body">
+          <aside class="rail">
+            <div class="rail-avatar">🌱</div>
+            <div class="rail-icons">
+              <button class="rail-btn on" data-rail="home" title="首页"></button>
+              <button class="rail-btn" data-rail="courses" title="课程"></button>
+              <button class="rail-btn" data-rail="checkin" title="打卡"></button>
+              <button class="rail-btn" data-rail="mine" title="我的"></button>
+            </div>
+            <div class="rail-bottom">⚙</div>
+          </aside>
+
+          <section class="list-col">
+            <div class="list-head" data-list-head>今日任务</div>
+            <div class="list-body" data-list></div>
+          </section>
+
+          <section class="main-col">
+            <div class="pane on" data-pane="home">
+              <div class="greet">
+                <b>晚上好呀 🌙</b>
+                <div class="s" data-greet-sub></div>
+              </div>
+              <div class="hero">
+                <div class="row1"><span>今日目标</span><span class="n" data-goal-num></span></div>
+                <div class="bar"><i data-goal-bar></i></div>
+              </div>
+              <button class="focus-btn" data-focus>开始专注 · 25:00</button>
+              <div class="stats-line" data-home-stats></div>
+            </div>
+
+            <div class="pane" data-pane="courses">
+              <div data-course-main></div>
+            </div>
+
+            <div class="pane" data-pane="checkin">
+              <div class="streak">
+                <div class="big" data-streak-big></div>
+                <div class="s" data-streak-sub></div>
+              </div>
+              <div class="bars">
+                <div class="b"><i style="height: 45%"></i><span class="d">一</span></div>
+                <div class="b"><i style="height: 70%"></i><span class="d">二</span></div>
+                <div class="b"><i style="height: 30%"></i><span class="d">三</span></div>
+                <div class="b"><i style="height: 85%"></i><span class="d">四</span></div>
+                <div class="b"><i style="height: 55%"></i><span class="d">五</span></div>
+                <div class="b on"><i style="height: 66%"></i><span class="d">六</span></div>
+                <div class="b"><i style="height: 12%"></i><span class="d">日</span></div>
+              </div>
+              <div class="badges">
+                <div class="badge"><div class="e">🌱</div><div class="n">7 天萌芽</div></div>
+                <div class="badge"><div class="e">🌙</div><div class="n">夜猫子</div></div>
+                <div class="badge"><div class="e">📚</div><div class="n">读书人</div></div>
+              </div>
+            </div>
+
+            <div class="pane" data-pane="mine">
+              <div class="profile-card">
+                <div class="big" data-mine-big></div>
+                <div class="s" data-mine-sub></div>
+              </div>
+              <div class="stat-grid" data-mine-stats></div>
+              <div class="quote-line">"慢慢来，比较快。"<br />每一个打勾的章节，都是给未来的自己存的一颗糖。</div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div class="notes" style="margin-top: 30px; grid-template-columns: 1fr 1fr">
+        <div class="panel">
+          <h3>桌面版改了什么</h3>
+          <ul>
+            <li>按 Windows 桌面应用的三栏布局重排：导航条 / 列表 / 工作区</li>
+            <li>配色换成"粉蓝"：浅蓝主色 + 粉色点缀，重点地方用粉→蓝渐变</li>
+            <li>课程章节、打卡天数、学习档案都搬进了宽屏里，信息一眼看全</li>
+            <li>勾任务、勾章节、打卡、25 分钟专注计时全部可用，依然全离线</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>配色</h3>
+          <div class="swatches">
+            <div class="sw"><i style="background: #7ea8dc"></i>主蓝 #7EA8DC · 按钮、进度</div>
+            <div class="sw"><i style="background: #f2a6c4"></i>粉 #F2A6C4 · 点缀、渐变起点</div>
+            <div class="sw"><i style="background: #455c8c"></i>导航条 #455C8C · 深粉蓝</div>
+            <div class="sw"><i style="background: #f5f6fa"></i>雾蓝底 #F5F6FA · 列表栏</div>
+            <div class="sw"><i style="background: #fcfbfd"></i>奶白 #FCFBFD · 工作区</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="footnote">
+        ※ 本页为个人设计练习的概念重设计稿：图标与界面均为原创风格，不使用官方标志，与学习通官方无关；课程、任务均为虚构示例。
+        演示功能全部在本地运行、不联网。
+        <a href="#" data-reset style="color: inherit">重置演示数据</a>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        const $ = (s, r = document) => r.querySelector(s);
+        const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+        const KEY = 'concept-cxx-desktop-v1';
+        const esc = (s) =>
+          String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+        const I = {
+          home: '<svg viewBox="0 0 24 24"><path d="M5 10.8l7-6 7 6"/><path d="M6.6 9.4V18c0 .8.7 1.5 1.5 1.5h7.8c.8 0 1.5-.7 1.5-1.5V9.4"/></svg>',
+          book: '<svg viewBox="0 0 24 24"><path d="M4.5 6.6c2.5-1.3 5-1.3 7.5 0 2.5-1.3 5-1.3 7.5 0v10.8c-2.5-1.3-5-1.3-7.5 0-2.5-1.3-5-1.3-7.5 0z"/><path d="M12 6.6v10.8"/></svg>',
+          sprout: '<svg viewBox="0 0 24 24"><path d="M12 20v-8.5"/><path d="M12 12.5c0-3.4 2.8-6.2 6.2-6.2 0 3.4-2.8 6.2-6.2 6.2z"/><path d="M12 14.5c-2.6 0-4.6-2.1-4.6-4.7 2.6 0 4.6 2.1 4.6 4.7z"/></svg>',
+          person: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.6" r="3.6"/><path d="M5.4 19.5c.9-3.6 3.1-5.3 6.6-5.3s5.7 1.7 6.6 5.3"/></svg>',
+        };
+
+        const SEED = {
+          v: 1,
+          done: { video: false, hw: false, checkin: true },
+          focusBonus: 0,
+          chapters: {
+            dv: [
+              { t: '第一章 · 认识数据', d: true },
+              { t: '第二章 · 图表类型', d: true },
+              { t: '第三章 · 交互图表', d: false },
+              { t: '第四章 · 让数据讲故事', d: false },
+              { t: '第五章 · 综合练习', d: false },
+            ],
+            en: [
+              { t: 'Unit 1 · 精读', d: true },
+              { t: 'Unit 2 · 听力', d: false },
+              { t: 'Unit 3 · 写作', d: false },
+              { t: 'Unit 4 · 口语', d: false },
+            ],
+          },
+        };
+        const COURSES = { dv: '数据可视化', en: '大学英语' };
+        const TASKS = [
+          { k: 'video', t: '视频课《数据可视化》', s: '还剩 30 分钟 · 第三章', chip: '继续看', cls: '' },
+          { k: 'hw', t: '作业：第三章习题', s: '今晚 23:59 截止', chip: '待提交', cls: 'gold' },
+          { k: 'checkin', t: '每日打卡', s: '', chip: '', cls: '' },
+        ];
+
+        let state;
+        try {
+          const s = JSON.parse(localStorage.getItem(KEY));
+          state = s && s.v === 1 && s.chapters ? s : JSON.parse(JSON.stringify(SEED));
+        } catch (e) {
+          state = JSON.parse(JSON.stringify(SEED));
+        }
+        const saveState = () => {
+          try {
+            localStorage.setItem(KEY, JSON.stringify(state));
+          } catch (e) {}
+        };
+
+        const TARGET = 60;
+        const minutes = () => 40 + (state.done.video ? 30 : 0) + (state.done.hw ? 10 : 0) + (state.focusBonus || 0);
+        const pad = (n) => String(n).padStart(2, '0');
+        const pctOf = (key) => {
+          const l = state.chapters[key] || [];
+          if (!l.length) return 0;
+          return Math.round((l.filter((c) => c.d).length / l.length) * 100);
+        };
+
+        let rail = 'home';
+        let course = 'dv';
+        let timer = { remain: 25 * 60, iv: null, flash: false };
+
+        $$('.rail-btn').forEach((b) => (b.innerHTML = I[b.dataset.rail] || ''));
+
+        const listHead = $('[data-list-head]');
+        const listBody = $('[data-list]');
+
+        function setRail(next) {
+          rail = next;
+          listHead.textContent = { home: '今日任务', courses: '我的课程', checkin: '本周打卡', mine: '我的' }[next];
+          render();
+        }
+
+        function render() {
+          $$('.rail-btn').forEach((b) => b.classList.toggle('on', b.dataset.rail === rail));
+          $$('.pane').forEach((p) => p.classList.toggle('on', p.dataset.pane === rail));
+          renderList();
+          renderMain();
+        }
+
+        function renderList() {
+          if (rail === 'home') {
+            listBody.innerHTML = TASKS.map((t) => {
+              const on = !!state.done[t.k];
+              const sub = t.k === 'checkin' ? (on ? '已连续 6 天' : '今天还没打卡') : t.s;
+              return (
+                '<div class="row" data-task="' + t.k + '" data-testid="dtask-' + t.k + '">' +
+                '<span class="ck' + (on ? ' done' : '') + '">' + (on ? (t.k === 'checkin' ? '♥' : '✓') : '') + '</span>' +
+                '<div class="main"><div class="t">' + esc(t.t) + '</div>' + (sub ? '<div class="s">' + esc(sub) + '</div>' : '') + '</div>' +
+                (t.chip && !on ? '<span class="chip ' + t.cls + '">' + esc(t.chip) + '</span>' : '') +
+                '</div>'
+              );
+            }).join('');
+            $$('[data-task]', listBody).forEach((row) =>
+              row.addEventListener('click', () => {
+                const k = row.dataset.task;
+                state.done[k] = !state.done[k];
+                saveState();
+                render();
+              }),
+            );
+          } else if (rail === 'courses') {
+            listBody.innerHTML = Object.keys(COURSES)
+              .map(
+                (k) =>
+                  '<div class="row' + (k === course ? ' on' : '') + '" data-course="' + k + '" data-testid="dcourse-' + k + '">' +
+                  '<div class="main"><div class="t">' + esc(COURSES[k]) + '</div>' +
+                  '<div class="mini-bar"><i style="width:' + pctOf(k) + '%"></i></div></div>' +
+                  '<span class="chip">' + pctOf(k) + '%</span></div>',
+              )
+              .join('');
+            $$('[data-course]', listBody).forEach((row) =>
+              row.addEventListener('click', () => {
+                course = row.dataset.course;
+                render();
+              }),
+            );
+          } else if (rail === 'checkin') {
+            const week = [
+              ['周一', '45 分钟'],
+              ['周二', '70 分钟'],
+              ['周三', '30 分钟'],
+              ['周四', '85 分钟'],
+              ['周五', '55 分钟'],
+              ['周六', '66 分钟'],
+              ['周日', '还没开始'],
+            ];
+            listBody.innerHTML = week
+              .map(
+                (w, i) =>
+                  '<div class="row" data-testid="dweekrow-' + i + '"><div class="main"><div class="t">' + w[0] + '</div>' +
+                  '<div class="s">' + w[1] + '</div></div>' +
+                  (i === 5 ? '<span class="chip pink">今天</span>' : '') +
+                  '</div>',
+              )
+              .join('');
+          } else {
+            listBody.innerHTML = ['学习档案', '收集的徽章', '目标设置', '提醒设置']
+              .map((t) => '<div class="row"><div class="main"><div class="t">' + t + '</div></div><span class="chip">›</span></div>')
+              .join('');
+          }
+        }
+
+        function renderMain() {
+          const m = minutes();
+          const doneCh = Object.keys(state.chapters).reduce((s, k) => s + state.chapters[k].filter((c) => c.d).length, 0);
+          const totalCh = Object.keys(state.chapters).reduce((s, k) => s + state.chapters[k].length, 0);
+
+          // 首页
+          $('[data-greet-sub]').textContent =
+            m >= TARGET ? '今天已学 ' + m + ' 分钟，达标啦 🎉' : '今天已学 ' + m + ' 分钟，再 ' + (TARGET - m) + ' 分钟就达标啦';
+          $('[data-goal-num]').textContent = m + ' / ' + TARGET + ' 分钟';
+          $('[data-goal-bar]').style.width = Math.min(100, (m / TARGET) * 100) + '%';
+          $('[data-home-stats]').innerHTML =
+            '<span class="chip">专注完成 ' + Math.floor((state.focusBonus || 0) / 25) + ' 次</span>' +
+            '<span class="chip pink">完成章节 ' + doneCh + '/' + totalCh + '</span>' +
+            '<span class="chip">连续打卡 ' + (state.done.checkin ? 6 : 5) + ' 天</span>';
+          $$('[data-focus]').forEach((btn) => {
+            if (timer.flash) {
+              btn.classList.add('running');
+              btn.textContent = '专注完成 ✦';
+            } else if (timer.iv) {
+              btn.classList.add('running');
+              btn.textContent = '专注中 ' + pad(Math.floor(timer.remain / 60)) + ':' + pad(timer.remain % 60) + ' · 点一下结束';
+            } else {
+              btn.classList.remove('running');
+              btn.textContent = '开始专注 · 25:00';
+            }
+          });
+
+          // 课程
+          const key = course;
+          const list = state.chapters[key];
+          $('[data-course-main]').innerHTML =
+            '<div class="course-block"><div class="course-head"><b>' + esc(COURSES[key]) + '</b>' +
+            '<span class="pct" data-testid="dcourse-pct">' + pctOf(key) + '%</span></div>' +
+            '<div class="course-bar"><i style="width:' + pctOf(key) + '%"></i></div>' +
+            list
+              .map(
+                (c, i) =>
+                  '<div class="chapter' + (c.d ? ' done' : '') + '" data-ch="' + i + '" data-testid="dchapter-' + key + '-' + i + '">' +
+                  '<span class="ck' + (c.d ? ' done' : '') + '">' + (c.d ? '✓' : '') + '</span>' +
+                  '<span class="t">' + esc(c.t) + '</span></div>',
+              )
+              .join('') +
+            '</div>';
+          $$('[data-ch]').forEach((row) =>
+            row.addEventListener('click', () => {
+              const c = state.chapters[key][Number(row.dataset.ch)];
+              c.d = !c.d;
+              saveState();
+              render();
+            }),
+          );
+
+          // 打卡
+          $('[data-streak-big]').textContent = '连续学习 ' + (state.done.checkin ? 6 : 5) + ' 天';
+          $('[data-streak-sub]').textContent = state.done.checkin
+            ? '再坚持 1 天，就点亮「7 天萌芽」'
+            : '打卡后就离「7 天萌芽」更近一步啦';
+
+          // 我的
+          $('[data-mine-big]').textContent = '今天已学 ' + m + ' 分钟';
+          $('[data-mine-sub]').textContent =
+            m >= TARGET ? '目标达成，辛苦啦 ✦' : '离今天的 ' + TARGET + ' 分钟目标还差 ' + (TARGET - m) + ' 分钟';
+          const focusCount = Math.floor((state.focusBonus || 0) / 25);
+          $('[data-mine-stats]').innerHTML =
+            '<div class="stat-box"><div class="n">' + (state.done.checkin ? 6 : 5) + ' 天</div><div class="l">连续打卡</div></div>' +
+            '<div class="stat-box"><div class="n">' + doneCh + '/' + totalCh + '</div><div class="l">完成章节</div></div>' +
+            '<div class="stat-box"><div class="n">' + focusCount + ' 次</div><div class="l">专注完成</div></div>' +
+            '<div class="stat-box"><div class="n">3</div><div class="l">收集徽章</div></div>';
+        }
+
+        function toggleTimer() {
+          if (timer.iv) {
+            clearInterval(timer.iv);
+            timer.iv = null;
+            timer.remain = 25 * 60;
+            render();
+            return;
+          }
+          timer.remain = 25 * 60;
+          timer.iv = setInterval(() => {
+            timer.remain -= 1;
+            if (timer.remain <= 0) {
+              clearInterval(timer.iv);
+              timer.iv = null;
+              timer.flash = true;
+              state.focusBonus = (state.focusBonus || 0) + 25;
+              saveState();
+              render();
+              setTimeout(() => {
+                timer.flash = false;
+                timer.remain = 25 * 60;
+                render();
+              }, 1600);
+            } else {
+              render();
+            }
+          }, 1000);
+          render();
+        }
+
+        $$('.rail-btn').forEach((b) => b.addEventListener('click', () => setRail(b.dataset.rail)));
+        $$('[data-focus]').forEach((b) => b.addEventListener('click', toggleTimer));
+
+        const resetEl = $('[data-reset]');
+        if (resetEl) {
+          resetEl.addEventListener('click', (e) => {
+            e.preventDefault();
+            try {
+              localStorage.removeItem(KEY);
+            } catch (err) {}
+            location.reload();
+          });
+        }
+
+        setRail('home');
+      })();
+    </script>
+  </body>
+</html>

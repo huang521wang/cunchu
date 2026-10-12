@@ -70,6 +70,33 @@ test('设计稿页：微信桌面版（三栏布局）可用', async ({ page }) 
   await desk.close();
 });
 
+test('设计稿页：学习通桌面版（粉蓝三栏布局）可用', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('nav-design').click();
+  const [desk] = await Promise.all([
+    page.context().waitForEvent('page'),
+    page.getByTestId('draft-cxxdesk').click(),
+  ]);
+  await desk.waitForLoadState();
+  await expect(desk).toHaveTitle(/学习通 · 概念重设计（桌面版）/);
+  await expect(desk.locator('.win .rail')).toBeVisible();
+
+  // 勾任务 → 目标联动
+  const goal = desk.locator('[data-goal-num]');
+  await expect(goal).toHaveText('40 / 60 分钟');
+  await desk.getByTestId('dtask-video').click();
+  await expect(goal).toHaveText('70 / 60 分钟');
+
+  // 课程 → 勾章节 → 进度联动
+  await desk.locator('[data-rail="courses"]').click();
+  await expect(desk.getByTestId('dcourse-pct')).toHaveText('40%');
+  await desk.getByTestId('dchapter-dv-2').click();
+  await expect(desk.getByTestId('dcourse-pct')).toHaveText('60%');
+
+  await desk.evaluate(() => localStorage.clear());
+  await desk.close();
+});
+
 test('设计稿页：总览入口打开总览页', async ({ page }) => {
   await page.goto('/');
   await page.getByTestId('nav-design').click();

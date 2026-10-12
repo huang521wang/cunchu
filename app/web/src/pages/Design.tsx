@@ -8,6 +8,7 @@ interface Draft {
 
 const DRAFTS: Draft[] = [
   { key: 'wxdesk', file: '微信-桌面版.html', icon: '🖥', name: '微信 · 桌面版（Win 布局）', desc: '三栏布局：导航条 + 会话列表 + 聊天区，和电脑版微信一个思路' },
+  { key: 'cxxdesk', file: '学习通-桌面版.html', icon: '🎓', name: '学习通 · 桌面版（粉蓝）', desc: '同款三栏布局，粉蓝配色：勾任务、勾章节、打卡、专注计时都能点' },
   { key: 'wechat', file: '微信-概念稿.html', icon: '💬', name: '微信 · 概念重设计（手机版）', desc: '会话聊天 · 通讯录 · 朋友圈（发/赞/删）· 表情面板' },
   { key: 'qq', file: 'QQ-概念稿.html', icon: '🐧', name: 'QQ · 概念重设计', desc: '动态瀑布（发/赞/删）· 联系人在线状态 · 心情选择' },
   { key: 'cxx', file: '学习通-概念稿.html', icon: '📚', name: '学习通 · 概念重设计', desc: '章节打卡联动进度 · 打卡养成 · 学习档案' },
