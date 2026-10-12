@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <title>学习通 · 概念重设计（非官方 · 可交互演示）</title>
     <link rel="stylesheet" href="./style.css" />
+    <link rel="icon" href="./icons/学习通.png" />
     <style>
       body {
         --accent: #f07a3c;
@@ -672,7 +673,7 @@
               <li>打卡页给"连续天数"一个大大的位置，配上周时长小柱状图</li>
               <li>成就做成徽章收藏，学习变成慢慢收集的养成游戏</li>
               <li>把冷色的"任务通知感"换成暖色的"被鼓励感"</li>
-              <li>勾选任务、打卡、专注计时全部<b>本地运行</b>，不联网</li>
+              <li>勾选任务、打卡、专注计时、章节进度、学习档案全部<b>本地运行</b>，不联网</li>
             </ul>
           </div>
         </div>
@@ -873,8 +874,12 @@
           });
         }
 
+        // 暴露给扩展脚本（课程 / 我的）
+        window.__cxx = { state, saveState, renderAll, phones, $: $, $$: $$ };
+
         renderAll();
       })();
     </script>
+    <script src="./学习通-more.js"></script>
   </body>
 </html>

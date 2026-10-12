@@ -1,0 +1,1111 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>微信 · 概念重设计（桌面版）</title>
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="icon" href="./icons/微信.png" />
+    <style>
+      /* ===== 桌面版：Windows 版微信那种三栏布局 ===== */
+      body {
+        --accent: #6e9c8c;
+        --rail: #3e4b46;
+      }
+
+      .win {
+        width: 1060px;
+        max-width: 100%;
+        margin: 0 auto;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #fbf9f7;
+        box-shadow: 0 40px 80px rgba(60, 45, 55, 0.22), 0 0 0 1px rgba(193, 161, 95, 0.3);
+        display: flex;
+        flex-direction: column;
+      }
+
+      .win-bar {
+        height: 40px;
+        flex: 0 0 auto;
+        background: #f3efec;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 6px 0 14px;
+        border-bottom: 1px solid #ece5e1;
+      }
+
+      .win-ico svg {
+        width: 20px;
+        height: 20px;
+        border-radius: 6px;
+        display: block;
+      }
+
+      .win-title {
+        font-size: 12.5px;
+        color: #6e6468;
+        letter-spacing: 0.08em;
+        flex: 1;
+      }
+
+      .win-btns {
+        display: flex;
+      }
+
+      .win-btns span {
+        width: 40px;
+        height: 40px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        color: #8a8288;
+        cursor: default;
+      }
+
+      .win-btns .close:hover {
+        background: #e81123;
+        color: #fff;
+      }
+
+      .win-body {
+        display: flex;
+        height: 624px;
+        min-height: 0;
+      }
+
+      /* 左导航条 */
+      .rail {
+        width: 72px;
+        flex: 0 0 auto;
+        background: var(--rail);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 16px 0 14px;
+        gap: 20px;
+      }
+
+      .rail-avatar {
+        width: 40px;
+        height: 40px;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #9cc4b2, #6e9c8c);
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 600;
+        font-size: 16px;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+        flex: 0 0 auto;
+      }
+
+      .rail-icons {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex: 1;
+      }
+
+      .rail-btn {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        border: 0;
+        background: transparent;
+        color: #c9d4cf;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        position: relative;
+      }
+
+      .rail-btn svg {
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.6;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .rail-btn:hover {
+        background: rgba(255, 255, 255, 0.08);
+        color: #fff;
+      }
+
+      .rail-btn.on {
+        color: #fff;
+        background: rgba(255, 255, 255, 0.15);
+      }
+
+      .rail-badge {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        min-width: 16px;
+        height: 16px;
+        border-radius: 999px;
+        background: #c66a8a;
+        color: #fff;
+        font-size: 10px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 4px;
+      }
+
+      .rail-bottom {
+        color: #9fb0a9;
+        font-size: 16px;
+      }
+
+      /* 中间列表栏 */
+      .list-col {
+        width: 252px;
+        flex: 0 0 auto;
+        background: #f7f4f1;
+        border-right: 1px solid #eee7e2;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+
+      .list-search {
+        padding: 12px 12px 8px;
+        flex: 0 0 auto;
+      }
+
+      .list-search input {
+        width: 100%;
+        border: 0;
+        outline: 0;
+        background: #ece6e1;
+        border-radius: 9px;
+        padding: 8px 12px;
+        font: inherit;
+        font-size: 12.5px;
+        color: #5c5459;
+      }
+
+      .list-head {
+        padding: 10px 16px 6px;
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        color: #4a4247;
+        flex: 0 0 auto;
+      }
+
+      .list-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 2px 8px 10px;
+        min-height: 0;
+      }
+
+      .conv-row {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 10px;
+        border-radius: 10px;
+        cursor: pointer;
+      }
+
+      .conv-row:hover {
+        background: #efe9e5;
+      }
+
+      .conv-row.on {
+        background: #e7e1dc;
+      }
+
+      .conv-avatar {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 600;
+        font-size: 14px;
+        color: #6e6066;
+        flex: 0 0 auto;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7);
+      }
+
+      .conv-main {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .conv-name {
+        font-size: 13.5px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+
+      .conv-preview {
+        font-size: 11.5px;
+        color: #9a9094;
+        margin-top: 2px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .conv-side {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 5px;
+        flex: 0 0 auto;
+      }
+
+      .conv-time {
+        font-size: 10.5px;
+        color: #b3a9ac;
+      }
+
+      .badge {
+        min-width: 17px;
+        height: 17px;
+        border-radius: 999px;
+        background: #6e9c8c;
+        color: #fff;
+        font-size: 10px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 5px;
+      }
+
+      .compose {
+        padding: 0 12px 10px;
+        flex: 0 0 auto;
+      }
+
+      .compose input {
+        width: 100%;
+        border: 1px solid #e7dfda;
+        outline: 0;
+        background: #fff;
+        border-radius: 9px;
+        padding: 9px 12px;
+        font: inherit;
+        font-size: 12.5px;
+        color: #4a4247;
+      }
+
+      /* 右侧主区域 */
+      .main-col {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        background: #fbf9f7;
+        min-width: 0;
+        min-height: 0;
+      }
+
+      .pane {
+        display: none;
+        flex: 1;
+        flex-direction: column;
+        min-height: 0;
+      }
+
+      .pane.on {
+        display: flex;
+      }
+
+      .chat-head {
+        height: 56px;
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        padding: 0 20px;
+        border-bottom: 1px solid #f1ebe7;
+        gap: 10px;
+      }
+
+      .chat-head b {
+        font-size: 14.5px;
+        letter-spacing: 0.04em;
+      }
+
+      .chat-head .who {
+        margin-left: auto;
+        font-size: 11.5px;
+        color: #b3a9ac;
+      }
+
+      .chat-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 18px 22px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-height: 0;
+      }
+
+      .msg {
+        display: flex;
+        gap: 9px;
+        align-items: flex-end;
+      }
+
+      .msg .conv-avatar {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        font-size: 13px;
+      }
+
+      .bubble {
+        max-width: 340px;
+        padding: 10px 14px;
+        border-radius: 14px;
+        font-size: 13.5px;
+        line-height: 1.7;
+        cursor: pointer;
+      }
+
+      .msg.them .bubble {
+        background: #fff;
+        border: 1px solid #f1ebe7;
+        border-bottom-left-radius: 5px;
+      }
+
+      .msg.me {
+        flex-direction: row-reverse;
+      }
+
+      .msg.me .bubble {
+        background: linear-gradient(135deg, #7fae9e, #5e8b7a);
+        color: #fff;
+        border-bottom-right-radius: 5px;
+        box-shadow: 0 6px 16px rgba(94, 139, 122, 0.2);
+      }
+
+      .react {
+        display: flex;
+        gap: 4px;
+        margin: -6px 0 0 43px;
+      }
+
+      .msg.me + .react {
+        margin: -6px 43px 0 0;
+        justify-content: flex-end;
+      }
+
+      .heart-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        background: #fff;
+        border: 1px solid #f3e7eb;
+        border-radius: 999px;
+        padding: 2px 10px;
+        font-size: 11px;
+        color: #b0708a;
+        cursor: pointer;
+        box-shadow: 0 3px 10px rgba(120, 90, 105, 0.07);
+      }
+
+      .typing {
+        font-size: 11.5px;
+        color: #b3a9ac;
+        margin-left: 43px;
+      }
+
+      .chat-input {
+        flex: 0 0 auto;
+        border-top: 1px solid #f1ebe7;
+        padding: 10px 14px 12px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        background: #fff;
+      }
+
+      .chat-input input {
+        flex: 1;
+        border: 0;
+        outline: 0;
+        font: inherit;
+        font-size: 13px;
+        background: #f7f3f0;
+        border-radius: 9px;
+        padding: 10px 13px;
+        color: #4a4247;
+        min-width: 0;
+      }
+
+      .btn-send {
+        border: 0;
+        background: linear-gradient(135deg, #7fae9e, #5e8b7a);
+        color: #fff;
+        border-radius: 9px;
+        padding: 9px 18px;
+        font: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        cursor: pointer;
+        flex: 0 0 auto;
+      }
+
+      /* 联系人网格 */
+      .grid-pane {
+        flex: 1;
+        overflow-y: auto;
+        padding: 20px 22px;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        align-content: start;
+        min-height: 0;
+      }
+
+      .contact-card {
+        background: #fff;
+        border: 1px solid #f1ebe7;
+        border-radius: 14px;
+        padding: 16px;
+        cursor: pointer;
+        text-align: center;
+        transition: transform 0.14s ease, border-color 0.2s ease;
+      }
+
+      .contact-card:hover {
+        transform: translateY(-2px);
+        border-color: #ddd3cd;
+      }
+
+      .contact-card .conv-avatar {
+        margin: 0 auto 10px;
+        width: 46px;
+        height: 46px;
+        font-size: 17px;
+      }
+
+      .contact-card b {
+        font-size: 13.5px;
+        font-weight: 600;
+        display: block;
+      }
+
+      .contact-card .note {
+        font-size: 11.5px;
+        color: #9a9094;
+        margin-top: 5px;
+        line-height: 1.7;
+      }
+
+      /* 朋友圈 */
+      .moment-feed {
+        flex: 1;
+        overflow-y: auto;
+        padding: 18px 26px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        max-width: 640px;
+        width: 100%;
+        min-height: 0;
+      }
+
+      .moment {
+        background: #fff;
+        border: 1px solid #f1ebe7;
+        border-radius: 14px;
+        padding: 14px 16px;
+      }
+
+      .moment-top {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .moment-top .conv-avatar {
+        width: 36px;
+        height: 36px;
+        font-size: 13px;
+      }
+
+      .moment-top b {
+        font-size: 13.5px;
+        font-weight: 600;
+      }
+
+      .moment-top .time {
+        margin-left: auto;
+        font-size: 11px;
+        color: #b3a9ac;
+      }
+
+      .moment-text {
+        font-size: 13.5px;
+        line-height: 1.85;
+        margin: 10px 0 8px;
+        color: #4a4247;
+      }
+
+      .moment-foot {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        font-size: 12px;
+      }
+
+      .like-btn {
+        cursor: pointer;
+        color: #b0708a;
+        background: #f8eff2;
+        border-radius: 999px;
+        padding: 3px 11px;
+        user-select: none;
+      }
+
+      .like-btn.on {
+        background: #f3e2e9;
+        font-weight: 600;
+      }
+
+      .moment-del {
+        cursor: pointer;
+        color: #b3a9ac;
+        margin-left: auto;
+      }
+
+      /* 我的 */
+      .mine-wrap {
+        flex: 1;
+        display: flex;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 40px 20px;
+        overflow-y: auto;
+        min-height: 0;
+      }
+
+      .mine-card {
+        width: 320px;
+        text-align: center;
+      }
+
+      .mine-avatar {
+        width: 84px;
+        height: 84px;
+        margin: 0 auto 14px;
+        border-radius: 26px;
+        background: linear-gradient(135deg, #9cc4b2, #6e9c8c);
+        color: #fff;
+        font-size: 32px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 16px 34px rgba(110, 156, 140, 0.26);
+      }
+
+      .mine-name {
+        font-size: 19px;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+      }
+
+      .mine-id {
+        font-size: 12px;
+        color: #9a9094;
+        margin-top: 7px;
+      }
+
+      .mine-rows {
+        margin-top: 20px;
+        background: #fff;
+        border: 1px solid #f1ebe7;
+        border-radius: 14px;
+        overflow: hidden;
+        text-align: left;
+      }
+
+      .mine-row {
+        display: flex;
+        padding: 12px 16px;
+        font-size: 13px;
+        color: #4a4247;
+        border-bottom: 1px solid #f7f2ef;
+      }
+
+      .mine-row:last-child {
+        border-bottom: 0;
+      }
+
+      .mine-row .chev {
+        margin-left: auto;
+        color: #c9bfc4;
+      }
+
+      .empty-hint {
+        padding: 30px 12px;
+        color: #a9b4ad;
+        font-size: 12.5px;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="crumbs"><a href="./index.html">← 返回总览</a></div>
+      <div class="head">
+        <h1>微信 · 概念重设计（桌面版）</h1>
+        <span class="tag">非官方 · 概念稿</span>
+        <span class="live-tag">本地演示 · 不联网</span>
+      </div>
+      <div class="sub">
+        按 Windows 版微信的布局重画：<b>最左一条深色导航条 + 中间会话列表 + 右边聊天区</b>。
+        左边四个图标分别切"聊天 / 通讯录 / 朋友圈 / 我"；点会话就能聊，发消息有本地自动回复，点气泡可以加 ❤。
+      </div>
+
+      <div class="win">
+        <div class="win-bar">
+          <span class="win-ico">
+            <svg viewBox="0 0 96 96" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="g-wxd" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#9CC4B2" />
+                  <stop offset="1" stop-color="#6E9C8C" />
+                </linearGradient>
+              </defs>
+              <rect width="96" height="96" rx="24" fill="url(#g-wxd)" />
+              <circle cx="38" cy="43" r="17" fill="#ffffff" fill-opacity="0.94" />
+              <path d="M29 57 L23 66 L35 62 Z" fill="#ffffff" fill-opacity="0.94" />
+              <circle cx="61" cy="57" r="13.5" fill="#ffffff" />
+              <path d="M70 66 L76 75 L77 64 Z" fill="#ffffff" />
+              <circle cx="56.5" cy="57" r="1.9" fill="#6E9C8C" />
+              <circle cx="61" cy="57" r="1.9" fill="#6E9C8C" />
+              <circle cx="65.5" cy="57" r="1.9" fill="#6E9C8C" />
+            </svg>
+          </span>
+          <span class="win-title">微信 · 概念重设计（桌面版）— 本地演示</span>
+          <span class="win-btns"><span>─</span><span>▢</span><span class="close">✕</span></span>
+        </div>
+        <div class="win-body">
+          <aside class="rail">
+            <div class="rail-avatar">珑</div>
+            <div class="rail-icons">
+              <button class="rail-btn on" data-rail="chat" data-rb title="聊天"></button>
+              <button class="rail-btn" data-rail="contacts" data-rb title="通讯录"></button>
+              <button class="rail-btn" data-rail="moments" data-rb title="朋友圈"></button>
+              <button class="rail-btn" data-rail="mine" data-rb title="我"></button>
+            </div>
+            <div class="rail-bottom">⚙</div>
+          </aside>
+
+          <section class="list-col">
+            <div class="list-search"><input data-search placeholder="搜索" /></div>
+            <div class="list-head" data-list-head>聊天</div>
+            <div class="compose" data-compose style="display: none">
+              <input data-mcom placeholder="写点心情…（回车发布）" />
+            </div>
+            <div class="list-body" data-list></div>
+          </section>
+
+          <section class="main-col">
+            <div class="pane on" data-pane="chat">
+              <div class="chat-head"><b data-chat-name>学习小组</b><span class="who" data-chat-who></span></div>
+              <div class="chat-body" data-msgs></div>
+              <div class="chat-input">
+                <input data-input placeholder="说点什么…（回车发送）" />
+                <button class="btn-send" data-send>发送</button>
+              </div>
+            </div>
+            <div class="pane" data-pane="contacts">
+              <div class="grid-pane" data-contacts></div>
+            </div>
+            <div class="pane" data-pane="moments">
+              <div class="moment-feed" data-mfeed></div>
+            </div>
+            <div class="pane" data-pane="mine">
+              <div class="mine-wrap">
+                <div class="mine-card">
+                  <div class="mine-avatar">珑</div>
+                  <div class="mine-name">阿珑</div>
+                  <div class="mine-id">微信号：long_2026</div>
+                  <div class="mine-rows">
+                    <div class="mine-row"><span>收藏</span><span class="chev">›</span></div>
+                    <div class="mine-row"><span>相册</span><span class="chev">›</span></div>
+                    <div class="mine-row"><span>表情</span><span class="chev">›</span></div>
+                    <div class="mine-row"><span>设置</span><span class="chev">›</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div class="notes" style="margin-top: 30px; grid-template-columns: 1fr 1fr">
+        <div class="panel">
+          <h3>桌面版改了什么</h3>
+          <ul>
+            <li>从手机竖屏改成 Windows 版微信式的三栏：导航条 / 会话列表 / 聊天区</li>
+            <li>深色导航条上的四个图标 = 聊天、通讯录、朋友圈、我，未读数字直接标在图标上</li>
+            <li>通讯录变成大卡片网格，点一下直接在右边打开聊天</li>
+            <li>朋友圈发布框移到会话列表下方，右边看动态流</li>
+            <li>依然是本地演示：回复、点赞、发布全离线</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>配色</h3>
+          <div class="swatches">
+            <div class="sw"><i style="background: #3e4b46"></i>导航条 #3E4B46 · 深豆绿</div>
+            <div class="sw"><i style="background: #6e9c8c"></i>主色 #6E9C8C · 未读、图标</div>
+            <div class="sw"><i style="background: #f7f4f1"></i>列表底 #F7F4F1 · 会话栏</div>
+            <div class="sw"><i style="background: #fbf9f7"></i>奶油白 #FBF9F7 · 聊天区</div>
+            <div class="sw"><i style="background: #c1a15f"></i>香槟金 #C1A15F · 窗框细边</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="footnote">
+        ※ 本页为个人设计练习的概念重设计稿：图标与界面均为原创风格，不使用官方标志，与微信官方无关；人物、消息均为虚构示例。
+        演示功能全部在本地运行、不联网。
+        <a href="#" data-reset style="color: inherit">重置演示数据</a>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        const $ = (s, r = document) => r.querySelector(s);
+        const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+        const KEY = 'concept-wechat-desktop-v1';
+        const esc = (s) =>
+          String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+        const SEED = {
+          v: 1,
+          convs: [
+            {
+              id: 'group', name: '学习小组', bg: '#EDF1ED', pinned: true, time: '9:32', unread: 3,
+              msgs: [{ from: 'them', text: '那我把资料发群里～' }],
+              replies: ['好呀好呀，我下午就看', '收到！我先整理第三章的内容', '那我先把大纲列出来～'],
+            },
+            {
+              id: 'alan', name: '阿蓝', bg: '#EAEEF5', time: '9:20', unread: 1,
+              msgs: [{ from: 'them', text: '[图片] 昨天的落日太好看了' }],
+              replies: ['嘿嘿，手机随手拍的', '下次一起去看呀', '你今天拍到什么好照片了？'],
+            },
+            {
+              id: 'mama', name: '妈妈', bg: '#F3EEE6', time: '8:55', unread: 0,
+              msgs: [{ from: 'them', text: '记得吃早饭呀' }],
+              replies: ['好～你也要按时吃', '嗯嗯，最近忙不忙？', '周末回家吃饭吗？'],
+            },
+            {
+              id: 'room', name: '大学室友群', bg: '#EFEAF2', time: '昨天', unread: 0,
+              msgs: [{ from: 'them', text: '周六聚餐的地方定了没？' }],
+              replies: ['我来看看还有没有位置', '定了定了，就在学校后门那家', '时间先定在下午五点怎么样？'],
+            },
+            {
+              id: 'xiaozhi', name: '小栀', bg: '#F5E9EE', time: '昨天', unread: 0,
+              msgs: [
+                { from: 'them', text: '今晚 8 点小组讨论吗？我先把资料整理好～' },
+                { from: 'me', text: '好呀！我写完周报就进会议 ✨', heart: 1 },
+                { from: 'them', text: '好，那我 7:50 开好房间等你' },
+              ],
+              replies: ['嗯嗯，我在的', '资料已经发你邮箱啦', '好，那晚点见～'],
+            },
+          ],
+          moments: [
+            { id: 'm1', author: '阿蓝', bg: '#EAEEF5', time: '今天 18:20', text: '今天的落日像是打翻的橘子汽水 🍊', likes: 3, liked: false },
+            { id: 'm2', author: '小栀', bg: '#F5E9EE', time: '今天 12:05', text: '歌单更新了！最近单曲循环的一首，推荐给你 🎧', likes: 5, liked: true },
+            { id: 'm3', author: '学习小组', bg: '#EDF1ED', time: '昨天 21:47', text: '第三章习题终于写完啦，撒花 🎉', likes: 2, liked: false },
+          ],
+        };
+
+        let state;
+        try {
+          const s = JSON.parse(localStorage.getItem(KEY));
+          state = s && s.v === 1 ? s : JSON.parse(JSON.stringify(SEED));
+        } catch (e) {
+          state = JSON.parse(JSON.stringify(SEED));
+        }
+        const saveState = () => {
+          try {
+            localStorage.setItem(KEY, JSON.stringify(state));
+          } catch (e) {}
+        };
+        const conv = (id) => state.convs.find((c) => c.id === id);
+        const CONTACT_NOTES = {
+          group: '一起做课程项目的小组', alan: '摄影搭子 · 图书馆常客', mama: '记得常给妈妈打电话',
+          room: '大学室友 · 卧谈会主力', xiaozhi: '高中同学 · 歌单互换',
+        };
+
+        const RAIL_ICONS = {
+          chat: '<svg viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="12.5" rx="4"/><path d="M9 17.5v3l3.5-3"/></svg>',
+          contacts: '<svg viewBox="0 0 24 24"><circle cx="9" cy="9.5" r="3.2"/><path d="M4 19c.7-3.2 2.4-4.8 5-4.8s4.3 1.6 5 4.8"/><circle cx="16.6" cy="10" r="2.4"/><path d="M15.4 14.8c1.8.3 3.1 1.6 3.6 4.2"/></svg>',
+          moments: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M15 9l-1.8 4.2L9 15l1.8-4.2z"/></svg>',
+          mine: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.6" r="3.6"/><path d="M5.4 19.5c.9-3.6 3.1-5.3 6.6-5.3s5.7 1.7 6.6 5.3"/></svg>',
+        };
+
+        const listHead = $('[data-list-head]');
+        const listBody = $('[data-list]');
+        const search = $('[data-search]');
+        const compose = $('[data-compose]');
+        const mcom = $('[data-mcom]');
+        const msgs = $('[data-msgs]');
+        const chatName = $('[data-chat-name]');
+        const chatWho = $('[data-chat-who]');
+        const input = $('[data-input]');
+
+        let rail = 'chat';
+        let current = 'group';
+        let query = '';
+        let typing = null;
+        const replyIdx = {};
+
+        const unreadTotal = () => state.convs.reduce((s, c) => s + (c.unread || 0), 0);
+
+        function setRail(next) {
+          rail = next;
+          if (next === 'contacts') listHead.textContent = '通讯录';
+          if (next === 'chat') listHead.textContent = '聊天';
+          if (next === 'moments') listHead.textContent = '朋友圈';
+          if (next === 'mine') listHead.textContent = '我的';
+          compose.style.display = next === 'moments' ? 'block' : 'none';
+          search.parentElement.style.display = next === 'moments' ? 'none' : 'block';
+          render();
+        }
+
+        function render() {
+          $$('.rail-btn').forEach((b) => b.classList.toggle('on', b.dataset.rail === rail));
+          $$('.rail-btn').forEach((b) => {
+            if (b.dataset.rail !== 'chat') return;
+            const total = unreadTotal();
+            let badge = $('.rail-badge', b);
+            if (total > 0) {
+              if (!badge) {
+                badge = document.createElement('span');
+                badge.className = 'rail-badge';
+                b.appendChild(badge);
+              }
+              badge.textContent = total;
+            } else if (badge) {
+              badge.remove();
+            }
+          });
+          $$('.pane').forEach((p) => p.classList.toggle('on', p.dataset.pane === rail));
+          if (rail === 'chat') renderConvList();
+          if (rail === 'contacts') renderContacts();
+          if (rail === 'moments') renderMoments();
+          if (rail === 'mine') listBody.innerHTML = '<div class="empty-hint">小天地在这里，右边是资料卡 →</div>';
+          if (rail === 'chat') renderChat();
+        }
+
+        function renderConvList() {
+          const rows = state.convs
+            .filter((c) => !query || c.name.includes(query))
+            .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+          listBody.innerHTML =
+            rows
+              .map((c) => {
+                const last = c.msgs[c.msgs.length - 1] || {};
+                const preview = (last.from === 'me' ? '我：' : '') + (last.text || '');
+                return (
+                  '<div class="conv-row' + (c.id === current ? ' on' : '') + '" data-open="' + c.id + '">' +
+                  '<div class="conv-avatar" style="background:' + c.bg + '">' + esc(c.name.charAt(0)) + '</div>' +
+                  '<div class="conv-main"><div class="conv-name">' + esc(c.name) + '</div>' +
+                  '<div class="conv-preview">' + esc(preview) + '</div></div>' +
+                  '<div class="conv-side"><span class="conv-time">' + esc(c.time) + '</span>' +
+                  (c.unread > 0 ? '<span class="badge">' + c.unread + '</span>' : '') +
+                  '</div></div>'
+                );
+              })
+              .join('') || '<div class="empty-hint">没有找到相关会话</div>';
+          $$('[data-open]', listBody).forEach((row) =>
+            row.addEventListener('click', () => {
+              rail = 'chat';
+              openChat(row.dataset.open);
+            }),
+          );
+        }
+
+        function renderContacts() {
+          listBody.innerHTML = '<div class="empty-hint">看右边的联系人卡片，点一下就能聊 →</div>';
+          $('[data-contacts]').innerHTML = state.convs
+            .map(
+              (c) =>
+                '<div class="contact-card" data-copen="' + c.id + '">' +
+                '<div class="conv-avatar" style="background:' + c.bg + '">' + esc(c.name.charAt(0)) + '</div>' +
+                '<b>' + esc(c.name) + '</b><div class="note">' + esc(CONTACT_NOTES[c.id] || '') + '</div></div>',
+            )
+            .join('');
+          $$('[data-copen]', $('[data-contacts]')).forEach((card) =>
+            card.addEventListener('click', () => {
+              rail = 'chat';
+              openChat(card.dataset.copen);
+            }),
+          );
+        }
+
+        function renderMoments() {
+          listBody.innerHTML = '<div class="empty-hint">发布框在上面，动态流在右边 →</div>';
+          $('[data-mfeed]').innerHTML = state.moments
+            .map(
+              (m) =>
+                '<div class="moment">' +
+                '<div class="moment-top"><div class="conv-avatar" style="background:' + m.bg + '">' + esc(m.author.charAt(0)) + '</div>' +
+                '<b>' + esc(m.author) + '</b><span class="time">' + esc(m.time) + '</span></div>' +
+                '<div class="moment-text">' + esc(m.text) + '</div>' +
+                '<div class="moment-foot"><span class="like-btn' + (m.liked ? ' on' : '') + '" data-like="' + m.id + '">❤ ' + m.likes + '</span>' +
+                (m.author === '我' ? '<span class="moment-del" data-mdel="' + m.id + '">删除</span>' : '') +
+                '</div></div>',
+            )
+            .join('');
+          $$('[data-like]').forEach((btn) =>
+            btn.addEventListener('click', () => {
+              const m = state.moments.find((x) => x.id === btn.dataset.like);
+              m.liked = !m.liked;
+              m.likes += m.liked ? 1 : -1;
+              saveState();
+              render();
+            }),
+          );
+          $$('[data-mdel]').forEach((btn) =>
+            btn.addEventListener('click', () => {
+              state.moments = state.moments.filter((x) => x.id !== btn.dataset.mdel);
+              saveState();
+              render();
+            }),
+          );
+        }
+
+        function openChat(id) {
+          const c = conv(id);
+          if (c && c.unread) {
+            c.unread = 0;
+            saveState();
+          }
+          current = id;
+          render();
+        }
+
+        function renderChat() {
+          const c = conv(current);
+          if (!c) return;
+          chatName.textContent = c.name;
+          chatWho.textContent = '本地演示 · 非官方概念稿';
+          const isTyping = typing === c.id;
+          msgs.innerHTML =
+            c.msgs
+              .map((m, i) => {
+                const mine = m.from === 'me';
+                const avatar =
+                  '<div class="conv-avatar" style="background:' + (mine ? '#EDF1ED' : c.bg) + '">' +
+                  (mine ? '珑' : esc(c.name.charAt(0))) +
+                  '</div>';
+                return (
+                  '<div class="msg ' + (mine ? 'me' : 'them') + '" data-msg="' + i + '">' + avatar +
+                  '<div class="bubble">' + esc(m.text) + '</div></div>' +
+                  (m.heart > 0
+                    ? '<div class="react"><span class="heart-chip' + ' on" data-heart="' + i + '">❤ ' + m.heart + '</span></div>'
+                    : '')
+                );
+              })
+              .join('') +
+            (isTyping ? '<div class="typing">对方正在输入…</div>' : '');
+          $$('[data-msg]', msgs).forEach((row) =>
+            row.addEventListener('click', () => {
+              const m = c.msgs[Number(row.dataset.msg)];
+              m.heart = m.heart ? 0 : 1;
+              if (!m.heart) delete m.heart;
+              saveState();
+              render();
+            }),
+          );
+          $$('[data-heart]', msgs).forEach((chip) =>
+            chip.addEventListener('click', (e) => {
+              e.stopPropagation();
+              const m = c.msgs[Number(chip.dataset.heart)];
+              delete m.heart;
+              saveState();
+              render();
+            }),
+          );
+          msgs.scrollTop = msgs.scrollHeight;
+        }
+
+        function send() {
+          const text = input.value.trim();
+          if (!text) return;
+          const c = conv(current);
+          input.value = '';
+          c.msgs.push({ from: 'me', text });
+          saveState();
+          typing = c.id;
+          render();
+          const idx = replyIdx[c.id] || 0;
+          replyIdx[c.id] = idx + 1;
+          setTimeout(() => {
+            if (typing === c.id) typing = null;
+            c.msgs.push({ from: 'them', text: c.replies[idx % c.replies.length] });
+            saveState();
+            render();
+          }, 1100);
+        }
+
+        function publishMoment() {
+          const text = mcom.value.trim();
+          if (!text) return;
+          mcom.value = '';
+          state.moments.unshift({ id: 'm' + Date.now(), author: '我', bg: '#EAF3EE', time: '刚刚', text, likes: 0, liked: false });
+          saveState();
+          render();
+        }
+
+        /* 图标注入 */
+        $$('.rail-btn').forEach((b) => {
+          b.innerHTML = RAIL_ICONS[b.dataset.rail] || '';
+        });
+
+        /* 事件 */
+        $$('.rail-btn').forEach((b) => b.addEventListener('click', () => setRail(b.dataset.rail)));
+        $('[data-send]').addEventListener('click', send);
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') send();
+        });
+        search.addEventListener('input', () => {
+          query = search.value.trim();
+          renderConvList();
+        });
+        mcom.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') publishMoment();
+        });
+
+        const resetEl = $('[data-reset]');
+        if (resetEl) {
+          resetEl.addEventListener('click', (e) => {
+            e.preventDefault();
+            try {
+              localStorage.removeItem(KEY);
+            } catch (err) {}
+            location.reload();
+          });
+        }
+
+        setRail('chat');
+        openChat('group');
+      })();
+    </script>
+  </body>
+</html>

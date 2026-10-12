@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <title>飞书 · 概念重设计（非官方 · 可交互演示）</title>
     <link rel="stylesheet" href="./style.css" />
+    <link rel="icon" href="./icons/飞书.png" />
     <style>
       body {
         --accent: #3370ff;
@@ -759,7 +760,7 @@
               <li>日历页做成时间轴：站会、周会、深度工作一眼排开</li>
               <li>加入"专注中"时段：自动静音消息，把打扰挡在门外</li>
               <li>整体更轻更白，重要的事用颜色说话</li>
-              <li>演示功能全部<b>本地离线</b>：聊天、待办、加入状态都在浏览器里</li>
+              <li>演示功能全部<b>本地离线</b>：聊天、待办、加待办、文档编辑、状态切换都在浏览器里</li>
             </ul>
           </div>
         </div>
@@ -1035,8 +1036,12 @@
           });
         }
 
+        // 暴露给扩展脚本（文档 / 我的 / 添加待办）
+        window.__fs = { state, saveState, renderAll, phones, esc, $: $, $$: $$ };
+
         renderAll();
       })();
     </script>
+    <script src="./飞书-more.js"></script>
   </body>
 </html>

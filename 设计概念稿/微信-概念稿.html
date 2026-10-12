@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <title>微信 · 概念重设计（非官方 · 可交互演示）</title>
     <link rel="stylesheet" href="./style.css" />
+    <link rel="icon" href="./icons/微信.png" />
     <style>
       body {
         --accent: #0fa968;
@@ -532,7 +533,7 @@
               <li>消息下可以点"❤"轻回应，不用打字也能有反应</li>
               <li>输入栏变成胶囊形，整页视觉更安静</li>
               <li>保留"绿"的记忆点，调成更安静的灰调豆绿，点缀一点香槟金</li>
-              <li>这台机器上的功能都是<b>本地演示</b>：发消息、回复、❤、搜索，全部离线，不联网</li>
+              <li>这台机器上的功能都是<b>本地演示</b>：发消息、回复、❤、搜索、通讯录、朋友圈、表情面板，全部离线，不联网</li>
             </ul>
           </div>
         </div>
@@ -838,8 +839,12 @@
           });
         }
 
+        // 暴露给扩展脚本（通讯录 / 朋友圈 / 我 / 表情面板）
+        window.__wx = { state, saveState, renderAll, phones, conv, esc, $: $, $$: $$ };
+
         renderAll();
       })();
     </script>
+    <script src="./微信-more.js"></script>
   </body>
 </html>
