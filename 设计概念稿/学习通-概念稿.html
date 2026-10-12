@@ -1,0 +1,880 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>学习通 · 概念重设计（非官方 · 可交互演示）</title>
+    <link rel="stylesheet" href="./style.css" />
+    <style>
+      body {
+        --accent: #f07a3c;
+        --accent-soft: #ffeee4;
+        --accent-ink: #c95a20;
+      }
+
+      .cx-view {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+        background: #fdfaf7;
+      }
+
+      .greet {
+        padding: 6px 20px 12px;
+      }
+
+      .greet b {
+        font-size: 20px;
+        display: block;
+      }
+
+      .greet .s {
+        font-size: 12.5px;
+        color: #9b958f;
+        margin-top: 5px;
+      }
+
+      .goal {
+        margin: 0 16px 12px;
+        background: linear-gradient(135deg, #ffd9a8, #ffb87a);
+        border-radius: 20px;
+        padding: 15px 16px;
+        color: #7a4413;
+        box-shadow: 0 12px 26px rgba(240, 122, 60, 0.22);
+      }
+
+      .goal .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        font-weight: 700;
+      }
+
+      .goal .row .n {
+        font-size: 18px;
+      }
+
+      .goal .bar {
+        height: 9px;
+        background: rgba(255, 255, 255, 0.65);
+        border-radius: 999px;
+        margin-top: 10px;
+        overflow: hidden;
+      }
+
+      .goal .bar i {
+        display: block;
+        height: 100%;
+        width: 0;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #ff9d5c, #f07a3c);
+        transition: width 0.35s ease;
+      }
+
+      .sec {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 4px 20px 8px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #5c554f;
+      }
+
+      .tasks {
+        padding: 0 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .task {
+        background: #fff;
+        border-radius: 18px;
+        padding: 12px 14px;
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        box-shadow: 0 6px 16px rgba(90, 70, 50, 0.07);
+        cursor: pointer;
+      }
+
+      .task .ck {
+        width: 22px;
+        height: 22px;
+        border-radius: 8px;
+        border: 2px solid #f0b58c;
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        color: #fff;
+      }
+
+      .task.done .ck {
+        background: linear-gradient(135deg, #ffc069, #f07a3c);
+        border-color: transparent;
+      }
+
+      .task .main {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .task .t {
+        font-size: 13.5px;
+        font-weight: 600;
+      }
+
+      .task.done .t {
+        color: #b3aca5;
+        text-decoration: line-through;
+      }
+
+      .task .s {
+        font-size: 11.5px;
+        color: #a39c94;
+        margin-top: 3px;
+      }
+
+      .chip {
+        font-size: 10.5px;
+        border-radius: 999px;
+        padding: 3px 9px;
+        flex: 0 0 auto;
+        font-weight: 600;
+      }
+
+      .chip.now {
+        background: #ffeee4;
+        color: #c95a20;
+      }
+
+      .chip.soon {
+        background: #fff2ea;
+        color: #c95a20;
+        border: 1px solid #ffd9c0;
+      }
+
+      .courses {
+        padding: 0 14px;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      .course {
+        border-radius: 16px;
+        padding: 12px;
+        color: #fff;
+      }
+
+      .course b {
+        font-size: 12.5px;
+        display: block;
+        line-height: 1.5;
+      }
+
+      .course .p {
+        margin-top: 10px;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.35);
+        overflow: hidden;
+      }
+
+      .course .p i {
+        display: block;
+        height: 100%;
+        background: #fff;
+        border-radius: 999px;
+      }
+
+      /* ---------- 打卡页 ---------- */
+      .streak {
+        margin: 6px 16px 12px;
+        border-radius: 22px;
+        padding: 18px;
+        background: linear-gradient(135deg, #ffe3c2, #ffc48c);
+        color: #7a4413;
+        box-shadow: 0 14px 30px rgba(240, 122, 60, 0.25);
+        text-align: center;
+      }
+
+      .streak .big {
+        font-size: 30px;
+        font-weight: 800;
+      }
+
+      .streak .s {
+        font-size: 12.5px;
+        margin-top: 4px;
+        opacity: 0.85;
+      }
+
+      .bars {
+        margin: 4px 20px 0;
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 8px;
+        height: 100px;
+        padding: 0 6px;
+        border-bottom: 1px solid #f2ece6;
+      }
+
+      .bars .b {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        height: 100%;
+      }
+
+      .bars .b i {
+        display: block;
+        width: 100%;
+        border-radius: 8px 8px 4px 4px;
+        background: #ffe0c8;
+      }
+
+      .bars .b.on i {
+        background: linear-gradient(180deg, #ffb87a, #f07a3c);
+      }
+
+      .bars .b .d {
+        font-size: 10px;
+        color: #a39c94;
+      }
+
+      .badges {
+        display: flex;
+        gap: 10px;
+        padding: 14px 20px 6px;
+      }
+
+      .badge {
+        flex: 1;
+        background: #fff;
+        border-radius: 16px;
+        padding: 12px 6px;
+        text-align: center;
+        box-shadow: 0 6px 16px rgba(90, 70, 50, 0.07);
+      }
+
+      .badge .e {
+        font-size: 22px;
+      }
+
+      .badge .n {
+        font-size: 10.5px;
+        color: #8b847c;
+        margin-top: 5px;
+      }
+
+      .focus-btn {
+        margin: 14px 20px 8px;
+        border-radius: 999px;
+        padding: 14px;
+        text-align: center;
+        color: #fff;
+        font-weight: 700;
+        font-size: 14.5px;
+        background: linear-gradient(135deg, #ffa25c, #f07a3c);
+        box-shadow: 0 12px 26px rgba(240, 122, 60, 0.32);
+      }
+
+      .week-stat {
+        text-align: center;
+        font-size: 11.5px;
+        color: #a39c94;
+        padding: 6px 20px 10px;
+      }
+    </style>
+    <style>
+      /* ===== v2 高级少女感：干枯玫瑰 / 奶油白 / 香槟金点缀 ===== */
+      body {
+        --accent: #c48a9e;
+        --accent-soft: #f8eff2;
+        --accent-ink: #a26a80;
+      }
+
+      .cx-view {
+        background: #fdfbf8;
+      }
+
+      .greet b {
+        font-weight: 600;
+        letter-spacing: 0.08em;
+      }
+
+      .greet .s {
+        color: #a29a94;
+      }
+
+      .goal {
+        background: linear-gradient(135deg, #f6e3d9, #eed2c2);
+        color: #7a4a3a;
+        border: 1px solid rgba(255, 255, 255, 0.7);
+        box-shadow: 0 16px 34px rgba(196, 138, 158, 0.2);
+      }
+
+      .goal .row .n {
+        letter-spacing: 0.04em;
+      }
+
+      .goal .bar {
+        background: rgba(255, 255, 255, 0.8);
+      }
+
+      .goal .bar i {
+        background: linear-gradient(90deg, #d8a3b4, #c48a9e);
+      }
+
+      .sec {
+        color: #6e6468;
+        letter-spacing: 0.04em;
+      }
+
+      .task {
+        border: 1px solid #f2eae6;
+        border-radius: 16px;
+        box-shadow: 0 6px 18px rgba(120, 95, 105, 0.05);
+      }
+
+      .task .ck {
+        border-color: #e3c3ce;
+      }
+
+      .task.done .ck {
+        background: linear-gradient(135deg, #d8a3b4, #c48a9e);
+      }
+
+      .task .t {
+        font-weight: 600;
+      }
+
+      .chip.now {
+        background: #f8eff2;
+        color: #a26a80;
+        border: 1px solid #f0dce3;
+      }
+
+      .chip.soon {
+        background: #fbf6ef;
+        color: #a98a47;
+        border: 1px solid #eedfc4;
+      }
+
+      .streak {
+        background: linear-gradient(135deg, #f7e7dc, #eed3c3);
+        color: #7a4a3a;
+        border: 1px solid rgba(255, 255, 255, 0.7);
+        box-shadow: 0 16px 34px rgba(196, 138, 158, 0.2);
+      }
+
+      .streak .big {
+        letter-spacing: 0.06em;
+      }
+
+      .bars .b i {
+        background: #f4e7e3;
+      }
+
+      .bars .b.on i {
+        background: linear-gradient(180deg, #d8a3b4, #c48a9e);
+      }
+
+      .bars .b .d {
+        color: #b3a9a4;
+      }
+
+      .badge {
+        border: 1px solid #f2eae6;
+        box-shadow: 0 6px 18px rgba(120, 95, 105, 0.05);
+      }
+
+      .badge .n {
+        color: #9a928c;
+      }
+
+      .focus-btn {
+        background: linear-gradient(135deg, #cd98a9, #b87c90);
+        letter-spacing: 0.08em;
+        box-shadow: 0 14px 28px rgba(196, 138, 158, 0.28);
+      }
+
+      .focus-btn.running {
+        background: #fff;
+        color: #a26a80;
+        box-shadow: inset 0 0 0 2px #eed4dd;
+      }
+
+      .week-stat {
+        color: #b3a9a4;
+        letter-spacing: 0.02em;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="crumbs"><a href="./index.html">← 返回总览</a></div>
+      <div class="head">
+        <h1>学习通 · 概念重设计</h1>
+        <span class="tag">非官方 · 概念稿</span>
+        <span class="live-tag">本地演示 · 不联网</span>
+      </div>
+      <div class="sub">
+        把"任务清单"变成"养成游戏"。<b>两台手机都能点</b>：勾一下今日任务，进度条和打卡天数会跟着动；点"开始专注"会跑一个 25 分钟的本地计时器。
+      </div>
+
+      <div class="layout">
+        <div class="phones">
+          <!-- 手机 A：首页 -->
+          <div class="phone">
+            <div class="screen">
+              <div class="notch"></div>
+              <div class="status"><span>9:41</span><span class="right">▮▮▮ ⌁</span></div>
+              <div class="screen-body">
+                <div class="cx-view" data-view="home">
+                  <div class="greet">
+                    <b>晚上好呀 🌙</b>
+                    <div class="s" data-greet-sub></div>
+                  </div>
+                  <div class="goal">
+                    <div class="row"><span>今日目标</span><span class="n" data-goal-num></span></div>
+                    <div class="bar"><i data-goal-bar></i></div>
+                  </div>
+                  <div class="sec"><span>今日任务</span><span style="color: #c95a20" data-pending></span></div>
+                  <div class="tasks">
+                    <div class="task" data-task="video">
+                      <span class="ck"></span>
+                      <div class="main">
+                        <div class="t">视频课《数据可视化》</div>
+                        <div class="s">还剩 30 分钟 · 第三章</div>
+                      </div>
+                      <span class="chip now">继续看</span>
+                    </div>
+                    <div class="task" data-task="hw">
+                      <span class="ck"></span>
+                      <div class="main">
+                        <div class="t">作业：第三章习题</div>
+                        <div class="s">今晚 23:59 截止</div>
+                      </div>
+                      <span class="chip soon">待提交</span>
+                    </div>
+                    <div class="task" data-task="checkin">
+                      <span class="ck"></span>
+                      <div class="main">
+                        <div class="t">每日打卡</div>
+                        <div class="s" data-checkin-sub></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="sec" style="margin-top: 12px"><span>我的课程</span></div>
+                  <div class="courses">
+                    <div class="course" style="background: linear-gradient(135deg, #d9b49e, #c08a76)">
+                      <b>数据可视化</b>
+                      <div class="p"><i style="width: 62%"></i></div>
+                    </div>
+                    <div class="course" style="background: linear-gradient(135deg, #d3a3a8, #b97f86)">
+                      <b>大学英语</b>
+                      <div class="p"><i style="width: 35%"></i></div>
+                    </div>
+                  </div>
+                  <div class="tabbar" data-tabbar>
+                    <div class="tab on" data-tab="首页"><span class="ti">🏠</span>首页</div>
+                    <div class="tab" data-tab="课程"><span class="ti">📚</span>课程</div>
+                    <div class="tab" data-tab="打卡"><span class="ti">🌱</span>打卡</div>
+                    <div class="tab" data-tab="我的"><span class="ti">🙂</span>我的</div>
+                  </div>
+                </div>
+
+                <div class="cx-view" data-view="checkin" style="display: none">
+                  <div class="streak">
+                    <div class="big" data-streak-big></div>
+                    <div class="s" data-streak-sub></div>
+                  </div>
+                  <div class="bars">
+                    <div class="b"><i style="height: 45%"></i><span class="d">一</span></div>
+                    <div class="b"><i style="height: 70%"></i><span class="d">二</span></div>
+                    <div class="b"><i style="height: 30%"></i><span class="d">三</span></div>
+                    <div class="b"><i style="height: 85%"></i><span class="d">四</span></div>
+                    <div class="b"><i style="height: 55%"></i><span class="d">五</span></div>
+                    <div class="b on"><i style="height: 66%"></i><span class="d">六</span></div>
+                    <div class="b"><i style="height: 12%"></i><span class="d">日</span></div>
+                  </div>
+                  <div class="badges">
+                    <div class="badge"><div class="e">🌱</div><div class="n">7 天萌芽</div></div>
+                    <div class="badge"><div class="e">🌙</div><div class="n">夜猫子</div></div>
+                    <div class="badge"><div class="e">📚</div><div class="n">读书人</div></div>
+                  </div>
+                  <div class="focus-btn" data-focus>开始专注 · 25:00</div>
+                  <div class="week-stat">本周累计 4.2 小时 · 比上周多了 40 分钟 💪</div>
+                  <div class="tabbar" data-tabbar>
+                    <div class="tab" data-tab="首页"><span class="ti">🏠</span>首页</div>
+                    <div class="tab" data-tab="课程"><span class="ti">📚</span>课程</div>
+                    <div class="tab on" data-tab="打卡"><span class="ti">🌱</span>打卡</div>
+                    <div class="tab" data-tab="我的"><span class="ti">🙂</span>我的</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="cap">① 首页 · 点任务试试勾选</div>
+          </div>
+
+          <!-- 手机 B：打卡页 -->
+          <div class="phone">
+            <div class="screen">
+              <div class="notch"></div>
+              <div class="status"><span>9:41</span><span class="right">▮▮▮ ⌁</span></div>
+              <div class="screen-body">
+                <div class="cx-view" data-view="home" style="display: none">
+                  <div class="greet">
+                    <b>晚上好呀 🌙</b>
+                    <div class="s" data-greet-sub></div>
+                  </div>
+                  <div class="goal">
+                    <div class="row"><span>今日目标</span><span class="n" data-goal-num></span></div>
+                    <div class="bar"><i data-goal-bar></i></div>
+                  </div>
+                  <div class="sec"><span>今日任务</span><span style="color: #c95a20" data-pending></span></div>
+                  <div class="tasks">
+                    <div class="task" data-task="video">
+                      <span class="ck"></span>
+                      <div class="main">
+                        <div class="t">视频课《数据可视化》</div>
+                        <div class="s">还剩 30 分钟 · 第三章</div>
+                      </div>
+                      <span class="chip now">继续看</span>
+                    </div>
+                    <div class="task" data-task="hw">
+                      <span class="ck"></span>
+                      <div class="main">
+                        <div class="t">作业：第三章习题</div>
+                        <div class="s">今晚 23:59 截止</div>
+                      </div>
+                      <span class="chip soon">待提交</span>
+                    </div>
+                    <div class="task" data-task="checkin">
+                      <span class="ck"></span>
+                      <div class="main">
+                        <div class="t">每日打卡</div>
+                        <div class="s" data-checkin-sub></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="sec" style="margin-top: 12px"><span>我的课程</span></div>
+                  <div class="courses">
+                    <div class="course" style="background: linear-gradient(135deg, #d9b49e, #c08a76)">
+                      <b>数据可视化</b>
+                      <div class="p"><i style="width: 62%"></i></div>
+                    </div>
+                    <div class="course" style="background: linear-gradient(135deg, #d3a3a8, #b97f86)">
+                      <b>大学英语</b>
+                      <div class="p"><i style="width: 35%"></i></div>
+                    </div>
+                  </div>
+                  <div class="tabbar" data-tabbar>
+                    <div class="tab on" data-tab="首页"><span class="ti">🏠</span>首页</div>
+                    <div class="tab" data-tab="课程"><span class="ti">📚</span>课程</div>
+                    <div class="tab" data-tab="打卡"><span class="ti">🌱</span>打卡</div>
+                    <div class="tab" data-tab="我的"><span class="ti">🙂</span>我的</div>
+                  </div>
+                </div>
+
+                <div class="cx-view" data-view="checkin">
+                  <div class="streak">
+                    <div class="big" data-streak-big></div>
+                    <div class="s" data-streak-sub></div>
+                  </div>
+                  <div class="bars">
+                    <div class="b"><i style="height: 45%"></i><span class="d">一</span></div>
+                    <div class="b"><i style="height: 70%"></i><span class="d">二</span></div>
+                    <div class="b"><i style="height: 30%"></i><span class="d">三</span></div>
+                    <div class="b"><i style="height: 85%"></i><span class="d">四</span></div>
+                    <div class="b"><i style="height: 55%"></i><span class="d">五</span></div>
+                    <div class="b on"><i style="height: 66%"></i><span class="d">六</span></div>
+                    <div class="b"><i style="height: 12%"></i><span class="d">日</span></div>
+                  </div>
+                  <div class="badges">
+                    <div class="badge"><div class="e">🌱</div><div class="n">7 天萌芽</div></div>
+                    <div class="badge"><div class="e">🌙</div><div class="n">夜猫子</div></div>
+                    <div class="badge"><div class="e">📚</div><div class="n">读书人</div></div>
+                  </div>
+                  <div class="focus-btn" data-focus>开始专注 · 25:00</div>
+                  <div class="week-stat">本周累计 4.2 小时 · 比上周多了 40 分钟 💪</div>
+                  <div class="tabbar" data-tabbar>
+                    <div class="tab" data-tab="首页"><span class="ti">🏠</span>首页</div>
+                    <div class="tab" data-tab="课程"><span class="ti">📚</span>课程</div>
+                    <div class="tab on" data-tab="打卡"><span class="ti">🌱</span>打卡</div>
+                    <div class="tab" data-tab="我的"><span class="ti">🙂</span>我的</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="cap">② 打卡页 · 点"开始专注"跑个计时器</div>
+          </div>
+        </div>
+
+        <div class="notes">
+          <div class="panel">
+            <h3>概念图标</h3>
+            <div class="bigicon">
+              <svg viewBox="0 0 96 96" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="g-cx" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#D8A9B8" />
+                    <stop offset="1" stop-color="#C48A9E" />
+                  </linearGradient>
+                </defs>
+                <rect width="96" height="96" rx="24" fill="url(#g-cx)" />
+                <path
+                  d="M23 34 C32 29, 40 29, 48 35 C56 29, 64 29, 73 34 L73 62 C64 57, 56 57, 48 63 C40 57, 32 57, 23 62 Z"
+                  fill="#ffffff"
+                />
+                <path d="M48 35 L48 63" stroke="#D8A9B8" stroke-width="2.5" stroke-linecap="round" />
+                <path d="M62 22l1.8 4.4 4.4 1.8-4.4 1.8-1.8 4.4-1.8-4.4-4.4-1.8 4.4-1.8z" fill="#ffffff" fill-opacity="0.95" />
+              </svg>
+              <div class="desc">一本摊开的书 + 一颗小星星，读书也会发光。<br />原创绘制，不是官方的标志。</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>风格关键词</h3>
+            <div class="kws">
+              <span class="kw">干枯玫瑰</span>
+              <span class="kw">香槟金点缀</span>
+              <span class="kw">任务变养成</span>
+              <span class="kw">打卡连续天数</span>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>配色</h3>
+            <div class="swatches">
+              <div class="sw"><i style="background: #c48a9e"></i>主色 #C48A9E · 按钮、进度</div>
+              <div class="sw"><i style="background: #d8a3b4"></i>玫瑰粉 #D8A3B4 · 渐变、进度条</div>
+              <div class="sw"><i style="background: #f8eff2"></i>浅玫瑰 #F8EFF2 · 卡片、标签</div>
+              <div class="sw"><i style="background: #fdfbf8"></i>奶油白 #FDFBF8 · 页面底</div>
+              <div class="sw"><i style="background: #c1a15f"></i>香槟金 #C1A15F · 细线点缀</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>改了什么</h3>
+            <ul>
+              <li>首页第一屏就回答"今天要学什么"，不用再翻课程列表</li>
+              <li>今日目标做成进度条，离达标还差多少一目了然</li>
+              <li>打卡页给"连续天数"一个大大的位置，配上周时长小柱状图</li>
+              <li>成就做成徽章收藏，学习变成慢慢收集的养成游戏</li>
+              <li>把冷色的"任务通知感"换成暖色的"被鼓励感"</li>
+              <li>勾选任务、打卡、专注计时全部<b>本地运行</b>，不联网</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="footnote">
+        ※ 本页为个人设计练习的概念重设计稿：图标与界面均为原创风格，不使用官方标志，与学习通官方无关；页面中的课程、任务均为虚构示例。
+        演示功能全部在本地运行，不连接任何网络。
+        <a href="#" data-reset style="color: inherit">重置演示数据</a>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        const $ = (s, r = document) => r.querySelector(s);
+        const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+        const KEY = 'concept-cxx-v2';
+
+        const SEED = { v: 2, done: { video: false, hw: false, checkin: true }, focusBonus: 0 };
+        let state;
+        try {
+          const s = JSON.parse(localStorage.getItem(KEY));
+          state = s && s.v === 2 && s.done ? s : JSON.parse(JSON.stringify(SEED));
+        } catch (e) {
+          state = JSON.parse(JSON.stringify(SEED));
+        }
+        const saveState = () => {
+          try {
+            localStorage.setItem(KEY, JSON.stringify(state));
+          } catch (e) {}
+        };
+
+        const TARGET = 60;
+        const minutes = () => 40 + (state.done.video ? 30 : 0) + (state.done.hw ? 10 : 0) + (state.focusBonus || 0);
+        const pad = (n) => String(n).padStart(2, '0');
+
+        const phones = $$('.phone').map((root, i) => {
+          const screenBody = $('.screen-body', root);
+          const phView = document.createElement('div');
+          phView.className = 'cx-view';
+          phView.style.display = 'none';
+          phView.innerHTML =
+            '<div class="ph-view"><div class="ph-emoji" data-ph-emoji>🌱</div><div data-ph-text></div><div class="ph-sub">这个演示先留白，做了首页和打卡两块</div></div>' +
+            '<div class="tabbar" data-tabbar><div class="tab" data-tab="首页"><span class="ti">🏠</span>首页</div><div class="tab" data-tab="课程"><span class="ti">📚</span>课程</div><div class="tab" data-tab="打卡"><span class="ti">🌱</span>打卡</div><div class="tab" data-tab="我的"><span class="ti">🙂</span>我的</div></div>';
+          screenBody.appendChild(phView);
+          return {
+            root,
+            homeView: $('[data-view="home"]', root),
+            checkinView: $('[data-view="checkin"]', root),
+            phView,
+            view: i === 0 ? { type: 'home' } : { type: 'checkin' },
+          };
+        });
+
+        /* ----- 专注计时器（运行时状态，不持久化） ----- */
+        let timer = { remain: 25 * 60, iv: null, flash: false };
+
+        function renderAll() {
+          phones.forEach(render);
+        }
+
+        function render(p) {
+          const v = p.view;
+          p.homeView.style.display = v.type === 'home' ? 'flex' : 'none';
+          p.checkinView.style.display = v.type === 'checkin' ? 'flex' : 'none';
+          p.phView.style.display = v.type === 'ph' ? 'flex' : 'none';
+          if (v.type === 'ph') {
+            $('[data-ph-emoji]', p.phView).textContent = v.emoji || '🌱';
+            $('[data-ph-text]', p.phView).textContent = '「' + v.label + '」在概念稿里先留个位置';
+          }
+          $$('.tab', p.root).forEach((t) => {
+            const label = t.dataset.tab;
+            const on =
+              (v.type === 'home' && label === '首页') ||
+              (v.type === 'checkin' && label === '打卡') ||
+              (v.type === 'ph' && label === v.label);
+            t.classList.toggle('on', on);
+          });
+
+          /* 首页联动 */
+          const m = minutes();
+          const sub =
+            m >= TARGET ? '今天已学 ' + m + ' 分钟，达标啦 🎉' : '今天已学 ' + m + ' 分钟，再 ' + (TARGET - m) + ' 分钟就达标啦';
+          $$('[data-greet-sub]', p.root).forEach((e) => (e.textContent = sub));
+          $$('[data-goal-num]', p.root).forEach((e) => (e.textContent = m + ' / ' + TARGET + ' 分钟'));
+          $$('[data-goal-bar]', p.root).forEach((e) => (e.style.width = Math.min(100, (m / TARGET) * 100) + '%'));
+          const pending = ['video', 'hw', 'checkin'].filter((k) => !state.done[k]).length;
+          $$('[data-pending]', p.root).forEach((e) => (e.textContent = pending + ' 件待完成'));
+          $$('[data-checkin-sub]', p.root).forEach(
+            (e) => (e.textContent = state.done.checkin ? '已连续 6 天' : '今天还没打卡，点一下～'),
+          );
+          $$('.task', p.root).forEach((task) => {
+            const k = task.dataset.task;
+            task.classList.toggle('done', !!state.done[k]);
+            const ck = $('.ck', task);
+            ck.textContent = state.done[k] ? (k === 'checkin' ? '♥' : '✓') : '';
+          });
+
+          /* 打卡页联动 */
+          $$('[data-streak-big]', p.root).forEach(
+            (e) => (e.textContent = '连续学习 ' + (state.done.checkin ? 6 : 5) + ' 天'),
+          );
+          $$('[data-streak-sub]', p.root).forEach(
+            (e) =>
+              (e.textContent = state.done.checkin
+                ? '再坚持 1 天，就点亮「7 天萌芽」'
+                : '打卡后就离「7 天萌芽」更近一步啦'),
+          );
+
+          /* 计时按钮 */
+          $$('[data-focus]', p.root).forEach((btn) => {
+            if (timer.flash) {
+              btn.classList.add('running');
+              btn.textContent = '专注完成 ✦';
+            } else if (timer.iv) {
+              btn.classList.add('running');
+              btn.textContent = '专注中 ' + pad(Math.floor(timer.remain / 60)) + ':' + pad(timer.remain % 60) + ' · 点一下结束';
+            } else {
+              btn.classList.remove('running');
+              btn.textContent = '开始专注 · 25:00';
+            }
+          });
+        }
+
+        function startTimer() {
+          if (timer.iv) {
+            clearInterval(timer.iv);
+            timer.iv = null;
+            timer.remain = 25 * 60;
+            renderAll();
+            return;
+          }
+          timer.remain = 25 * 60;
+          timer.iv = setInterval(() => {
+            timer.remain -= 1;
+            if (timer.remain <= 0) {
+              clearInterval(timer.iv);
+              timer.iv = null;
+              timer.flash = true;
+              state.focusBonus = (state.focusBonus || 0) + 25;
+              saveState();
+              renderAll();
+              setTimeout(() => {
+                timer.flash = false;
+                timer.remain = 25 * 60;
+                renderAll();
+              }, 1600);
+            } else {
+              renderAll();
+            }
+          }, 1000);
+          renderAll();
+        }
+
+        phones.forEach((p) => {
+          $$('.task', p.root).forEach((task) =>
+            task.addEventListener('click', () => {
+              const k = task.dataset.task;
+              state.done[k] = !state.done[k];
+              saveState();
+              renderAll();
+            }),
+          );
+          $$('[data-focus]', p.root).forEach((btn) => btn.addEventListener('click', startTimer));
+          $$('.tab', p.root).forEach((t) =>
+            t.addEventListener('click', () => {
+              const label = t.dataset.tab;
+              if (label === '首页') p.view = { type: 'home' };
+              else if (label === '打卡') p.view = { type: 'checkin' };
+              else p.view = { type: 'ph', label, emoji: { 课程: '📚', 我的: '🙂' }[label] || '🌱' };
+              renderAll();
+            }),
+          );
+        });
+
+        /* v2：细线条图标替换 emoji */
+        const I = {
+          home: '<svg viewBox="0 0 24 24"><path d="M5 10.8l7-6 7 6"/><path d="M6.6 9.4V18c0 .8.7 1.5 1.5 1.5h7.8c.8 0 1.5-.7 1.5-1.5V9.4"/></svg>',
+          book: '<svg viewBox="0 0 24 24"><path d="M4.5 6.6c2.5-1.3 5-1.3 7.5 0 2.5-1.3 5-1.3 7.5 0v10.8c-2.5-1.3-5-1.3-7.5 0-2.5-1.3-5-1.3-7.5 0z"/><path d="M12 6.6v10.8"/></svg>',
+          sprout: '<svg viewBox="0 0 24 24"><path d="M12 20v-8.5"/><path d="M12 12.5c0-3.4 2.8-6.2 6.2-6.2 0 3.4-2.8 6.2-6.2 6.2z"/><path d="M12 14.5c-2.6 0-4.6-2.1-4.6-4.7 2.6 0 4.6 2.1 4.6 4.7z"/></svg>',
+          person: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.6" r="3.6"/><path d="M5.4 19.5c.9-3.6 3.1-5.3 6.6-5.3s5.7 1.7 6.6 5.3"/></svg>',
+        };
+        const TAB_ICONS = { 首页: I.home, 课程: I.book, 打卡: I.sprout, 我的: I.person };
+        $$('.tab').forEach((t) => {
+          const icon = TAB_ICONS[t.dataset.tab];
+          const ti = $('.ti', t);
+          if (icon && ti) ti.innerHTML = icon;
+        });
+
+        const resetEl = $('[data-reset]');
+        if (resetEl) {
+          resetEl.addEventListener('click', (e) => {
+            e.preventDefault();
+            try {
+              localStorage.removeItem(KEY);
+            } catch (err) {}
+            location.reload();
+          });
+        }
+
+        renderAll();
+      })();
+    </script>
+  </body>
+</html>

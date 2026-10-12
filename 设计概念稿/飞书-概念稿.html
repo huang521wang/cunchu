@@ -1,0 +1,1042 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>飞书 · 概念重设计（非官方 · 可交互演示）</title>
+    <link rel="stylesheet" href="./style.css" />
+    <style>
+      body {
+        --accent: #3370ff;
+        --accent-soft: #e8f0ff;
+        --accent-ink: #1f4fd8;
+      }
+
+      .fs-view {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+      }
+
+      .fs-head {
+        padding: 4px 18px 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .fs-title {
+        font-size: 21px;
+        font-weight: 800;
+      }
+
+      .fs-head .ic {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: #eef3ff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        color: #4a5a86;
+      }
+
+      .fs-search {
+        margin: 0 16px 10px;
+        background: #f2f5fb;
+        border-radius: 13px;
+        padding: 9px 14px;
+        color: #98a2b8;
+        font-size: 12.5px;
+      }
+
+      .fs-list {
+        flex: 1;
+        overflow: hidden;
+        padding: 0 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .conv {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        padding: 10px 10px;
+        border-radius: 16px;
+      }
+
+      .avatar {
+        width: 42px;
+        height: 42px;
+        border-radius: 14px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 19px;
+        flex: 0 0 auto;
+      }
+
+      .conv-main {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .conv-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      .conv-top b {
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .conv-top .time {
+        font-size: 10.5px;
+        color: #a2abbe;
+      }
+
+      .conv-msg {
+        font-size: 12.5px;
+        color: #8b94a9;
+        margin-top: 3px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .tagchip {
+        font-size: 10px;
+        border-radius: 6px;
+        padding: 2px 7px;
+        flex: 0 0 auto;
+        font-weight: 600;
+        margin-left: 4px;
+      }
+
+      .tagchip.doc {
+        background: #e8f0ff;
+        color: #1f4fd8;
+      }
+
+      .tagchip.mt {
+        background: #e9f8f0;
+        color: #178a53;
+      }
+
+      .float-card {
+        margin: 8px 14px 12px;
+        border-radius: 18px;
+        padding: 13px 14px;
+        background: linear-gradient(135deg, #4d86ff, #3370ff);
+        color: #fff;
+        box-shadow: 0 14px 30px rgba(51, 112, 255, 0.3);
+        display: flex;
+        align-items: center;
+        gap: 11px;
+      }
+
+      .float-card .t {
+        flex: 1;
+        font-size: 13px;
+        line-height: 1.55;
+      }
+
+      .float-card .t b {
+        display: block;
+        font-size: 13.5px;
+      }
+
+      .float-card .btn {
+        background: #fff;
+        color: #1f4fd8;
+        font-size: 12px;
+        font-weight: 700;
+        border-radius: 999px;
+        padding: 7px 14px;
+        flex: 0 0 auto;
+      }
+
+      /* ---------- 日程页 ---------- */
+      .day-head {
+        padding: 4px 20px 12px;
+      }
+
+      .day-head b {
+        font-size: 19px;
+      }
+
+      .day-head .s {
+        font-size: 12px;
+        color: #98a2b8;
+        margin-top: 4px;
+      }
+
+      .tl {
+        flex: 1;
+        padding: 0 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        overflow: hidden;
+      }
+
+      .ev {
+        display: flex;
+        gap: 11px;
+        align-items: stretch;
+      }
+
+      .ev .hr {
+        width: 40px;
+        flex: 0 0 auto;
+        font-size: 11px;
+        color: #98a2b8;
+        padding-top: 3px;
+        text-align: right;
+      }
+
+      .ev .blk {
+        flex: 1;
+        border-radius: 14px;
+        padding: 10px 13px;
+        font-size: 12.5px;
+      }
+
+      .ev .blk b {
+        display: block;
+        font-size: 13px;
+        margin-bottom: 3px;
+      }
+
+      .ev.plain .blk {
+        background: #fff;
+        box-shadow: 0 6px 14px rgba(50, 60, 90, 0.07);
+      }
+
+      .ev.key .blk {
+        background: linear-gradient(135deg, #4d86ff, #3370ff);
+        color: #fff;
+        box-shadow: 0 10px 22px rgba(51, 112, 255, 0.3);
+      }
+
+      .ev.focus .blk {
+        background: #e9f8f0;
+        color: #178a53;
+        border: 1.5px dashed #9adfbc;
+      }
+
+      .ev .blk .meta {
+        font-size: 11px;
+        opacity: 0.85;
+      }
+
+      .focus-pill {
+        display: inline-block;
+        background: #178a53;
+        color: #fff;
+        font-size: 10px;
+        border-radius: 999px;
+        padding: 2px 9px;
+        margin-left: 6px;
+      }
+
+      .todo-sec {
+        padding: 14px 20px 6px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #5c6577;
+      }
+
+      .todos {
+        padding: 0 16px 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .todo {
+        background: #fff;
+        border-radius: 14px;
+        padding: 10px 13px;
+        font-size: 12.5px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        box-shadow: 0 6px 14px rgba(50, 60, 90, 0.06);
+      }
+
+      .todo .ck {
+        width: 18px;
+        height: 18px;
+        border-radius: 6px;
+        border: 2px solid #b9cdfa;
+        flex: 0 0 auto;
+        color: #fff;
+        font-size: 11px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .todo.done .ck {
+        background: linear-gradient(135deg, #4d86ff, #3370ff);
+        border-color: transparent;
+      }
+
+      .todo.done .tx {
+        color: #aab2c4;
+        text-decoration: line-through;
+      }
+
+      /* ---------- 聊天页 ---------- */
+      .fs-chat-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 2px 16px 12px;
+        border-bottom: 1px solid #eef2fa;
+      }
+
+      .fs-chat-head .back {
+        color: #6f9be8;
+        font-size: 19px;
+        width: 30px;
+        cursor: pointer;
+      }
+
+      .fs-chat-head .name {
+        flex: 1;
+        text-align: center;
+        font-weight: 700;
+        font-size: 16px;
+      }
+
+      .fs-chat-head .more {
+        color: #9aa4b5;
+        font-size: 16px;
+        width: 30px;
+        text-align: right;
+      }
+
+      .chat-body {
+        flex: 1;
+        padding: 16px 14px 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        overflow-y: auto;
+        background: #f5f8ff;
+      }
+
+      .msg {
+        display: flex;
+        gap: 8px;
+        align-items: flex-end;
+      }
+
+      .msg .avatar {
+        width: 34px;
+        height: 34px;
+        font-size: 16px;
+        border-radius: 12px;
+      }
+
+      .bubble {
+        max-width: 196px;
+        padding: 10px 14px;
+        border-radius: 16px;
+        font-size: 13.5px;
+        line-height: 1.6;
+      }
+
+      .msg.them .bubble {
+        background: #fff;
+        border-bottom-left-radius: 6px;
+        box-shadow: 0 4px 12px rgba(50, 70, 110, 0.07);
+      }
+
+      .msg.me {
+        flex-direction: row-reverse;
+      }
+
+      .msg.me .bubble {
+        background: linear-gradient(135deg, #4d86ff, #3370ff);
+        color: #fff;
+        border-bottom-right-radius: 6px;
+        box-shadow: 0 6px 16px rgba(51, 112, 255, 0.28);
+      }
+
+      .typing {
+        font-size: 11.5px;
+        color: #9aa4b5;
+        margin-left: 42px;
+      }
+
+      .chat-input {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 10px 14px 12px;
+        background: #fff;
+        border-top: 1px solid #eef2fa;
+      }
+
+      .chat-input .ic {
+        font-size: 17px;
+        color: #6f7d92;
+      }
+
+      .chat-input .send {
+        font-size: 13px;
+      }
+
+      .chat-input .pill {
+        flex: 1;
+        background: #f2f6fd;
+        border-radius: 999px;
+        padding: 10px 16px;
+        color: #3c4658;
+        font-size: 13px;
+        min-width: 0;
+      }
+    </style>
+    <style>
+      /* ===== v2 高级少女感：香芋雾紫 / 奶油白 / 香槟金点缀 ===== */
+      body {
+        --accent: #9b8fc0;
+        --accent-soft: #f2f0f8;
+        --accent-ink: #6f63a0;
+      }
+
+      .screen {
+        background: #fcfbf9;
+      }
+
+      .fs-title {
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: 0.16em;
+      }
+
+      .fs-head .ic {
+        background: #f5f3f9;
+        border: 1px solid #ece8f3;
+        color: #7c7490;
+      }
+
+      .fs-search {
+        background: #f6f4f9;
+        border: 1px solid #ece8f3;
+      }
+
+      .avatar {
+        border-radius: 12px;
+        color: #6e6878;
+        font-weight: 600;
+        font-size: 15px;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.75);
+      }
+
+      .conv-top b {
+        font-weight: 600;
+      }
+
+      .conv-msg {
+        color: #9a96a8;
+      }
+
+      .conv-top .time {
+        color: #b3b0c0;
+      }
+
+      .tagchip.doc {
+        background: #f2f0f8;
+        color: #6f63a0;
+        border: 1px solid #e7e2f2;
+      }
+
+      .tagchip.mt {
+        background: #f0f5f1;
+        color: #5e8b76;
+        border: 1px solid #dfeae3;
+      }
+
+      .float-card {
+        background: linear-gradient(135deg, #b0a6d4, #8b7eb5);
+        box-shadow: 0 18px 36px rgba(139, 126, 181, 0.28);
+      }
+
+      .float-card .btn {
+        color: #6f63a0;
+        letter-spacing: 0.06em;
+      }
+
+      .day-head b {
+        letter-spacing: 0.06em;
+      }
+
+      .day-head .s {
+        color: #a29dac;
+      }
+
+      .ev.plain .blk {
+        border: 1px solid #f1eef6;
+        box-shadow: 0 6px 16px rgba(110, 100, 130, 0.05);
+      }
+
+      .ev.key .blk {
+        background: linear-gradient(135deg, #b0a6d4, #8b7eb5);
+        box-shadow: 0 12px 26px rgba(139, 126, 181, 0.26);
+      }
+
+      .ev.focus .blk {
+        background: #f1f6f2;
+        border: 1px dashed #c4dbce;
+        color: #4f7a66;
+      }
+
+      .focus-pill {
+        background: #5e8b76;
+        letter-spacing: 0.06em;
+      }
+
+      .todo-sec {
+        color: #6e6878;
+        letter-spacing: 0.04em;
+      }
+
+      .todo {
+        border: 1px solid #f1eef6;
+        box-shadow: 0 6px 16px rgba(110, 100, 130, 0.05);
+      }
+
+      .todo .ck {
+        border-color: #cfc7e4;
+      }
+
+      .todo.done .ck {
+        background: linear-gradient(135deg, #a79bce, #8b7eb5);
+      }
+
+      .fs-chat-head {
+        border-bottom: 1px solid #f1eef6;
+      }
+
+      .fs-chat-head .back {
+        color: #8b7eb5;
+      }
+
+      .fs-chat-head .name {
+        font-weight: 600;
+        letter-spacing: 0.06em;
+      }
+
+      .chat-body {
+        background: #f8f6fb;
+      }
+
+      .msg.them .bubble {
+        background: #ffffff;
+        border: 1px solid #f1eef6;
+        box-shadow: 0 4px 14px rgba(110, 100, 130, 0.05);
+      }
+
+      .msg.me .bubble {
+        background: linear-gradient(135deg, #a79bce, #8b7eb5);
+        box-shadow: 0 8px 18px rgba(139, 126, 181, 0.24);
+      }
+
+      .typing {
+        color: #a9a4b6;
+      }
+
+      .chat-input {
+        border-top: 1px solid #f1eef6;
+      }
+
+      .chat-input .pill {
+        background: #f6f4f9;
+      }
+
+      .chat-input .ic {
+        color: #8b8698;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="crumbs"><a href="./index.html">← 返回总览</a></div>
+      <div class="head">
+        <h1>飞书 · 概念重设计</h1>
+        <span class="tag">非官方 · 概念稿</span>
+        <span class="live-tag">本地演示 · 不联网</span>
+      </div>
+      <div class="sub">
+        消息和日程不再分家。<b>两台手机都能点</b>：底部切"消息/日历"、进会话聊聊天、勾掉今日待办、点悬浮卡上的"加入"。
+      </div>
+
+      <div class="layout">
+        <div class="phones">
+          <!-- 手机 A：消息页 -->
+          <div class="phone">
+            <div class="screen">
+              <div class="notch"></div>
+              <div class="status"><span>9:41</span><span class="right">▮▮▮ ⌁</span></div>
+              <div class="screen-body">
+                <div class="fs-view" data-view="msg">
+                  <div class="fs-head">
+                    <div class="fs-title">消息</div>
+                    <span class="ic">🔍</span>
+                  </div>
+                  <div class="fs-search">搜索消息、文档、日程…</div>
+                  <div class="fs-list" data-list></div>
+                  <div class="float-card">
+                    <div class="t">
+                      <b>10:30 项目周会</b>
+                      会议室 A2 · 还有 12 分钟
+                    </div>
+                    <span class="btn" data-join>加入</span>
+                  </div>
+                  <div class="tabbar" data-tabbar>
+                    <div class="tab on" data-tab="消息"><span class="ti">💬</span>消息</div>
+                    <div class="tab" data-tab="日历"><span class="ti">🗓</span>日历</div>
+                    <div class="tab" data-tab="文档"><span class="ti">📁</span>文档</div>
+                    <div class="tab" data-tab="我的"><span class="ti">🙂</span>我的</div>
+                  </div>
+                </div>
+
+                <div class="fs-view" data-view="day" style="display: none">
+                  <div class="day-head">
+                    <b>10月11日 周三</b>
+                    <div class="s" data-day-sub></div>
+                  </div>
+                  <div class="tl">
+                    <div class="ev plain">
+                      <div class="hr">09:00</div>
+                      <div class="blk"><b>站会 15 分钟</b><span class="meta">线上 · 3 人</span></div>
+                    </div>
+                    <div class="ev key">
+                      <div class="hr">10:30</div>
+                      <div class="blk"><b>项目周会</b><span class="meta">会议室 A2 · 45 分钟</span></div>
+                    </div>
+                    <div class="ev focus">
+                      <div class="hr">14:00</div>
+                      <div class="blk">
+                        <b>深度工作：改版方案<span class="focus-pill">专注中</span></b>
+                        <span class="meta">消息静音到 16:00</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="todo-sec">今日待办（点一下试试）</div>
+                  <div class="todos" data-todos></div>
+                  <div class="tabbar" data-tabbar>
+                    <div class="tab" data-tab="消息"><span class="ti">💬</span>消息</div>
+                    <div class="tab on" data-tab="日历"><span class="ti">🗓</span>日历</div>
+                    <div class="tab" data-tab="文档"><span class="ti">📁</span>文档</div>
+                    <div class="tab" data-tab="我的"><span class="ti">🙂</span>我的</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="cap">① 消息页 · 点会话聊天、点"加入"</div>
+          </div>
+
+          <!-- 手机 B：日程页 -->
+          <div class="phone">
+            <div class="screen">
+              <div class="notch"></div>
+              <div class="status"><span>9:41</span><span class="right">▮▮▮ ⌁</span></div>
+              <div class="screen-body">
+                <div class="fs-view" data-view="msg" style="display: none">
+                  <div class="fs-head">
+                    <div class="fs-title">消息</div>
+                    <span class="ic">🔍</span>
+                  </div>
+                  <div class="fs-search">搜索消息、文档、日程…</div>
+                  <div class="fs-list" data-list></div>
+                  <div class="float-card">
+                    <div class="t">
+                      <b>10:30 项目周会</b>
+                      会议室 A2 · 还有 12 分钟
+                    </div>
+                    <span class="btn" data-join>加入</span>
+                  </div>
+                  <div class="tabbar" data-tabbar>
+                    <div class="tab on" data-tab="消息"><span class="ti">💬</span>消息</div>
+                    <div class="tab" data-tab="日历"><span class="ti">🗓</span>日历</div>
+                    <div class="tab" data-tab="文档"><span class="ti">📁</span>文档</div>
+                    <div class="tab" data-tab="我的"><span class="ti">🙂</span>我的</div>
+                  </div>
+                </div>
+
+                <div class="fs-view" data-view="day">
+                  <div class="day-head">
+                    <b>10月11日 周三</b>
+                    <div class="s" data-day-sub></div>
+                  </div>
+                  <div class="tl">
+                    <div class="ev plain">
+                      <div class="hr">09:00</div>
+                      <div class="blk"><b>站会 15 分钟</b><span class="meta">线上 · 3 人</span></div>
+                    </div>
+                    <div class="ev key">
+                      <div class="hr">10:30</div>
+                      <div class="blk"><b>项目周会</b><span class="meta">会议室 A2 · 45 分钟</span></div>
+                    </div>
+                    <div class="ev focus">
+                      <div class="hr">14:00</div>
+                      <div class="blk">
+                        <b>深度工作：改版方案<span class="focus-pill">专注中</span></b>
+                        <span class="meta">消息静音到 16:00</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="todo-sec">今日待办（点一下试试）</div>
+                  <div class="todos" data-todos></div>
+                  <div class="tabbar" data-tabbar>
+                    <div class="tab" data-tab="消息"><span class="ti">💬</span>消息</div>
+                    <div class="tab on" data-tab="日历"><span class="ti">🗓</span>日历</div>
+                    <div class="tab" data-tab="文档"><span class="ti">📁</span>文档</div>
+                    <div class="tab" data-tab="我的"><span class="ti">🙂</span>我的</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="cap">② 日历页 · 勾掉今日待办</div>
+          </div>
+        </div>
+
+        <div class="notes">
+          <div class="panel">
+            <h3>概念图标</h3>
+            <div class="bigicon">
+              <svg viewBox="0 0 96 96" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="g-fs" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#B3A8D6" />
+                    <stop offset="1" stop-color="#9B8FC0" />
+                  </linearGradient>
+                </defs>
+                <rect width="96" height="96" rx="24" fill="url(#g-fs)" />
+                <path d="M22 50 L76 26 L56 72 Z" fill="#ffffff" />
+                <path d="M46 56 L56 72 L76 26 Z" fill="#E4DFF2" />
+              </svg>
+              <div class="desc">一架折纸飞机，干净、轻、快。<br />原创绘制，不是官方的标志。</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>风格关键词</h3>
+            <div class="kws">
+              <span class="kw">香芋雾紫</span>
+              <span class="kw">香槟金点缀</span>
+              <span class="kw">消息与日程融合</span>
+              <span class="kw">专注时段</span>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>配色</h3>
+            <div class="swatches">
+              <div class="sw"><i style="background: #9b8fc0"></i>主色 #9B8FC0 · 按钮、重点</div>
+              <div class="sw"><i style="background: #b0a6d4"></i>雾紫 #B0A6D4 · 渐变、悬浮卡</div>
+              <div class="sw"><i style="background: #f2f0f8"></i>浅香芋 #F2F0F8 · 标签、图标底</div>
+              <div class="sw"><i style="background: #fcfbf9"></i>奶油白 #FCFBF9 · 页面底</div>
+              <div class="sw"><i style="background: #c1a15f"></i>香槟金 #C1A15F · 细线点缀</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>改了什么</h3>
+            <ul>
+              <li>消息列表带"文档 / 会议"小标签，不用点开就知道是什么</li>
+              <li>快开会时弹一条悬浮卡，一键"加入"，不用翻日程</li>
+              <li>日历页做成时间轴：站会、周会、深度工作一眼排开</li>
+              <li>加入"专注中"时段：自动静音消息，把打扰挡在门外</li>
+              <li>整体更轻更白，重要的事用颜色说话</li>
+              <li>演示功能全部<b>本地离线</b>：聊天、待办、加入状态都在浏览器里</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="footnote">
+        ※ 本页为个人设计练习的概念重设计稿：图标与界面均为原创风格，不使用官方标志，与飞书官方无关；页面中的人物、消息均为虚构示例。
+        演示功能全部在本地运行，不连接任何网络。
+        <a href="#" data-reset style="color: inherit">重置演示数据</a>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        const $ = (s, r = document) => r.querySelector(s);
+        const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+        const KEY = 'concept-feishu-v2';
+        const esc = (s) =>
+          String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+        const SEED = {
+          v: 2,
+          joined: false,
+          todos: [
+            { text: '读完需求文档 v2', done: true },
+            { text: '给导师发复盘初稿', done: false },
+          ],
+          convs: [
+            {
+              id: 'meet', name: '项目周会', tag: '会议', tagCls: 'mt', avatar: '📊', bg: '#EDF0F7', time: '9:38',
+              msgs: [{ from: 'them', text: '会议纪要已生成，点击查看' }],
+              replies: ['收到，我过一遍', '会议纪要在文档里了', '下周一同步进度'],
+            },
+            {
+              id: 'growth', name: '增长小组', tag: '文档', tagCls: 'doc', avatar: '📄', bg: '#EDF3EF', time: '9:12',
+              msgs: [{ from: 'them', text: '小北：需求文档更新到 v2，麻烦过一下' }],
+              replies: ['我马上去看', '文档里加了两条批注', '好的，今晚更新'],
+            },
+            {
+              id: 'mentor', name: '导师', tag: '', tagCls: '', avatar: '🎓', bg: '#F4EFE7', time: '昨天',
+              msgs: [{ from: 'them', text: '这周的复盘别忘了写～' }],
+              replies: ['好的，我今晚写', '写的时候注意结论先行', '收到，周一发您'],
+            },
+            {
+              id: 'toolbox', name: '工具箱小组', tag: '', tagCls: '', avatar: '🧩', bg: '#F0EDF6', time: '昨天',
+              msgs: [{ from: 'them', text: '小舟：把自动化脚本同步进去了' }],
+              replies: ['同步好了，感谢！', '脚本我跑通了', '有报错随时喊我'],
+            },
+            {
+              id: 'design', name: '设计评审群', tag: '会议', tagCls: 'mt', avatar: '🎨', bg: '#EFEDF7', time: '昨天',
+              msgs: [{ from: 'them', text: '明天 14:00 评审改版稿，记得留时间' }],
+              replies: ['明天见', '评审稿我放文档里了', '记得留时间哦'],
+            },
+          ],
+        };
+
+        let state;
+        try {
+          const s = JSON.parse(localStorage.getItem(KEY));
+          state = s && s.v === 2 && s.convs && s.todos ? s : JSON.parse(JSON.stringify(SEED));
+        } catch (e) {
+          state = JSON.parse(JSON.stringify(SEED));
+        }
+        const saveState = () => {
+          try {
+            localStorage.setItem(KEY, JSON.stringify(state));
+          } catch (e) {}
+        };
+        const conv = (id) => state.convs.find((c) => c.id === id);
+
+        let typing = null;
+        const replyIdx = {};
+
+        const phones = $$('.phone').map((root, i) => {
+          const screenBody = $('.screen-body', root);
+          const phView = document.createElement('div');
+          phView.className = 'fs-view';
+          phView.style.display = 'none';
+          phView.innerHTML =
+            '<div class="ph-view"><div class="ph-emoji" data-ph-emoji>📁</div><div data-ph-text></div><div class="ph-sub">这个演示先留白，做了消息和日历两块</div></div>' +
+            '<div class="tabbar" data-tabbar><div class="tab" data-tab="消息"><span class="ti">💬</span>消息</div><div class="tab" data-tab="日历"><span class="ti">🗓</span>日历</div><div class="tab" data-tab="文档"><span class="ti">📁</span>文档</div><div class="tab" data-tab="我的"><span class="ti">🙂</span>我的</div></div>';
+          screenBody.appendChild(phView);
+          return {
+            root,
+            msgView: $('[data-view="msg"]', root),
+            dayView: $('[data-view="day"]', root),
+            phView,
+            list: $('[data-list]', root),
+            todos: $('[data-todos]', root),
+            view: i === 0 ? { type: 'msg' } : { type: 'day' },
+          };
+        });
+
+        function renderAll() {
+          phones.forEach(render);
+        }
+
+        function render(p) {
+          const v = p.view;
+          const chatView = $('[data-chat-view]', p.root);
+          p.msgView.style.display = v.type === 'msg' ? 'flex' : 'none';
+          p.dayView.style.display = v.type === 'day' ? 'flex' : 'none';
+          p.phView.style.display = v.type === 'ph' ? 'flex' : 'none';
+          if (chatView) chatView.style.display = v.type === 'chat' ? 'flex' : 'none';
+          if (v.type === 'msg') renderList(p);
+          if (v.type === 'day') renderDay(p);
+          if (v.type === 'chat') renderChat(p);
+          if (v.type === 'ph') {
+            $('[data-ph-emoji]', p.phView).textContent = v.emoji || '📁';
+            $('[data-ph-text]', p.phView).textContent = '「' + v.label + '」在概念稿里先留个位置';
+          }
+          $$('[data-join]', p.root).forEach((btn) => {
+            btn.textContent = state.joined ? '✓ 已加入' : '加入';
+            btn.classList.toggle('joined', !!state.joined);
+          });
+          $$('.tab', p.root).forEach((t) => {
+            const label = t.dataset.tab;
+            const on =
+              (v.type === 'msg' && label === '消息') ||
+              (v.type === 'chat' && label === '消息') ||
+              (v.type === 'day' && label === '日历') ||
+              (v.type === 'ph' && label === v.label);
+            t.classList.toggle('on', on);
+          });
+        }
+
+        function renderList(p) {
+          p.list.innerHTML = state.convs
+            .map((c) => {
+              const last = c.msgs[c.msgs.length - 1] || {};
+              const preview = (last.from === 'me' ? '我：' : '') + (last.text || '');
+              return '<div class="conv" data-open="' + c.id + '">' +
+                '<div class="avatar" style="background:' + c.bg + '">' + esc(c.name.charAt(0)) + '</div>' +
+                '<div class="conv-main">' +
+                '<div class="conv-top"><b>' + esc(c.name) + (c.tag ? '<span class="tagchip ' + c.tagCls + '">' + esc(c.tag) + '</span>' : '') + '</b><span class="time">' + esc(c.time) + '</span></div>' +
+                '<div class="conv-msg" style="overflow:hidden;text-overflow:ellipsis">' + esc(preview) + '</div>' +
+                '</div></div>';
+            })
+            .join('');
+          $$('[data-open]', p.list).forEach((row) =>
+            row.addEventListener('click', () => {
+              p.view = { type: 'chat', id: row.dataset.open };
+              renderAll();
+            }),
+          );
+        }
+
+        function renderDay(p) {
+          $$('[data-day-sub]', p.root).forEach(
+            (e) => (e.textContent = '今天 ' + state.todos.length + ' 件事 · 一段专注时间'),
+          );
+          p.todos.innerHTML = state.todos
+            .map(
+              (t, i) =>
+                '<div class="todo' + (t.done ? ' done' : '') + '" data-todo="' + i + '"><span class="ck">' +
+                (t.done ? '✓' : '') +
+                '</span><span class="tx">' + esc(t.text) + '</span></div>',
+            )
+            .join('');
+          $$('[data-todo]', p.todos).forEach((row) =>
+            row.addEventListener('click', () => {
+              const t = state.todos[Number(row.dataset.todo)];
+              t.done = !t.done;
+              saveState();
+              renderAll();
+            }),
+          );
+        }
+
+        function renderChat(p) {
+          const c = conv(p.view.id);
+          let view = $('[data-chat-view]', p.root);
+          if (!view) {
+            view = document.createElement('div');
+            view.className = 'fs-view';
+            view.setAttribute('data-chat-view', '1');
+            view.innerHTML =
+              '<div class="fs-chat-head"><span class="back" data-back>‹</span><span class="name" data-name></span><span class="more">···</span></div>' +
+              '<div class="chat-body" data-msgs></div>' +
+              '<div class="chat-input"><span class="ic">＋</span><input class="pill" data-input placeholder="发消息…" /><span class="ic send" data-send>发送</span></div>';
+            $('.screen-body', p.root).appendChild(view);
+            $('[data-back]', view).addEventListener('click', () => {
+              p.view = { type: 'msg' };
+              renderAll();
+            });
+            $('[data-send]', view).addEventListener('click', () => send(p));
+            $('[data-input]', view).addEventListener('keydown', (e) => {
+              if (e.key === 'Enter') send(p);
+            });
+          }
+          $('[data-name]', view).textContent = c.name;
+          const isTyping = typing && typing.convId === c.id;
+          const msgs = $('[data-msgs]', view);
+          msgs.innerHTML =
+            c.msgs
+              .map((m) => {
+                const mine = m.from === 'me';
+                const avatar = mine
+                  ? '<div class="avatar" style="background:#f2f0f8">珑</div>'
+                  : '<div class="avatar" style="background:' + c.bg + '">' + esc(c.name.charAt(0)) + '</div>';
+                return '<div class="msg ' + (mine ? 'me' : 'them') + ' pop">' + avatar + '<div class="bubble">' + esc(m.text) + '</div></div>';
+              })
+              .join('') +
+            (isTyping ? '<div class="typing">对方正在输入…</div>' : '');
+          msgs.scrollTop = msgs.scrollHeight;
+        }
+
+        function send(p) {
+          if (p.view.type !== 'chat') return;
+          const view = $('[data-chat-view]', p.root);
+          const input = $('[data-input]', view);
+          const text = input.value.trim();
+          if (!text) return;
+          const c = conv(p.view.id);
+          input.value = '';
+          c.msgs.push({ from: 'me', text });
+          saveState();
+          typing = { convId: c.id };
+          renderAll();
+          const idx = replyIdx[c.id] || 0;
+          replyIdx[c.id] = idx + 1;
+          setTimeout(() => {
+            if (typing && typing.convId === c.id) typing = null;
+            c.msgs.push({ from: 'them', text: c.replies[idx % c.replies.length] });
+            saveState();
+            renderAll();
+          }, 1100);
+        }
+
+        phones.forEach((p) => {
+          $$('[data-join]', p.root).forEach((btn) =>
+            btn.addEventListener('click', () => {
+              state.joined = !state.joined;
+              saveState();
+              renderAll();
+            }),
+          );
+          $$('.tab', p.root).forEach((t) =>
+            t.addEventListener('click', () => {
+              const label = t.dataset.tab;
+              if (label === '消息') p.view = { type: 'msg' };
+              else if (label === '日历') p.view = { type: 'day' };
+              else p.view = { type: 'ph', label, emoji: { 文档: '📁', 我的: '🙂' }[label] || '📁' };
+              renderAll();
+            }),
+          );
+        });
+
+        /* v2：细线条图标替换 emoji */
+        const I = {
+          chat: '<svg viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="12.5" rx="4"/><path d="M9 17.5v3l3.5-3"/></svg>',
+          calendar: '<svg viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14" rx="3.5"/><path d="M4 10.2h16M8.6 3.6v3M15.4 3.6v3"/></svg>',
+          folder: '<svg viewBox="0 0 24 24"><path d="M4 7.6C4 6.2 5.1 5 6.6 5h3.2c.5 0 .9.2 1.2.5l1.1 1.4h5.3c1.5 0 2.6 1.2 2.6 2.6v7c0 1.4-1.1 2.6-2.6 2.6H6.6C5.1 19 4 17.9 4 16.4z"/></svg>',
+          person: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.6" r="3.6"/><path d="M5.4 19.5c.9-3.6 3.1-5.3 6.6-5.3s5.7 1.7 6.6 5.3"/></svg>',
+          plus: '<svg viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></svg>',
+        };
+        const TAB_ICONS = { 消息: I.chat, 日历: I.calendar, 文档: I.folder, 我的: I.person };
+        $$('.tab').forEach((t) => {
+          const icon = TAB_ICONS[t.dataset.tab];
+          const ti = $('.ti', t);
+          if (icon && ti) ti.innerHTML = icon;
+        });
+        $$('.chat-input .ic:not(.send)').forEach((el) => (el.innerHTML = I.plus));
+
+        const resetEl = $('[data-reset]');
+        if (resetEl) {
+          resetEl.addEventListener('click', (e) => {
+            e.preventDefault();
+            try {
+              localStorage.removeItem(KEY);
+            } catch (err) {}
+            location.reload();
+          });
+        }
+
+        renderAll();
+      })();
+    </script>
+  </body>
+</html>

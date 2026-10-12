@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>微信 · 概念重设计（非官方 · 可交互演示）</title>
+    <link rel="stylesheet" href="./style.css" />
+    <style>
+      body {
+        --accent: #0fa968;
+        --accent-soft: #e2f7ec;
+        --accent-ink: #0b7c4e;
+      }
+
+      /* ---------- 会话列表 ---------- */
+      .wx-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        padding: 4px 18px 10px;
+      }
+
+      .wx-title {
+        font-size: 25px;
+        font-weight: 800;
+        letter-spacing: 2px;
+      }
+
+      .wx-actions {
+        display: flex;
+        gap: 8px;
+      }
+
+      .wx-actions .ic {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        background: #f1f4f2;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 15px;
+        color: #4c5a53;
+      }
+
+      .wx-search {
+        margin: 2px 16px 10px;
+        background: #f4f6f5;
+        border-radius: 14px;
+        padding: 10px 14px;
+        color: #9aa8a0;
+        font-size: 13px;
+      }
+
+      .wx-list {
+        flex: 1;
+        overflow: hidden;
+        padding: 2px 10px 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .conv {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        padding: 11px 10px;
+        border-radius: 18px;
+      }
+
+      .conv.pin {
+        background: #f0faf5;
+      }
+
+      .avatar {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 20px;
+        flex: 0 0 auto;
+      }
+
+      .conv-main {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .conv-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      .conv-top b {
+        font-size: 14.5px;
+        font-weight: 600;
+      }
+
+      .conv-top .time {
+        font-size: 11px;
+        color: #a3aea8;
+      }
+
+      .conv-msg {
+        font-size: 12.5px;
+        color: #8b978f;
+        margin-top: 3px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .unread {
+        min-width: 19px;
+        height: 19px;
+        border-radius: 999px;
+        background: #0fa968;
+        color: #fff;
+        font-size: 11px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 6px;
+        font-weight: 700;
+        flex: 0 0 auto;
+      }
+
+      /* ---------- 聊天页 ---------- */
+      .chat-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 2px 16px 12px;
+        border-bottom: 1px solid #f0f3f1;
+      }
+
+      .chat-head .back {
+        color: #57a888;
+        font-size: 19px;
+        width: 30px;
+        cursor: pointer;
+      }
+
+      .chat-head .name {
+        flex: 1;
+        text-align: center;
+        font-weight: 700;
+        font-size: 16px;
+      }
+
+      .chat-head .more {
+        color: #9aa8a0;
+        font-size: 16px;
+        width: 30px;
+        text-align: right;
+      }
+
+      .chat-body {
+        flex: 1;
+        padding: 16px 14px 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 13px;
+        overflow-y: auto;
+        background: #f6f8f7;
+      }
+
+      .msg {
+        display: flex;
+        gap: 8px;
+        align-items: flex-end;
+      }
+
+      .msg .avatar {
+        width: 34px;
+        height: 34px;
+        font-size: 16px;
+      }
+
+      .bubble {
+        max-width: 192px;
+        padding: 10px 14px;
+        border-radius: 18px;
+        font-size: 13.5px;
+        line-height: 1.6;
+        cursor: pointer;
+      }
+
+      .msg.them .bubble {
+        background: #fff;
+        border-bottom-left-radius: 6px;
+        box-shadow: 0 4px 12px rgba(40, 60, 50, 0.06);
+      }
+
+      .msg.me {
+        flex-direction: row-reverse;
+      }
+
+      .msg.me .bubble {
+        background: linear-gradient(135deg, #3fd68f, #0fa968);
+        color: #fff;
+        border-bottom-right-radius: 6px;
+        box-shadow: 0 6px 16px rgba(15, 169, 104, 0.28);
+      }
+
+      .react {
+        display: flex;
+        gap: 4px;
+        margin: -6px 0 0 42px;
+      }
+
+      .typing {
+        font-size: 11.5px;
+        color: #9aa8a0;
+        margin-left: 42px;
+      }
+
+      .time-divi {
+        text-align: center;
+        font-size: 11px;
+        color: #a9b4ad;
+        margin: 2px 0;
+      }
+
+      .chat-input {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 10px 14px 12px;
+        background: #fff;
+        border-top: 1px solid #f0f3f1;
+      }
+
+      .chat-input .ic {
+        font-size: 17px;
+        color: #6d7a72;
+      }
+
+      .chat-input .send {
+        font-size: 13px;
+      }
+
+      .chat-input .pill {
+        flex: 1;
+        background: #f4f6f5;
+        border-radius: 999px;
+        padding: 10px 16px;
+        color: #3d4a43;
+        font-size: 13px;
+        min-width: 0;
+      }
+    </style>
+    <style>
+      /* ===== v2 高级少女感：灰调豆绿 / 奶油白 / 香槟金点缀 ===== */
+      body {
+        --accent: #6e9c8c;
+        --accent-soft: #edf4f0;
+        --accent-ink: #4f7a6c;
+      }
+
+      .screen {
+        background: #fcfaf7;
+      }
+
+      .wx-head {
+        padding: 6px 18px 14px;
+      }
+
+      .wx-title {
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: 0.2em;
+      }
+
+      .wx-actions .ic {
+        background: #f7f3f0;
+        border: 1px solid #efe8e4;
+        color: #7a6e72;
+      }
+
+      .wx-search {
+        background: #f7f3f0;
+        border: 1px solid #f0e9e5;
+        border-radius: 12px;
+        padding: 10px 15px;
+      }
+
+      .wx-list {
+        gap: 2px;
+      }
+
+      .conv {
+        border-radius: 16px;
+        padding: 11px 12px;
+      }
+
+      .conv.pin {
+        background: #f5f1ec;
+      }
+
+      .avatar {
+        color: #7a6a70;
+        font-weight: 600;
+        font-size: 15px;
+        letter-spacing: 0.02em;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.75);
+      }
+
+      .conv-top b {
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+
+      .conv-msg {
+        color: #9a9094;
+      }
+
+      .conv-top .time {
+        color: #b3a9ac;
+      }
+
+      .unread {
+        background: #6e9c8c;
+        font-weight: 600;
+        box-shadow: 0 3px 8px rgba(110, 156, 140, 0.3);
+      }
+
+      .chat-head {
+        border-bottom: 1px solid #f1ebe7;
+      }
+
+      .chat-head .back {
+        color: #7a9e90;
+      }
+
+      .chat-head .name {
+        font-weight: 600;
+        letter-spacing: 0.06em;
+      }
+
+      .chat-head .more {
+        color: #b3a9ac;
+      }
+
+      .chat-body {
+        background: #f8f5f2;
+      }
+
+      .msg.them .bubble {
+        background: #ffffff;
+        border: 1px solid #f1ebe7;
+        box-shadow: 0 4px 14px rgba(90, 75, 85, 0.05);
+      }
+
+      .msg.me .bubble {
+        background: linear-gradient(135deg, #7fae9e, #5e8b7a);
+        box-shadow: 0 8px 18px rgba(94, 139, 122, 0.22);
+      }
+
+      .time-divi {
+        color: #b3a9ac;
+        letter-spacing: 0.1em;
+      }
+
+      .typing {
+        color: #b3a9ac;
+      }
+
+      .chat-input {
+        border-top: 1px solid #f1ebe7;
+      }
+
+      .chat-input .pill {
+        background: #f7f3f0;
+      }
+
+      .chat-input .ic {
+        color: #8c8186;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="crumbs"><a href="./index.html">← 返回总览</a></div>
+      <div class="head">
+        <h1>微信 · 概念重设计</h1>
+        <span class="tag">非官方 · 概念稿</span>
+        <span class="live-tag">本地演示 · 不联网</span>
+      </div>
+      <div class="sub">
+        保留大家熟悉的"那一抹绿"，但把界面重新做得更软、更安静。<b>两台手机都可以点</b>：进会话聊聊天、发消息会有"本地自动回复"、点消息可以加 ❤、上面的搜索框能筛会话。
+      </div>
+
+      <div class="layout">
+        <div class="phones">
+          <div class="phone">
+            <div class="screen">
+              <div class="notch"></div>
+              <div class="status"><span>9:41</span><span class="right">▮▮▮ ⌁</span></div>
+              <div class="screen-body">
+                <div class="wx-view" data-view="list">
+                  <div class="wx-head">
+                    <div class="wx-title">微信</div>
+                    <div class="wx-actions"><span class="ic">🔍</span><span class="ic">＋</span></div>
+                  </div>
+                  <div class="wx-search">
+                    <input class="search-input" data-search placeholder="搜索聊天记录、联系人…" />
+                  </div>
+                  <div class="wx-list" data-list></div>
+                  <div class="tabbar" data-tabbar>
+                    <div class="tab on" data-tab="微信"><span class="ti">💬</span>微信</div>
+                    <div class="tab" data-tab="通讯录"><span class="ti">👥</span>通讯录</div>
+                    <div class="tab" data-tab="发现"><span class="ti">🧭</span>发现</div>
+                    <div class="tab" data-tab="我"><span class="ti">🙂</span>我</div>
+                  </div>
+                </div>
+
+                <div class="wx-view" data-view="chat" style="display: none">
+                  <div class="chat-head">
+                    <span class="back" data-back>‹</span>
+                    <span class="name" data-name></span>
+                    <span class="more">···</span>
+                  </div>
+                  <div class="chat-body" data-msgs></div>
+                  <div class="chat-input">
+                    <span class="ic">🎙</span>
+                    <input class="pill" data-input placeholder="说点什么…" />
+                    <span class="ic send" data-send>发送</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="cap">① 会话列表 · 点会话就能进去聊</div>
+          </div>
+
+          <div class="phone">
+            <div class="screen">
+              <div class="notch"></div>
+              <div class="status"><span>9:41</span><span class="right">▮▮▮ ⌁</span></div>
+              <div class="screen-body">
+                <div class="wx-view" data-view="list">
+                  <div class="wx-head">
+                    <div class="wx-title">微信</div>
+                    <div class="wx-actions"><span class="ic">🔍</span><span class="ic">＋</span></div>
+                  </div>
+                  <div class="wx-search">
+                    <input class="search-input" data-search placeholder="搜索聊天记录、联系人…" />
+                  </div>
+                  <div class="wx-list" data-list></div>
+                  <div class="tabbar" data-tabbar>
+                    <div class="tab on" data-tab="微信"><span class="ti">💬</span>微信</div>
+                    <div class="tab" data-tab="通讯录"><span class="ti">👥</span>通讯录</div>
+                    <div class="tab" data-tab="发现"><span class="ti">🧭</span>发现</div>
+                    <div class="tab" data-tab="我"><span class="ti">🙂</span>我</div>
+                  </div>
+                </div>
+
+                <div class="wx-view" data-view="chat" style="display: none">
+                  <div class="chat-head">
+                    <span class="back" data-back>‹</span>
+                    <span class="name" data-name></span>
+                    <span class="more">···</span>
+                  </div>
+                  <div class="chat-body" data-msgs></div>
+                  <div class="chat-input">
+                    <span class="ic">🎙</span>
+                    <input class="pill" data-input placeholder="说点什么…" />
+                    <span class="ic send" data-send>发送</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="cap">② 聊天页 · 发条消息，等一下会有回复</div>
+          </div>
+        </div>
+
+        <div class="notes">
+          <div class="panel">
+            <h3>概念图标</h3>
+            <div class="bigicon">
+              <svg viewBox="0 0 96 96" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="g-wx" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#9CC4B2" />
+                    <stop offset="1" stop-color="#6E9C8C" />
+                  </linearGradient>
+                </defs>
+                <rect width="96" height="96" rx="24" fill="url(#g-wx)" />
+                <circle cx="38" cy="43" r="17" fill="#ffffff" fill-opacity="0.92" />
+                <path d="M29 57 L23 66 L35 62 Z" fill="#ffffff" fill-opacity="0.92" />
+                <circle cx="61" cy="57" r="13.5" fill="#ffffff" />
+                <path d="M70 66 L76 75 L77 64 Z" fill="#ffffff" />
+                <circle cx="56.5" cy="57" r="1.9" fill="#6E9C8C" />
+                <circle cx="61" cy="57" r="1.9" fill="#6E9C8C" />
+                <circle cx="65.5" cy="57" r="1.9" fill="#6E9C8C" />
+              </svg>
+              <div class="desc">
+                两个叠在一起的对话气泡，小气泡里三个点表示"正在聊"。<br />原创绘制，不是官方的那个标志。
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>风格关键词</h3>
+            <div class="kws">
+              <span class="kw">灰调豆绿</span>
+              <span class="kw">香槟金点缀</span>
+              <span class="kw">卡片式列表</span>
+              <span class="kw">更圆润</span>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>配色</h3>
+            <div class="swatches">
+              <div class="sw"><i style="background: #6e9c8c"></i>主色 #6E9C8C · 未读、图标</div>
+              <div class="sw"><i style="background: #7fae9e"></i>豆绿 #7FAE9E · 自己的气泡</div>
+              <div class="sw"><i style="background: #edf1ed"></i>雾绿 #EDF1ED · 头像底、浅底</div>
+              <div class="sw"><i style="background: #fcfaf7"></i>奶油白 #FCFAF7 · 页面底</div>
+              <div class="sw"><i style="background: #c1a15f"></i>香槟金 #C1A15F · 细线点缀</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>改了什么</h3>
+            <ul>
+              <li>会话列表改成"圆角卡片 + 留白"，未读和置顶一眼分清</li>
+              <li>气泡更圆更软，自己发的用柔和绿渐变，长消息更耐读</li>
+              <li>消息下可以点"❤"轻回应，不用打字也能有反应</li>
+              <li>输入栏变成胶囊形，整页视觉更安静</li>
+              <li>保留"绿"的记忆点，调成更安静的灰调豆绿，点缀一点香槟金</li>
+              <li>这台机器上的功能都是<b>本地演示</b>：发消息、回复、❤、搜索，全部离线，不联网</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="footnote">
+        ※ 本页为个人设计练习的概念重设计稿：图标与界面均为原创风格，不使用官方标志，与微信官方无关；页面中的人物、消息均为虚构示例。
+        演示功能全部在本地运行（数据只存在你自己浏览器的 localStorage 里），不连接任何网络。
+        <a href="#" data-reset style="color: inherit">重置演示数据</a>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        const $ = (s, r = document) => r.querySelector(s);
+        const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+        const KEY = 'concept-wechat-v2';
+        const esc = (s) =>
+          String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+        const SEED = {
+          v: 2,
+          convs: [
+            {
+              id: 'group',
+              name: '学习小组',
+              avatar: '📌',
+              bg: '#EDF1ED',
+              pinned: true,
+              time: '9:32',
+              unread: 3,
+              msgs: [{ from: 'them', text: '那我把资料发群里～' }],
+              replies: ['好呀好呀，我下午就看', '收到！我先整理第三章的内容', '那我先把大纲列出来～'],
+            },
+            {
+              id: 'alan',
+              name: '阿蓝',
+              avatar: '🐳',
+              bg: '#EAEEF5',
+              time: '9:20',
+              unread: 1,
+              msgs: [{ from: 'them', text: '[图片] 昨天的落日太好看了' }],
+              replies: ['嘿嘿，手机随手拍的', '下次一起去看呀', '你今天拍到什么好照片了？'],
+            },
+            {
+              id: 'mama',
+              name: '妈妈',
+              avatar: '🍞',
+              bg: '#F3EEE6',
+              time: '8:55',
+              unread: 0,
+              msgs: [{ from: 'them', text: '记得吃早饭呀' }],
+              replies: ['好～你也要按时吃', '嗯嗯，最近忙不忙？', '周末回家吃饭吗？'],
+            },
+            {
+              id: 'room',
+              name: '大学室友群',
+              avatar: '🧸',
+              bg: '#EFEAF2',
+              time: '昨天',
+              unread: 0,
+              msgs: [{ from: 'them', text: '周六聚餐的地方定了没？' }],
+              replies: ['我来看看还有没有位置', '定了定了，就在学校后门那家', '时间先定在下午五点怎么样？'],
+            },
+            {
+              id: 'xiaozhi',
+              name: '小栀',
+              avatar: '🌸',
+              bg: '#F5E9EE',
+              time: '昨天',
+              unread: 0,
+              msgs: [
+                { from: 'them', text: '今晚 8 点小组讨论吗？我先把资料整理好～' },
+                { from: 'me', text: '好呀！我写完周报就进会议 ✨', heart: 1 },
+                { from: 'them', text: '好，那我 7:50 开好房间等你' },
+              ],
+              replies: ['嗯嗯，我在的', '资料已经发你邮箱啦', '好，那晚点见～'],
+            },
+          ],
+        };
+
+        let state;
+        try {
+          const s = JSON.parse(localStorage.getItem(KEY));
+          state = s && s.v === 2 ? s : JSON.parse(JSON.stringify(SEED));
+        } catch (e) {
+          state = JSON.parse(JSON.stringify(SEED));
+        }
+        const saveState = () => {
+          try {
+            localStorage.setItem(KEY, JSON.stringify(state));
+          } catch (e) {}
+        };
+        const conv = (id) => state.convs.find((c) => c.id === id);
+
+        let typing = null;
+        const replyIdx = {};
+
+        const phones = $$('.phone').map((root, i) => {
+          const screenBody = $('.screen-body', root);
+          const phView = document.createElement('div');
+          phView.className = 'wx-view';
+          phView.style.display = 'none';
+          phView.innerHTML =
+            '<div class="ph-view"><div class="ph-emoji" data-ph-emoji>🙈</div><div data-ph-text></div><div class="ph-sub">这个演示先留白，只做了聊天和列表两块</div></div>' +
+            '<div class="tabbar" data-tabbar><div class="tab" data-tab="微信"><span class="ti">💬</span>微信</div><div class="tab" data-tab="通讯录"><span class="ti">👥</span>通讯录</div><div class="tab" data-tab="发现"><span class="ti">🧭</span>发现</div><div class="tab" data-tab="我"><span class="ti">🙂</span>我</div></div>';
+          screenBody.appendChild(phView);
+          return {
+            root,
+            listView: $('[data-view="list"]', root),
+            chatView: $('[data-view="chat"]', root),
+            phView,
+            list: $('[data-list]', root),
+            search: $('[data-search]', root),
+            msgs: $('[data-msgs]', root),
+            name: $('[data-name]', root),
+            input: $('[data-input]', root),
+            tabbar: $('[data-tabbar]', root),
+            view: i === 0 ? { type: 'list' } : { type: 'chat', id: 'xiaozhi' },
+            query: '',
+          };
+        });
+
+        function renderAll() {
+          phones.forEach(render);
+        }
+
+        function render(p) {
+          const v = p.view;
+          p.listView.style.display = v.type === 'list' ? 'flex' : 'none';
+          p.chatView.style.display = v.type === 'chat' ? 'flex' : 'none';
+          p.phView.style.display = v.type === 'ph' ? 'flex' : 'none';
+          if (v.type === 'list') renderList(p);
+          if (v.type === 'chat') renderChat(p);
+          if (v.type === 'ph') {
+            $('[data-ph-emoji]', p.phView).textContent = v.emoji || '🙈';
+            $('[data-ph-text]', p.phView).textContent = '「' + v.label + '」在概念稿里先留个位置';
+          }
+          $$('.tab', p.root).forEach((t) => {
+            const on =
+              (v.type === 'list' && t.dataset.tab === '微信') || (v.type === 'ph' && t.dataset.tab === v.label);
+            t.classList.toggle('on', on);
+          });
+        }
+
+        function renderList(p) {
+          const q = p.query.trim();
+          const rows = state.convs.filter((c) => {
+            if (!q) return true;
+            const last = (c.msgs[c.msgs.length - 1] || {}).text || '';
+            return c.name.includes(q) || last.includes(q);
+          });
+          rows.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+          p.list.innerHTML =
+            rows
+              .map((c) => {
+                const last = c.msgs[c.msgs.length - 1] || {};
+                const preview = (last.from === 'me' ? '我：' : '') + (last.text || '');
+                return '<div class="conv' + (c.pinned ? ' pin' : '') + '" data-open="' + c.id + '">' +
+                  '<div class="avatar" style="background:' + c.bg + '">' + esc(c.name.charAt(0)) + '</div>' +
+                  '<div class="conv-main">' +
+                  '<div class="conv-top"><b>' + esc(c.name) + '</b><span class="time">' + esc(c.time) + '</span></div>' +
+                  '<div class="conv-msg">' + esc(preview) + '</div>' +
+                  '</div>' +
+                  (c.unread > 0 ? '<span class="unread">' + c.unread + '</span>' : '') +
+                  '</div>';
+              })
+              .join('') ||
+            '<div style="padding:20px 12px;color:#a9b4ad;font-size:12.5px;text-align:center">没有找到相关会话</div>';
+          $$('[data-open]', p.list).forEach((row) =>
+            row.addEventListener('click', () => openChat(p, row.dataset.open)),
+          );
+        }
+
+        function openChat(p, id) {
+          const c = conv(id);
+          if (c && c.unread) {
+            c.unread = 0;
+            saveState();
+          }
+          p.view = { type: 'chat', id };
+          renderAll();
+        }
+
+        function renderChat(p) {
+          const c = conv(p.view.id);
+          p.name.textContent = c.name;
+          const isTyping = typing && typing.convId === c.id;
+          p.msgs.innerHTML =
+            '<div class="time-divi">— 今天 20:00 —</div>' +
+            c.msgs
+              .map((m, i) => {
+                const mine = m.from === 'me';
+                const avatar = mine
+                  ? '<div class="avatar" style="background:#edf1ed">珑</div>'
+                  : '<div class="avatar" style="background:' + c.bg + '">' + esc(c.name.charAt(0)) + '</div>';
+                return (
+                  '<div class="msg ' + (mine ? 'me' : 'them') + ' pop" data-msg="' + i + '">' + avatar +
+                  '<div class="bubble">' + esc(m.text) + '</div></div>' +
+                  (m.heart > 0
+                    ? '<div class="react"><span class="heart-chip on" data-heart="' + i + '">❤ ' + m.heart + '</span></div>'
+                    : '')
+                );
+              })
+              .join('') +
+            (isTyping ? '<div class="typing">对方正在输入…</div>' : '');
+
+          $$('[data-msg]', p.msgs).forEach((row) => {
+            row.addEventListener('click', () => {
+              const m = c.msgs[Number(row.dataset.msg)];
+              m.heart = m.heart ? 0 : 1;
+              if (!m.heart) delete m.heart;
+              saveState();
+              renderAll();
+            });
+          });
+          $$('[data-heart]', p.msgs).forEach((chip) => {
+            chip.addEventListener('click', (e) => {
+              e.stopPropagation();
+              const m = c.msgs[Number(chip.dataset.heart)];
+              delete m.heart;
+              saveState();
+              renderAll();
+            });
+          });
+          p.msgs.scrollTop = p.msgs.scrollHeight;
+        }
+
+        function send(p) {
+          const text = p.input.value.trim();
+          if (!text || p.view.type !== 'chat') return;
+          const c = conv(p.view.id);
+          p.input.value = '';
+          c.msgs.push({ from: 'me', text });
+          saveState();
+          typing = { convId: c.id };
+          renderAll();
+          const idx = replyIdx[c.id] || 0;
+          replyIdx[c.id] = idx + 1;
+          setTimeout(() => {
+            if (typing && typing.convId === c.id) typing = null;
+            c.msgs.push({ from: 'them', text: c.replies[idx % c.replies.length] });
+            saveState();
+            renderAll();
+          }, 1100);
+        }
+
+        phones.forEach((p) => {
+          $('[data-back]', p.root).addEventListener('click', () => {
+            p.view = { type: 'list' };
+            renderAll();
+          });
+          $('[data-send]', p.root).addEventListener('click', () => send(p));
+          p.input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') send(p);
+          });
+          p.search.addEventListener('input', () => {
+            p.query = p.search.value;
+            renderList(p);
+          });
+          $$('.tab', p.root).forEach((t) =>
+            t.addEventListener('click', () => {
+              const label = t.dataset.tab;
+              if (label === '微信') {
+                p.view = { type: 'list' };
+              } else {
+                p.view = { type: 'ph', label, emoji: { 通讯录: '👥', 发现: '🧭', 我: '🙂' }[label] || '🙈' };
+              }
+              renderAll();
+            }),
+          );
+        });
+
+        /* v2：细线条图标替换 emoji */
+        const I = {
+          chat: '<svg viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="12.5" rx="4"/><path d="M9 17.5v3l3.5-3"/></svg>',
+          people: '<svg viewBox="0 0 24 24"><circle cx="9" cy="9.5" r="3.2"/><path d="M4 19c.7-3.2 2.4-4.8 5-4.8s4.3 1.6 5 4.8"/><circle cx="16.6" cy="10" r="2.4"/><path d="M15.4 14.8c1.8.3 3.1 1.6 3.6 4.2"/></svg>',
+          compass: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M15 9l-1.8 4.2L9 15l1.8-4.2z"/></svg>',
+          person: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.6" r="3.6"/><path d="M5.4 19.5c.9-3.6 3.1-5.3 6.6-5.3s5.7 1.7 6.6 5.3"/></svg>',
+          search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M15.6 15.6L20 20"/></svg>',
+          plus: '<svg viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></svg>',
+          mic: '<svg viewBox="0 0 24 24"><rect x="9.3" y="3.8" width="5.4" height="9.4" rx="2.7"/><path d="M6.3 11.6a5.7 5.7 0 0 0 11.4 0M12 17.3V20"/></svg>',
+        };
+        const TAB_ICONS = { 微信: I.chat, 通讯录: I.people, 发现: I.compass, 我: I.person };
+        $$('.tab').forEach((t) => {
+          const icon = TAB_ICONS[t.dataset.tab];
+          const ti = $('.ti', t);
+          if (icon && ti) ti.innerHTML = icon;
+        });
+        $$('.wx-actions').forEach((el) => {
+          el.innerHTML = '<span class="ic">' + I.search + '</span><span class="ic">' + I.plus + '</span>';
+        });
+        $$('.chat-input .ic:not(.send)').forEach((el) => (el.innerHTML = I.mic));
+
+        const resetEl = $('[data-reset]');
+        if (resetEl) {
+          resetEl.addEventListener('click', (e) => {
+            e.preventDefault();
+            try {
+              localStorage.removeItem(KEY);
+            } catch (err) {}
+            location.reload();
+          });
+        }
+
+        renderAll();
+      })();
+    </script>
+  </body>
+</html>
