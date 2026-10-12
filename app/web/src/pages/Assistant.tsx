@@ -1,16 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/StoreContext';
-import { today, weekdayIndex } from '../lib/date';
+import { today, weekdayIndex, addDays, fmtCN, fmtTime, localDay } from '../lib/date';
 import type { MealDay, PageKey } from '../types';
 import { Modal, Toast } from '../components/common';
 import MemoryTree from '../components/MemoryTree';
+import Materials from '../components/Materials';
 import { BRANCHES } from '../lib/branches';
 import type { BranchKey } from '../lib/branches';
+import { parseStudyText } from '../lib/parseStudy';
+import { pFetch } from '../lib/api';
 
-type ActionKey = 'task' | 'memo' | 'workout' | 'weight' | 'hours' | 'idea' | 'meal' | 'playtime';
+type ActionKey = 'task' | 'study' | 'memo' | 'workout' | 'weight' | 'hours' | 'idea' | 'meal' | 'playtime';
 
 const ACTIONS: { key: ActionKey; icon: string; label: string; target: PageKey; targetName: string }[] = [
   { key: 'task', icon: '📋', label: '加任务', target: 'today', targetName: '今日计划' },
+  { key: 'study', icon: '📚', label: '加作业', target: 'study', targetName: '学习计划' },
   { key: 'memo', icon: '✎', label: '记备忘', target: 'home', targetName: '快速备忘' },
   { key: 'workout', icon: '🏋️', label: '健身打卡', target: 'fitness', targetName: '健身计划' },
   { key: 'weight', icon: '⚖️', label: '记体重', target: 'fitness', targetName: '健身计划' },
@@ -22,6 +26,7 @@ const ACTIONS: { key: ActionKey; icon: string; label: string; target: PageKey; t
 
 const MODAL_TITLES: Record<ActionKey, string> = {
   task: '加一条任务',
+  study: '加一条学习任务',
   memo: '记一条备忘',
   workout: '今天练完了？',
   weight: '记今天的体重',
@@ -31,28 +36,112 @@ const MODAL_TITLES: Record<ActionKey, string> = {
   playtime: '记一段游玩时长',
 };
 
-interface ChatMsg {
-  role: 'user' | 'assistant';
-  content: string;
-  reasoning?: string;
-}
-
 interface ModelStatus {
   online: boolean;
   baseUrl: string;
   model: string;
 }
 
+/** 对话里识别出来的"要执行的动作"（前端规则识别，稳定可靠，不依赖模型能力） */
+type PendingAction =
+  | { kind: 'memory'; text: string }
+  | { kind: 'task'; text: string; date: string }
+  | { kind: 'study'; text: string; course: string; due: string; itemKind: '作业' | '考试' | '复习' | '其他' }
+  | { kind: 'memo'; text: string }
+  | { kind: 'workout'; note: string }
+  | { kind: 'weight'; value: string }
+  | { kind: 'meal'; slot: 'breakfast' | 'lunch' | 'dinner' | 'snack'; text: string };
+
+const MEAL_SLOT_LABEL: Record<'breakfast' | 'lunch' | 'dinner' | 'snack', string> = {
+  breakfast: '早餐',
+  lunch: '午餐',
+  dinner: '晚餐',
+  snack: '加餐',
+};
+
+function detectAction(text: string, day: string): PendingAction | null {
+  const t = text.trim();
+  let m: RegExpMatchArray | null;
+  if (
+    (m = t.match(/^(?:请)?(?:帮我)?(?:加|添加|新增|新建|记)(?:一[条个])?(?:个)?任务[：:，,\s]*(.+)$/)) ||
+    (m = t.match(/^(?:待办|任务)[：:，,\s]*(.+)$/))
+  ) {
+    return { kind: 'task', text: m[1].trim(), date: day };
+  }
+  if ((m = t.match(/^(?:请)?(?:帮我)?(?:记|加|添加)(?:一[条个])?备忘[：:，,\s]*(.+)$/)) || (m = t.match(/^备忘[：:，,\s]*(.+)$/))) {
+    return { kind: 'memo', text: m[1].trim() };
+  }
+  if ((m = t.match(/^(?:请)?(?:帮我)?记(?:一下)?体重[：:，,\s]*([\d.]+)/))) {
+    return { kind: 'weight', value: m[1] };
+  }
+  if ((m = t.match(/^(?:请)?(?:帮我)?(?:健身)?打卡[：:，,\s]*(.*)$/)) || /^(?:今天)?练完了/.test(t)) {
+    const note = m && m[1] ? m[1].trim() : (t.match(/练完了[，,：:\s]*(.*)$/) || [])[1] || '';
+    return { kind: 'workout', note };
+  }
+  if ((m = t.match(/^(?:请)?(?:帮我)?记(?:录)?饮食[：:，,\s]*(.+)$/))) {
+    return { kind: 'meal', slot: 'lunch', text: m[1].trim() };
+  }
+  // 「加考试：xxx」「加作业：下周一 高数第三章」——用本地解析器把日期/科目拆出来
+  let rest: string | null = null;
+  let itemKind: '作业' | '考试' = '作业';
+  if (
+    (m = t.match(/^(?:请)?(?:帮我)?(?:加|添加|新增|新建|记)(?:一[条个])?(?:个)?考试[：:，,\s]*(.+)$/)) ||
+    (m = t.match(/^考试[：:，,\s]*(.+)$/))
+  ) {
+    rest = m[1];
+    itemKind = '考试';
+  } else if (
+    (m = t.match(/^(?:请)?(?:帮我)?(?:加|添加|新增|新建|记)(?:一[条个])?(?:个)?(?:作业|学习任务)[：:，,\s]*(.+)$/)) ||
+    (m = t.match(/^(?:作业|学习任务)[：:，,\s]*(.+)$/))
+  ) {
+    rest = m[1];
+  }
+  if (rest !== null && rest.trim()) {
+    const p = parseStudyText(rest.trim(), day)[0];
+    return {
+      kind: 'study',
+      text: p ? p.title : rest.trim(),
+      course: p ? p.course : '',
+      due: p ? p.due : '',
+      itemKind,
+    };
+  }
+  if (/记住|记一下|帮我记着|记着点/.test(t)) {
+    const cleaned = t.replace(/^.*?(记住|记一下|帮我记着|记着点)[：:，,、\s]*/, '').trim();
+    return { kind: 'memory', text: cleaned || t };
+  }
+  return null;
+}
+
 export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
-  const { data, settings, create, update } = useStore();
+  const { data, settings, create, update, remove } = useStore();
   const [current, setCurrent] = useState<ActionKey | null>(null);
-  const [toast, setToast] = useState<null | { msg: string; target?: PageKey; tab?: 'memory' }>(null);
-  const [tab, setTab] = useState<'chat' | 'memory'>('chat');
-  const [pendingMemory, setPendingMemory] = useState<null | { text: string }>(null);
+  const [toast, setToast] = useState<null | { msg: string; target?: PageKey; tab?: 'memory' | 'docs' }>(null);
+  const [tab, setTab] = useState<'chat' | 'docs' | 'memory'>('chat');
+  const [pending, setPending] = useState<PendingAction | null>(null);
   const [memBranch, setMemBranch] = useState<BranchKey>('about');
 
-  /* ---------------- 本地模型对话 ---------------- */
-  const [chat, setChat] = useState<ChatMsg[]>([]);
+  /* ---------------- 本地模型对话（记录存本机数据文件，重启不丢） ---------------- */
+  const chatHistory = useMemo(
+    () => [...data.chatMessages].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)),
+    [data.chatMessages],
+  );
+  /** 按"天"分组：每天一段（旧的一天在前），段头带"清除这天" */
+  const chatDays = useMemo(() => {
+    const map = new Map<string, typeof chatHistory>();
+    for (const m of chatHistory) {
+      const k = localDay(m.createdAt);
+      const list = map.get(k);
+      if (list) list.push(m);
+      else map.set(k, [m]);
+    }
+    return [...map.entries()]
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .map(([key, items]) => ({ key, items }));
+  }, [chatHistory]);
+  const [clearDay, setClearDay] = useState<string | null>(null);
+  const [clearAllArmed, setClearAllArmed] = useState(false);
+  const [streaming, setStreaming] = useState<null | { content: string; reasoning: string }>(null);
   const [chatInput, setChatInput] = useState('');
   const [status, setStatus] = useState<ModelStatus | null>(null);
   const [checking, setChecking] = useState(false);
@@ -64,7 +153,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   const checkStatus = async () => {
     setChecking(true);
     try {
-      const r = await fetch('/api/model/status');
+      const r = await pFetch('/api/model/status');
       setStatus(await r.json());
     } catch {
       setStatus({ online: false, baseUrl: '', model: '' });
@@ -79,37 +168,38 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
-  }, [chat]);
+  }, [chatHistory, streaming]);
 
-  const sendChat = async () => {
-    const text = chatInput.trim();
+  const sendChat = async (customText?: string, skipDetect = false) => {
+    const text = (customText ?? chatInput).trim();
     if (!text || generating || !status?.online) return;
-    setChatInput('');
+    if (customText === undefined) setChatInput('');
     setChatError('');
-    const history = [...chat, { role: 'user' as const, content: text }];
-    setChat([...history, { role: 'assistant', content: '' }]);
+    // 先把"我"这条存进对话记录（关机重启也不丢）
+    await create('chatMessages', { role: 'user', content: text });
+    // 发送瞬间就识别"让它帮忙记录"的意图，确认卡不用等模型说完（读文件时不识别）
+    if (!skipDetect) {
+      const detected = detectAction(text, today());
+      if (detected) setPending(detected);
+    }
     setGenerating(true);
+    setStreaming({ content: '', reasoning: '' });
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
     let content = '';
     let reasoning = '';
-    const flush = () => {
-      setChat((prev) => {
-        const next = [...prev];
-        const last = { ...next[next.length - 1] };
-        last.content = content;
-        last.reasoning = reasoning;
-        next[next.length - 1] = last;
-        return next;
-      });
-    };
+    const flush = () => setStreaming({ content, reasoning });
+    const contextMessages = [
+      ...chatHistory.map((m) => ({ role: m.role, content: m.content })),
+      { role: 'user' as const, content: text },
+    ];
 
     try {
-      const res = await fetch('/api/chat', {
+      const res = await pFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: history.map((m) => ({ role: m.role, content: m.content })) }),
+        body: JSON.stringify({ messages: contextMessages }),
         signal: ctrl.signal,
       });
       if (!res.ok || !res.body) {
@@ -169,36 +259,140 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
         }
       }
       flush();
-      // 说了"记住"就弹确认卡（前端规则识别，不依赖模型能力）
-      if (/记住|记一下|帮我记着|记着点/.test(text)) {
-        const cleaned = text.replace(/^.*?(记住|记一下|帮我记着|记着点)[：:，,、\s]*/, '').trim();
-        setPendingMemory({ text: cleaned || text });
-      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (!(e instanceof DOMException && e.name === 'AbortError')) setChatError(msg);
-      setChat((prev) => {
-        const next = [...prev];
-        const last = next[next.length - 1];
-        if (last && last.role === 'assistant' && !last.content.trim() && !(last.reasoning || '').trim()) {
-          next.pop();
-        }
-        return next;
-      });
     } finally {
+      // 把这次回答存进记录（就算中途点了停止，也保留已经生成的部分）
+      if (content.trim() || reasoning.trim()) {
+        try {
+          await create('chatMessages', { role: 'assistant', content, reasoning });
+        } catch {
+          // 保存失败不影响界面，内容还在屏幕上
+        }
+      }
       setGenerating(false);
+      setStreaming(null);
       abortRef.current = null;
     }
   };
 
   const stopChat = () => abortRef.current?.abort();
 
-  const saveMemoryFromChat = async () => {
-    const text = pendingMemory ? pendingMemory.text.trim() : '';
-    setPendingMemory(null);
-    if (!text) return;
-    await create('memories', { branch: memBranch, text, pinned: false, source: 'chat' });
-    setToast({ msg: '✓ 已记入记忆树', tab: 'memory' });
+  const dayLabel = (key: string) => {
+    const t = today();
+    if (key === t) return '今天';
+    if (key === addDays(t, -1)) return '昨天';
+    if (key === addDays(t, -2)) return '前天';
+    return fmtCN(key);
+  };
+
+  /** 只清掉某一天的对话（记忆树和其它模块不受影响） */
+  const clearOneDay = async (dayKey: string) => {
+    setClearDay(null);
+    let n = 0;
+    for (const m of data.chatMessages) {
+      if (localDay(m.createdAt) === dayKey) {
+        await remove('chatMessages', m.id);
+        n++;
+      }
+    }
+    setToast({ msg: `✓ 已清除${dayLabel(dayKey)}的 ${n} 条对话` });
+  };
+
+  /** 清空全部对话 */
+  const clearAllChat = async () => {
+    setClearAllArmed(false);
+    const n = data.chatMessages.length;
+    for (const m of data.chatMessages) await remove('chatMessages', m.id);
+    setToast({ msg: `✓ 已清空全部对话（${n} 条）` });
+  };
+
+  const executeAction = async () => {
+    if (!pending) return;
+    const action = pending;
+    const t = today();
+    if (action.kind === 'memory') {
+      const text = action.text.trim();
+      setPending(null);
+      if (!text) return;
+      await create('memories', { branch: memBranch, text, pinned: false, source: 'chat' });
+      setToast({ msg: '✓ 已记入记忆树', tab: 'memory' });
+    } else if (action.kind === 'task') {
+      const title = action.text.trim();
+      setPending(null);
+      if (!title) return;
+      await create('tasks', {
+        title,
+        date: action.date || t,
+        time: '',
+        estimate: '',
+        note: '',
+        priority: 'none',
+        done: false,
+        doneAt: null,
+      });
+      setToast({ msg: '✓ 已记入今日计划', target: 'today' });
+    } else if (action.kind === 'study') {
+      const title = action.text.trim();
+      setPending(null);
+      if (!title) return;
+      await create('studyItems', {
+        title,
+        course: action.course,
+        kind: action.itemKind,
+        due: action.due,
+        done: false,
+        doneAt: null,
+      });
+      setToast({ msg: '✓ 已记入学习计划', target: 'study' });
+    } else if (action.kind === 'memo') {
+      const text = action.text.trim();
+      setPending(null);
+      if (!text) return;
+      await create('memos', { text });
+      setToast({ msg: '✓ 已记入快速备忘', target: 'home' });
+    } else if (action.kind === 'workout') {
+      const planToday = settings.weeklyPlan[weekdayIndex(t)];
+      const note = action.note;
+      setPending(null);
+      await create('workoutLogs', {
+        date: t,
+        content: planToday && planToday !== '休息' ? planToday : '训练',
+        note,
+      });
+      setToast({ msg: '✓ 已记入健身计划', target: 'fitness' });
+    } else if (action.kind === 'weight') {
+      const w = Number(action.value);
+      if (!w || w <= 0) return;
+      setPending(null);
+      await create('weightLogs', { date: t, weight: Math.round(w * 10) / 10 });
+      setToast({ msg: '✓ 已记入健身计划', target: 'fitness' });
+    } else if (action.kind === 'meal') {
+      const text = action.text.trim();
+      const slot = action.slot;
+      setPending(null);
+      if (!text) return;
+      const existing = data.mealDays.find((m) => m.date === t);
+      const prev = (existing?.[slot] ?? '').trim();
+      const merged = prev ? `${prev}\n${text}` : text;
+      if (existing) {
+        const patch: Record<string, unknown> = {};
+        patch[slot] = merged;
+        await update('mealDays', existing.id, patch);
+      } else {
+        await create('mealDays', {
+          date: t,
+          breakfast: '',
+          lunch: '',
+          dinner: '',
+          snack: '',
+          water: 0,
+          [slot]: merged,
+        });
+      }
+      setToast({ msg: '✓ 已记入饮食计划', target: 'diet' });
+    }
   };
 
   /* ---------------- 快捷操作（保持原样） ---------------- */
@@ -210,6 +404,12 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
     note: '',
     priority: 'none',
   });
+  const [studyForm, setStudyForm] = useState<{
+    title: string;
+    course: string;
+    kind: '作业' | '考试' | '复习' | '其他';
+    due: string;
+  }>({ title: '', course: '', kind: '作业', due: '' });
   const [memoText, setMemoText] = useState('');
   const [workoutNote, setWorkoutNote] = useState('');
   const [weight, setWeight] = useState('');
@@ -244,6 +444,19 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
       });
       setTaskForm({ title: '', date: today(), time: '', estimate: '', note: '', priority: 'none' });
       done('task');
+    } else if (current === 'study') {
+      const title = studyForm.title.trim();
+      if (!title) return;
+      await create('studyItems', {
+        title,
+        course: studyForm.course.trim(),
+        kind: studyForm.kind,
+        due: studyForm.due,
+        done: false,
+        doneAt: null,
+      });
+      setStudyForm({ title: '', course: '', kind: '作业', due: '' });
+      done('study');
     } else if (current === 'memo') {
       const text = memoText.trim();
       if (!text) return;
@@ -337,6 +550,14 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
           </button>
           <button
             type="button"
+            className={`tab${tab === 'docs' ? ' active' : ''}`}
+            data-testid="assistant-tab-docs"
+            onClick={() => setTab('docs')}
+          >
+            📄 文档与素材
+          </button>
+          <button
+            type="button"
             className={`tab${tab === 'memory' ? ' active' : ''}`}
             data-testid="assistant-tab-memory"
             onClick={() => setTab('memory')}
@@ -346,7 +567,19 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
         </div>
       </div>
 
-      {tab === 'memory' ? <MemoryTree /> : (
+      {tab === 'memory' ? (
+        <MemoryTree />
+      ) : tab === 'docs' ? (
+        <Materials
+          onReadText={(name, text) => {
+            setTab('chat');
+            sendChat(
+              `【文件：${name}】\n${text}\n\n（请读一下这个文件的内容；我没有另外提问的话，就先概括要点）`,
+              true,
+            );
+          }}
+        />
+      ) : (
       <div className="stack">
         {/* 本地模型对话 */}
         <div className="card">
@@ -363,11 +596,37 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                 </span>
               ))}
             <div className="grow" />
-            {chat.length > 0 && (
-              <button type="button" className="link-more" onClick={() => setChat([])}>
-                清空对话
-              </button>
-            )}
+            {chatHistory.length > 0 &&
+              (clearAllArmed ? (
+                <>
+                  <button
+                    type="button"
+                    className="day-clear danger"
+                    data-testid="clear-chat-ok"
+                    onClick={clearAllChat}
+                  >
+                    确定清空全部
+                  </button>
+                  <button
+                    type="button"
+                    className="day-clear"
+                    data-testid="clear-chat-cancel"
+                    onClick={() => setClearAllArmed(false)}
+                  >
+                    取消
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="link-more"
+                  data-testid="clear-chat"
+                  disabled={generating}
+                  onClick={() => setClearAllArmed(true)}
+                >
+                  清空全部对话
+                </button>
+              ))}
           </div>
 
           {status && !status.online ? (
@@ -386,55 +645,131 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
           ) : (
             <>
               <div className="chat-list" data-testid="chat-list" ref={listRef}>
-                {chat.length === 0 && (
+                {chatHistory.length === 0 && !streaming && (
                   <div className="row-sub" style={{ padding: '14px 6px', lineHeight: 2 }}>
                     和本地的 DeepSeek-R1 聊点什么吧，比如"帮我规划今天的任务"。
                     <br />
-                    完全离线：模型在你自己的电脑上跑，不联网。
+                    也可以直接让它帮你记录，比如：「加任务：明天交方案」「记体重：55.5」「备忘：买牛奶」「打卡：卧推+2.5kg」「记住：我喜欢低饱和的配色」——
+                    它会弹一张确认卡，点确认才写入。
+                    <br />
+                    对话记录按天分组、一直保留（存在你自己的电脑里），每段可以单独「清除这天」；完全离线，不联网。
                   </div>
                 )}
-                {chat.map((m, i) => (
-                  <div
-                    key={i}
-                    className={`chat-msg ${m.role}`}
-                    data-testid={m.role === 'assistant' ? 'chat-answer' : 'chat-question'}
-                  >
-                    {m.role === 'assistant' && m.reasoning ? (
-                      <details className="think">
-                        <summary>思考过程</summary>
-                        <div>{m.reasoning}</div>
-                      </details>
-                    ) : null}
-                    <div className="chat-bubble">
-                      {m.content || (generating && i === chat.length - 1 ? '正在思考…' : '')}
+                {chatDays.map((d, di) => (
+                  <div key={d.key} className="chat-day-block">
+                    <div className="chat-day" data-testid={`chat-day-${di}`}>
+                      <span className="chat-day-line" />
+                      <span className="chat-day-label" data-testid={`chat-day-label-${di}`}>
+                        {dayLabel(d.key)} · {d.items.length} 条
+                      </span>
+                      <span className="chat-day-line" />
+                      {clearDay === d.key ? (
+                        <>
+                          <button
+                            type="button"
+                            className="day-clear danger"
+                            data-testid={`day-clear-ok-${di}`}
+                            onClick={() => clearOneDay(d.key)}
+                          >
+                            确定清除
+                          </button>
+                          <button
+                            type="button"
+                            className="day-clear"
+                            data-testid={`day-clear-cancel-${di}`}
+                            onClick={() => setClearDay(null)}
+                          >
+                            取消
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="day-clear"
+                          data-testid={`day-clear-${di}`}
+                          title={`清除${dayLabel(d.key)}的对话（不影响记忆树）`}
+                          disabled={generating}
+                          onClick={() => setClearDay(d.key)}
+                        >
+                          ⌫ 清除这天
+                        </button>
+                      )}
                     </div>
-                    {m.role === 'assistant' && m.content && (
-                      <button
-                        type="button"
-                        className="leaf-btn"
-                        title="收藏到记忆树"
-                        data-testid={`leaf-${i}`}
-                        onClick={() => {
-                          setPendingMemory({ text: m.content.slice(0, 120).trim() });
-                          setMemBranch('about');
-                        }}
-                      >
-                        🍃 记到记忆树
-                      </button>
-                    )}
+                    {d.items.map((m) => {
+                      const i = chatHistory.indexOf(m);
+                      return (
+                        <div
+                          key={m.id}
+                          className={`chat-msg ${m.role}`}
+                          data-testid={m.role === 'assistant' ? 'chat-answer' : 'chat-question'}
+                        >
+                          {m.role === 'assistant' && m.reasoning ? (
+                            <details className="think">
+                              <summary>思考过程</summary>
+                              <div>{m.reasoning}</div>
+                            </details>
+                          ) : null}
+                          <div className="chat-bubble" title={fmtTime(m.createdAt)}>
+                            {m.content}
+                          </div>
+                          {m.role === 'assistant' && m.content && (
+                            <>
+                              <button
+                                type="button"
+                                className="leaf-btn"
+                                title="收藏到记忆树"
+                                data-testid={`leaf-${i}`}
+                                onClick={() => {
+                                  setPending({ kind: 'memory', text: m.content.slice(0, 120).trim() });
+                                  setMemBranch('about');
+                                }}
+                              >
+                                🍃 记到记忆树
+                              </button>
+                              <button
+                                type="button"
+                                className="leaf-btn"
+                                title="把这条回答存进文档"
+                                data-testid={`make-doc-${i}`}
+                                onClick={async () => {
+                                  const title =
+                                    m.content.split('\n').map((l) => l.trim()).filter(Boolean)[0]?.slice(0, 24) ||
+                                    'AI 回答';
+                                  await create('documents', { title, content: m.content, source: 'chat' });
+                                  setToast({ msg: '✓ 已存为文档', tab: 'docs' });
+                                }}
+                              >
+                                📄 存为文档
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 ))}
+                {streaming && (
+                  <div className="chat-msg assistant" data-testid="chat-answer" key="streaming">
+                    {streaming.reasoning ? (
+                      <details className="think" open>
+                        <summary>思考过程</summary>
+                        <div>{streaming.reasoning}</div>
+                      </details>
+                    ) : null}
+                    <div className="chat-bubble">{streaming.content || '正在思考…'}</div>
+                  </div>
+                )}
               </div>
               {chatError && (
                 <div className="text-danger" data-testid="chat-error" style={{ padding: '6px 4px' }}>
                   {chatError}
                 </div>
               )}
-              {pendingMemory && (
+              {pending && pending.kind === 'memory' && (
                 <div className="memory-confirm" data-testid="memory-confirm">
                   <div className="mc-head">🍃 要记到记忆树吗？</div>
                   <div className="mc-text" data-testid="memory-confirm-text">
-                    {pendingMemory.text}
+                    {pending.text}
                   </div>
                   <div className="input-row">
                     <select
@@ -454,12 +789,114 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                       type="button"
                       className="btn btn-primary btn-sm"
                       data-testid="memory-save"
-                      onClick={saveMemoryFromChat}
+                      onClick={executeAction}
                     >
                       记下来
                     </button>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPendingMemory(null)}>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPending(null)}>
                       不用
+                    </button>
+                  </div>
+                </div>
+              )}
+              {pending && pending.kind !== 'memory' && (
+                <div className="memory-confirm" data-testid="action-confirm">
+                  <div className="mc-head">✨ 助手想要执行</div>
+                  <div className="mc-text" data-testid="action-confirm-text">
+                    {pending.kind === 'task' && <>把「{pending.text}」加进今日计划</>}
+                    {pending.kind === 'study' && (
+                      <>
+                        记一条{pending.itemKind}：「{pending.text}」
+                        {pending.course ? `（科目：${pending.course}）` : ''}
+                      </>
+                    )}
+                    {pending.kind === 'memo' && <>记一条备忘：「{pending.text}」</>}
+                    {pending.kind === 'workout' && (
+                      <>记一次健身打卡{pending.note ? `（备注：${pending.note}）` : ''}</>
+                    )}
+                    {pending.kind === 'weight' && <>记录体重 {pending.value} kg</>}
+                    {pending.kind === 'meal' && (
+                      <>记一顿{MEAL_SLOT_LABEL[pending.slot]}：「{pending.text}」</>
+                    )}
+                  </div>
+                  {pending.kind === 'task' && (
+                    <div className="input-row">
+                      <span className="row-sub">日期</span>
+                      <input
+                        type="date"
+                        className="input"
+                        style={{ maxWidth: 150 }}
+                        data-testid="action-task-date"
+                        value={pending.date}
+                        onChange={(e) => setPending({ ...pending, date: e.target.value })}
+                      />
+                    </div>
+                  )}
+                  {pending.kind === 'study' && (
+                    <>
+                      <div className="input-row">
+                        <span className="row-sub">类型</span>
+                        <select
+                          className="input"
+                          style={{ maxWidth: 120 }}
+                          data-testid="action-study-kind"
+                          value={pending.itemKind}
+                          onChange={(e) =>
+                            setPending({ ...pending, itemKind: e.target.value as typeof pending.itemKind })
+                          }
+                        >
+                          <option value="作业">作业</option>
+                          <option value="考试">考试</option>
+                          <option value="复习">复习</option>
+                          <option value="其他">其他</option>
+                        </select>
+                        <span className="row-sub">截止</span>
+                        <input
+                          type="date"
+                          className="input"
+                          style={{ maxWidth: 150 }}
+                          data-testid="action-study-due"
+                          value={pending.due}
+                          onChange={(e) => setPending({ ...pending, due: e.target.value })}
+                        />
+                      </div>
+                    </>
+                  )}
+                  {pending.kind === 'meal' && (
+                    <div className="input-row">
+                      <span className="row-sub">哪一餐</span>
+                      <select
+                        className="input"
+                        style={{ maxWidth: 130 }}
+                        data-testid="action-meal-slot"
+                        value={pending.slot}
+                        onChange={(e) =>
+                          setPending({ ...pending, slot: e.target.value as typeof pending.slot })
+                        }
+                      >
+                        <option value="breakfast">早餐</option>
+                        <option value="lunch">午餐</option>
+                        <option value="dinner">晚餐</option>
+                        <option value="snack">加餐</option>
+                      </select>
+                    </div>
+                  )}
+                  <div className="input-row">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      data-testid="action-confirm-ok"
+                      onClick={executeAction}
+                    >
+                      ✓ 确认执行
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      data-testid="action-cancel"
+                      onClick={() => setPending(null)}
+                    >
+                      取消
                     </button>
                   </div>
                 </div>
@@ -485,7 +922,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                     type="button"
                     className="btn btn-primary"
                     data-testid="chat-send"
-                    onClick={sendChat}
+                    onClick={() => sendChat()}
                     disabled={!status?.online || !chatInput.trim()}
                   >
                     发送
@@ -594,6 +1031,61 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
           </>
         )}
 
+        {current === 'study' && (
+          <>
+            <div className="field">
+              <label className="field-label">内容</label>
+              <input
+                className="input"
+                autoFocus
+                placeholder="比如：第三章课后习题"
+                data-testid="q-study-title"
+                value={studyForm.title}
+                onChange={(e) => setStudyForm({ ...studyForm, title: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSave();
+                }}
+              />
+            </div>
+            <div className="input-row" style={{ alignItems: 'flex-start' }}>
+              <div className="field grow">
+                <label className="field-label">科目（选填）</label>
+                <input
+                  className="input"
+                  placeholder="比如：高等数学"
+                  data-testid="q-study-course"
+                  value={studyForm.course}
+                  onChange={(e) => setStudyForm({ ...studyForm, course: e.target.value })}
+                />
+              </div>
+              <div className="field grow">
+                <label className="field-label">类型</label>
+                <select
+                  className="input"
+                  data-testid="q-study-kind"
+                  value={studyForm.kind}
+                  onChange={(e) => setStudyForm({ ...studyForm, kind: e.target.value as typeof studyForm.kind })}
+                >
+                  <option value="作业">作业</option>
+                  <option value="考试">考试</option>
+                  <option value="复习">复习</option>
+                  <option value="其他">其他</option>
+                </select>
+              </div>
+            </div>
+            <div className="field">
+              <label className="field-label">截止日期（选填）</label>
+              <input
+                type="date"
+                className="input"
+                data-testid="q-study-due"
+                value={studyForm.due}
+                onChange={(e) => setStudyForm({ ...studyForm, due: e.target.value })}
+              />
+            </div>
+          </>
+        )}
+
         {current === 'memo' && (
           <div className="field">
             <label className="field-label">一句话</label>
@@ -609,7 +1101,6 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
             />
           </div>
         )}
-
         {current === 'workout' && (
           <div className="field">
             <label className="field-label">备注（选填）</label>
@@ -795,12 +1286,17 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
       {toast && (
         <Toast
           message={toast.msg}
-          actionLabel="去看看"
-          onAction={() => {
-            if (toast.tab === 'memory') setTab('memory');
-            else if (toast.target) onNavigate(toast.target);
-            setToast(null);
-          }}
+          actionLabel={toast.tab || toast.target ? '去看看' : undefined}
+          onAction={
+            toast.tab || toast.target
+              ? () => {
+                  if (toast.tab === 'memory') setTab('memory');
+                  else if (toast.tab === 'docs') setTab('docs');
+                  else if (toast.target) onNavigate(toast.target);
+                  setToast(null);
+                }
+              : undefined
+          }
           onClose={() => setToast(null)}
           testid="assistant-toast"
         />

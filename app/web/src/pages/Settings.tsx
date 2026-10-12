@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../store/StoreContext';
-import { api } from '../lib/api';
+import { api, pFetch } from '../lib/api';
 import type { MetaInfo } from '../lib/api';
 import { fmtTime, today } from '../lib/date';
 import { Modal, Toast } from '../components/common';
@@ -8,6 +8,12 @@ import { Modal, Toast } from '../components/common';
 const OVERVIEW_LABELS: { key: string; label: string }[] = [
   { key: 'tasks', label: '任务' },
   { key: 'memos', label: '备忘' },
+  { key: 'memories', label: '记忆' },
+  { key: 'chatMessages', label: '对话消息' },
+  { key: 'studyItems', label: '学习任务' },
+  { key: 'lessonNotes', label: '录音笔记' },
+  { key: 'files', label: '素材文件' },
+  { key: 'documents', label: '文档' },
   { key: 'ideas', label: '灵感' },
   { key: 'contentItems', label: '自媒体内容' },
   { key: 'publishStats', label: '发布数据' },
@@ -42,6 +48,18 @@ export default function SettingsPage() {
   const [wipeOpen, setWipeOpen] = useState(false);
   const [wipeText, setWipeText] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [briefing, setBriefing] = useState<string | null>(null);
+
+  const loadBriefing = () => {
+    pFetch(`/api/briefing?date=${today()}`)
+      .then((r) => r.json())
+      .then((b) => setBriefing(b.text as string))
+      .catch(() => setBriefing('（简报生成失败，刷新试试）'));
+  };
+
+  useEffect(() => {
+    loadBriefing();
+  }, [data]);
 
   const refreshMeta = () => {
     api
@@ -202,6 +220,22 @@ export default function SettingsPage() {
             />
             让助手使用记忆（对话时带上「记忆树」里的内容）
           </label>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
+            <span className="card-title">📨 提醒简报</span>
+            <div className="grow" />
+            <button type="button" className="link-more" data-testid="briefing-refresh" onClick={loadBriefing}>
+              刷新
+            </button>
+          </div>
+          <div className="row-sub" style={{ lineHeight: 2 }}>
+            这就是将来每天定时发给你（QQ 机器人 / 邮箱）的内容——本机生成，只读你自己的数据，不联网外发。
+          </div>
+          <pre className="briefing-text" data-testid="briefing-preview">
+            {briefing ?? '生成中…'}
+          </pre>
         </div>
 
         <div className="card">

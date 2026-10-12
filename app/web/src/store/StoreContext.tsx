@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api } from '../lib/api';
+import { api, NeedPinError } from '../lib/api';
 import type { AllData, CollectionName, Settings } from '../types';
 
 export interface StoreApi {
   data: AllData;
   settings: Settings;
   ready: boolean;
+  /** 手机等局域网设备首次访问时，服务端要求输入访问口令 */
+  needPin: boolean;
   savedAt: Date | null;
   create: (c: CollectionName, item: Record<string, unknown>) => Promise<any>;
   update: (c: CollectionName, id: string, patch: Record<string, unknown>) => Promise<any>;
@@ -19,6 +21,11 @@ const EMPTY_DATA: AllData = {
   tasks: [],
   memos: [],
   memories: [],
+  chatMessages: [],
+  studyItems: [],
+  lessonNotes: [],
+  files: [],
+  documents: [],
   ideas: [],
   contentItems: [],
   publishStats: [],
@@ -53,12 +60,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [ready, setReady] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const [needPin, setNeedPin] = useState(false);
 
   const reload = useCallback(async () => {
-    const r = await api.all();
-    setData(r.data);
-    setSettings(r.settings);
-    setReady(true);
+    try {
+      const r = await api.all();
+      setData(r.data);
+      setSettings(r.settings);
+      setReady(true);
+      setNeedPin(false);
+    } catch (e) {
+      if (e instanceof NeedPinError) {
+        setNeedPin(true);
+        // 继续抛出，让"输口令"的界面知道口令不对
+      }
+      throw e;
+    }
   }, []);
 
   useEffect(() => {
@@ -112,7 +129,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener('change', apply);
   }, [settings.theme]);
 
-  const value: StoreApi = { data, settings, ready, savedAt, create, update, remove, updateSettings, reload };
+  const value: StoreApi = { data, settings, ready, needPin, savedAt, create, update, remove, updateSettings, reload };
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }
 

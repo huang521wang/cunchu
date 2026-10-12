@@ -335,8 +335,20 @@ export default function Home({ onNavigate }: { onNavigate: (p: PageKey) => void 
           </div>
         </div>
 
-        {/* 六张模块摘要卡 */}
+        {/* 模块摘要卡 */}
         <div className="grid grid-3">
+          {summaryCard(
+            'study',
+            '📚',
+            '学习计划',
+            `进行中 ${data.studyItems.filter((s) => !s.done).length}`,
+            (() => {
+              const next = data.studyItems
+                .filter((s) => !s.done && !!s.due)
+                .sort((a, b) => (a.due! < b.due! ? -1 : 1))[0];
+              return next ? `最近截止：${next.title} ${fmtMD(next.due!)}` : '暂无 · 点击开始';
+            })(),
+          )}
           {summaryCard(
             'media',
             '📣',

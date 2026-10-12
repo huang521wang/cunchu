@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { resetData } from './helpers';
 
-const NAV = ['home', 'today', 'assistant', 'media', 'dev', 'consulting', 'fitness', 'diet', 'games', 'design', 'settings'];
+const NAV = ['home', 'today', 'study', 'assistant', 'media', 'dev', 'consulting', 'fitness', 'diet', 'games', 'design', 'settings'];
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -16,7 +16,7 @@ test('M1: 应用能加载，全部导航入口都在', async ({ page }) => {
   await expect(page.getByTestId('page-home')).toBeVisible();
 });
 
-test('M1: 点击导航能在十个页面之间切换', async ({ page }) => {
+test('M1: 点击导航能在十二个页面之间切换', async ({ page }) => {
   await page.goto('/');
   for (const key of NAV) {
     await page.getByTestId(`nav-${key}`).click();

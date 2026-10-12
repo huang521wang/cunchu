@@ -1,4 +1,8 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   testDir: './e2e',
@@ -18,6 +22,9 @@ export default defineConfig({
       PORT: '8790',
       DATA_DIR: '.e2e-data',
       NO_OPEN: '1',
+      // 测试用假 whisper 引擎（真组件不能进测试，跑真实转写太慢）
+      WHISPER_BIN: path.resolve(here, 'test-fixtures/fake-whisper.mjs'),
+      WHISPER_MODEL: path.resolve(here, 'package.json'),
     },
   },
 });

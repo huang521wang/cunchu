@@ -24,6 +24,27 @@ export interface Memo extends Base {
   text: string;
 }
 
+/** 学习计划：作业/考试等（本机手动录入或"粘贴导入"，不连接任何账号） */
+export interface StudyItem extends Base {
+  title: string;
+  /** 科目/课程（可空） */
+  course?: string;
+  kind: '作业' | '考试' | '复习' | '其他';
+  /** 截止日期 YYYY-MM-DD（可空） */
+  due?: string;
+  done: boolean;
+  doneAt: string | null;
+  /** 备注（可空） */
+  note?: string;
+}
+
+/** AI 助手的对话记录（存在本机数据文件里，重启不丢） */
+export interface ChatMessage extends Base {
+  role: 'user' | 'assistant';
+  content: string;
+  reasoning?: string;
+}
+
 export interface Memory extends Base {
   /** 所属树枝：about / work / life / preference / idea */
   branch: string;
@@ -150,6 +171,11 @@ export interface AllData {
   tasks: Task[];
   memos: Memo[];
   memories: Memory[];
+  chatMessages: ChatMessage[];
+  studyItems: StudyItem[];
+  lessonNotes: LessonNote[];
+  files: Asset[];
+  documents: Doc[];
   ideas: Idea[];
   contentItems: ContentItem[];
   publishStats: PublishStat[];
@@ -167,12 +193,45 @@ export interface AllData {
   playLogs: PlayLog[];
 }
 
+/** 课堂/会议录音笔记：录音文件 + 本地转写 + 本地模型总结（全部在本机） */
+export interface LessonNote extends Base {
+  title: string;
+  course?: string;
+  date: string;
+  /** 秒数（0 = 未知，比如上传的文件） */
+  duration: number;
+  /** 相对数据目录的音频路径，如 recordings/xxx.webm */
+  audioFile: string;
+  status: 'recorded' | 'transcribing' | 'transcribed' | 'summarizing' | 'done' | 'failed';
+  transcript: string;
+  summary: string;
+  error?: string;
+}
+
+/** 素材柜：图片/视频/任意文件（存在本机） */
+export interface Asset extends Base {
+  name: string;
+  mime: string;
+  size: number;
+  kind: 'image' | 'video' | 'audio' | 'text' | 'other';
+  /** 相对数据目录的路径，如 files/xxx.png */
+  file: string;
+}
+
+/** 文档：AI 回答存下来的作品，或手写新建 */
+export interface Doc extends Base {
+  title: string;
+  content: string;
+  source: 'chat' | 'manual';
+}
+
 export type CollectionName = keyof AllData;
 
 export type PageKey =
   | 'home'
   | 'today'
   | 'assistant'
+  | 'study'
   | 'media'
   | 'dev'
   | 'consulting'

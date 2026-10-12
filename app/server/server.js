@@ -1,8 +1,9 @@
 import express from 'express';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { exec } from 'node:child_process';
+import { exec, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store, COLLECTIONS, THEMES } from './store.js';
 
@@ -18,6 +19,267 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isCollection = (name) => COLLECTIONS.includes(name);
 
 const MEMORY_BRANCHES = { about: '关于我', work: '工作', life: '生活', preference: '偏好', idea: '灵感' };
+
+/* ---- 局域网访问口令：本机访问免口令；同一 WiFi 下的设备需要口令 ---- */
+
+/** 判断是不是"本机"（自己电脑上打开的浏览器） */
+export function isLocalAddress(ip) {
+  if (!ip) return false;
+  const s = String(ip);
+  return s === '127.0.0.1' || s === '::1' || s === '::ffff:127.0.0.1';
+}
+
+/** 读取或生成手机访问口令（存在数据目录里，改这个文件就能换口令） */
+export function ensureLanPin(dataDir) {
+  const file = path.join(dataDir, 'lan-access.json');
+  try {
+    if (fs.existsSync(file)) {
+      const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (j && typeof j.pin === 'string' && j.pin.length >= 4) return { pin: j.pin, file };
+    }
+  } catch {
+    // 文件坏了就当没有，重新生成
+  }
+  const pin = String(crypto.randomInt(100000, 999999));
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ pin, note: '手机（同一 WiFi）访问工作台的口令；想换口令就改这里，改完重启工作台' }, null, 2),
+  );
+  return { pin, file };
+}
+
+/** 本机在局域网里的地址（给启动提示用） */
+export function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list || []) {
+      if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+    }
+  }
+  return out;
+}
+
+/* ---- 课堂/会议录音：本地转写（whisper.cpp）+ 本地总结（你本机的模型） ---- */
+
+const AUDIO_EXTS = {
+  'audio/webm': 'webm',
+  'audio/ogg': 'ogg',
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/x-m4a': 'm4a',
+  'application/octet-stream': 'webm',
+};
+
+/** 找 whisper 引擎和模型（都装好返回路径；可用环境变量覆盖，测试也用这个） */
+export function whisperPaths() {
+  const base = process.env.WHISPER_DIR || 'E:\\DeepSeek-R1-7B\\whisper';
+  const bins = [
+    process.env.WHISPER_BIN,
+    path.join(base, 'cuda', 'whisper-cli.exe'),
+    path.join(base, 'cuda', 'main.exe'),
+    path.join(base, 'cpu', 'whisper-cli.exe'),
+    path.join(base, 'cpu', 'main.exe'),
+  ].filter(Boolean);
+  const bin = bins.find((p) => fs.existsSync(p)) || null;
+  const models = [process.env.WHISPER_MODEL, path.join(base, 'ggml-medium.bin'), path.join(base, 'ggml-small.bin')].filter(
+    Boolean,
+  );
+  const model = models.find((p) => fs.existsSync(p)) || null;
+  return { bin, model };
+}
+
+function whisperCommand(bin, args) {
+  // 测试时可以把 WHISPER_BIN 指到一个 .mjs 假引擎，用 node 跑
+  if (bin.endsWith('.js') || bin.endsWith('.mjs')) return { cmd: process.execPath, argv: [bin, ...args] };
+  return { cmd: bin, argv: args };
+}
+
+/** 后台转写一段录音（fire-and-forget，状态写回记录） */
+function startTranscribe(store, note) {
+  const { bin, model } = whisperPaths();
+  const audioAbs = path.join(store.dataDir, note.audioFile);
+  const outPrefix = audioAbs.replace(/\.[^.]+$/, '');
+  const args = [
+    '-m', model,
+    '-f', audioAbs,
+    '--language', 'zh',
+    '--output-txt',
+    '--output-file', outPrefix,
+    '--no-prints',
+  ];
+  const { cmd, argv } = whisperCommand(bin, args);
+  let errBuf = '';
+  const child = spawn(cmd, argv, { windowsHide: true });
+  child.stderr.on('data', (d) => {
+    errBuf = (errBuf + d.toString()).slice(-600);
+  });
+  child.on('error', (e) => {
+    note.status = 'failed';
+    note.error = `转写程序启动失败：${e.message}`;
+    note.updatedAt = now();
+    store.save();
+  });
+  child.on('close', (code) => {
+    const txtFile = `${outPrefix}.txt`;
+    let text = '';
+    try {
+      text = fs.readFileSync(txtFile, 'utf8');
+    } catch {
+      // 没生成就按失败处理
+    }
+    text = text
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*\[[^\]]*\]\s*/, '').trim())
+      .filter(Boolean)
+      .join('\n');
+    if (code === 0 && text) {
+      note.transcript = text;
+      note.status = 'transcribed';
+      note.error = '';
+    } else {
+      note.status = 'failed';
+      note.error = text ? '转写没成功，但拿到了部分文本' : `转写失败（退出码 ${code}）${errBuf ? '：' + errBuf.slice(-200) : ''}`;
+      if (text) note.transcript = text;
+    }
+    note.updatedAt = now();
+    store.save();
+  });
+}
+
+function chunkText(text, size = 1200, maxChunks = 12) {
+  const out = [];
+  let rest = text;
+  while (rest.length && out.length < maxChunks) {
+    if (rest.length <= size) {
+      out.push(rest);
+      break;
+    }
+    let cut = rest.lastIndexOf('\n', size);
+    if (cut < size * 0.5) cut = rest.lastIndexOf('。', size);
+    if (cut < size * 0.5) cut = size;
+    out.push(rest.slice(0, cut + 1));
+    rest = rest.slice(cut + 1);
+  }
+  return out;
+}
+
+async function modelChat(baseUrl, model, messages, maxTokens = 900) {
+  const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature: 0.3, stream: false }),
+    signal: AbortSignal.timeout(20 * 60 * 1000),
+  });
+  if (!res.ok) throw new Error(`模型请求失败 HTTP ${res.status}`);
+  const j = await res.json();
+  const msg = j.choices && j.choices[0] && j.choices[0].message;
+  return (msg && String(msg.content || '').trim()) || '';
+}
+
+/** 后台总结（分段要点 → 合并成完整总结，状态写回记录） */
+async function runSummarize(store, note) {
+  try {
+    const api = store.db.settings.modelApi || {};
+    const baseUrl = api.baseUrl || 'http://127.0.0.1:8080/v1';
+    const model = api.model || 'deepseek-r1-7b';
+    const chunks = chunkText(note.transcript || '');
+    if (!chunks.length) throw new Error('没有转写文字，先转写再总结');
+    const parts = [];
+    for (const ch of chunks) {
+      const r = await modelChat(baseUrl, model, [
+        {
+          role: 'system',
+          content: '你是课堂笔记助手。把用户给的课堂/会议录音转写整理成简洁的中文要点，保留关键概念、数字、人名，以及任何提到的作业、截止时间、待办事项。不要客套话，直接给要点列表。',
+        },
+        { role: 'user', content: ch },
+      ]);
+      parts.push(r);
+    }
+    const merged = await modelChat(
+      baseUrl,
+      model,
+      [
+        {
+          role: 'system',
+          content:
+            '你是课堂笔记助手。把用户给的分段要点合并成一份完整总结，用三个小节输出：「📌 本节要点」「🔑 重点概念」「✅ 提到的事项（作业/截止/待办）」，没有的写"无"。不要客套话。',
+        },
+        { role: 'user', content: parts.join('\n---\n') },
+      ],
+      1200,
+    );
+    note.summary = merged;
+    note.status = 'done';
+    note.error = '';
+  } catch (e) {
+    note.status = 'failed';
+    note.error = `总结失败：${e.message}（模型要在运行中）`;
+  }
+  note.updatedAt = now();
+  store.save();
+}
+
+/* ---- 每日简报：本机生成一段"今天要干什么"的文字（给 QQ 机器人 / 邮箱推送用） ---- */
+const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function todayLocal() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function addDaysLocal(dateStr, n) {
+  const d = new Date(`${dateStr}T00:00:00`);
+  d.setDate(d.getDate() + n);
+  const p = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function weekdayCN(dateStr) {
+  return WEEKDAY_CN[new Date(`${dateStr}T00:00:00`).getDay()];
+}
+
+function buildBriefing(data, date) {
+  const tasks = (data.tasks || []).filter((t) => t.date === date && !t.done);
+  const studies = (data.studyItems || []).filter((s) => !s.done);
+  const tmr = addDaysLocal(date, 1);
+  const late = studies.filter((s) => s.due && s.due < date);
+  const dueToday = studies.filter((s) => s.due === date);
+  const dueTomorrow = studies.filter((s) => s.due === tmr);
+  const withCourse = (s) => `${s.title}${s.course ? `（${s.course}）` : ''}`;
+
+  const lines = [`🌸 工作台日报 · ${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} ${weekdayCN(date)}`, ''];
+  if (tasks.length) {
+    lines.push(`📋 今日任务（待办 ${tasks.length} 条）`);
+    for (const t of tasks.slice(0, 12)) lines.push(`· ${t.title}`);
+    if (tasks.length > 12) lines.push(`· …还有 ${tasks.length - 12} 条`);
+    lines.push('');
+  }
+  if (late.length || dueToday.length || dueTomorrow.length) {
+    lines.push('📚 学习任务');
+    for (const s of late) lines.push(`· 已过期：${withCourse(s)}`);
+    for (const s of dueToday) lines.push(`· 今天截止：${withCourse(s)}`);
+    for (const s of dueTomorrow) lines.push(`· 明天截止：${withCourse(s)}`);
+    lines.push('');
+  }
+  if (!tasks.length && !late.length && !dueToday.length && !dueTomorrow.length) {
+    lines.push('今天没有待办，享受一天吧 🌸');
+  }
+
+  return {
+    date,
+    weekday: weekdayCN(date),
+    tasks: tasks.map((t) => t.title),
+    studyLate: late.map(withCourse),
+    studyDueToday: dueToday.map(withCourse),
+    studyDueTomorrow: dueTomorrow.map(withCourse),
+    memoCount: (data.memos || []).length,
+    text: lines.join('\n').trim(),
+  };
+}
 
 /** 把记忆树的内容拼成一段给模型的系统提示；钉住的优先、总字数控制在约 1200 以内 */
 function buildMemorySystem(memories) {
@@ -46,6 +308,51 @@ function buildMemorySystem(memories) {
 export function createApp(store) {
   const app = express();
   app.use(express.json({ limit: '50mb' }));
+
+  /* ---- 局域网访问口令：本机访问免口令；同一 WiFi 下的手机/别的设备需要口令 ---- */
+
+  let pinCache = store?.dataDir ? ensureLanPin(store.dataDir) : { pin: '', file: '' };
+  app.locals.lanPin = pinCache.pin;
+  app.locals.lanPinFile = pinCache.file;
+
+  // 防暴力猜口令：同一个来源连错 5 次，锁 5 分钟
+  const lanFails = new Map();
+  const MAX_FAILS = 5;
+  const LOCK_MS = 5 * 60 * 1000;
+
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/api') && !req.path.startsWith('/recordings') && !req.path.startsWith('/files')) {
+      return next();
+    }
+    if (req.path === '/api/health') return next();
+    if (isLocalAddress(req.socket && req.socket.remoteAddress)) return next();
+    if (!pinCache.pin) return next();
+    const key = String((req.socket && req.socket.remoteAddress) || '?');
+    const rec = lanFails.get(key);
+    if (rec && rec.lockedUntil > Date.now()) {
+      return res.status(429).json({ error: '口令错误次数太多，等 5 分钟再试', needPin: true });
+    }
+    const given = req.get('x-workbench-pin') || req.query.k || '';
+    if (String(given) === pinCache.pin) {
+      lanFails.delete(key);
+      return next();
+    }
+    const r2 = rec || { count: 0, lockedUntil: 0 };
+    r2.count += 1;
+    if (r2.count >= MAX_FAILS) {
+      r2.lockedUntil = Date.now() + LOCK_MS;
+      r2.count = 0;
+    }
+    lanFails.set(key, r2);
+    if (lanFails.size > 500) {
+      // 简单清理，防止 Map 无限长大
+      const nowMs = Date.now();
+      for (const [k, v] of lanFails) {
+        if (v.lockedUntil < nowMs && v.count === 0) lanFails.delete(k);
+      }
+    }
+    res.status(401).json({ error: '需要访问口令（在电脑上「启动工作台」窗口里能看到）', needPin: true });
+  });
 
   app.get('/api/health', (req, res) => {
     res.json({ ok: true, name: '我的工作台' });
@@ -109,6 +416,12 @@ export function createApp(store) {
     store.db.settings = next;
     store.save();
     res.json(next);
+  });
+
+  app.get('/api/briefing', (req, res) => {
+    const q = typeof req.query.date === 'string' ? req.query.date : '';
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(q) ? q : todayLocal();
+    res.json(buildBriefing(store.db.data, date));
   });
 
   app.get('/api/meta', (req, res) => {
@@ -248,8 +561,9 @@ export function createApp(store) {
     res.json(store.db.data[c]);
   });
 
-  app.post('/api/:collection', (req, res) => {
+  app.post('/api/:collection', (req, res, next) => {
     const c = req.params.collection;
+    if (c === 'recordings' || c === 'files') return next(); // 上传走专门的路由（在下面）
     if (!isCollection(c)) return res.status(404).json({ error: '未知的数据集合' });
     if (!isObject(req.body)) return res.status(400).json({ error: '请求内容必须是对象' });
     const item = { ...req.body };
@@ -290,10 +604,143 @@ export function createApp(store) {
     const list = store.db.data[c];
     const idx = list.findIndex((x) => x.id === id);
     if (idx === -1) return res.status(404).json({ error: '找不到这条记录' });
-    list.splice(idx, 1);
+    const [removed] = list.splice(idx, 1);
+    // 录音笔记 / 素材文件：顺手把磁盘上的文件也删掉
+    if ((c === 'lessonNotes' || c === 'files') && removed && (removed.audioFile || removed.file)) {
+      const rel = removed.audioFile || removed.file;
+      const abs = path.join(store.dataDir, rel);
+      for (const f of [abs, `${abs.replace(/\.[^.]+$/, '')}.txt`]) {
+        try {
+          fs.unlinkSync(f);
+        } catch {
+          // 文件不在了就算了
+        }
+      }
+    }
     store.save();
     res.json({ ok: true });
   });
+
+  /* ---- 课堂/会议录音：上传 / 转写 / 总结 ---- */
+
+  app.post('/api/recordings', express.raw({ type: () => true, limit: '400mb' }), (req, res) => {
+    const buf = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buf || !buf.length) return res.status(400).json({ error: '没有收到录音内容' });
+    const dir = path.join(store.dataDir, 'recordings');
+    fs.mkdirSync(dir, { recursive: true });
+    const id = crypto.randomUUID();
+    const ext = AUDIO_EXTS[String(req.headers['content-type'] || '').split(';')[0].trim()] || 'webm';
+    const rel = path.join('recordings', `${id}.${ext}`);
+    fs.writeFileSync(path.join(store.dataDir, rel), buf);
+    const day = todayLocal();
+    const note = {
+      id,
+      seq: store.nextSeq(),
+      createdAt: now(),
+      updatedAt: now(),
+      title: String(req.query.title || '').trim() || `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))} 的录音`,
+      course: String(req.query.course || '').trim(),
+      date: day,
+      duration: Number(req.query.duration) || 0,
+      audioFile: rel,
+      status: 'recorded',
+      transcript: '',
+      summary: '',
+      error: '',
+    };
+    store.db.data.lessonNotes.push(note);
+    store.save();
+    res.json(note);
+  });
+
+  app.get('/api/whisper/status', (req, res) => {
+    const { bin, model } = whisperPaths();
+    res.json({
+      available: Boolean(bin && model),
+      engine: bin ? (bin.toLowerCase().includes('cuda') ? 'cuda' : 'cpu') : null,
+      model: model ? path.basename(model) : null,
+    });
+  });
+
+  app.post('/api/recordings/:id/transcribe', (req, res) => {
+    const note = store.db.data.lessonNotes.find((n) => n.id === req.params.id);
+    if (!note) return res.status(404).json({ error: '这条录音不存在' });
+    const { bin, model } = whisperPaths();
+    if (!bin || !model) {
+      return res.status(409).json({ error: '语音识别组件还没装好（正在下载中或还没装），装好后重试' });
+    }
+    if (note.status === 'transcribing') return res.json({ ok: true, status: 'transcribing' });
+    note.status = 'transcribing';
+    note.error = '';
+    note.updatedAt = now();
+    store.save();
+    res.json({ ok: true, status: 'transcribing' });
+    startTranscribe(store, note);
+  });
+
+  app.post('/api/recordings/:id/summarize', (req, res) => {
+    const note = store.db.data.lessonNotes.find((n) => n.id === req.params.id);
+    if (!note) return res.status(404).json({ error: '这条录音不存在' });
+    if (!note.transcript || !note.transcript.trim()) {
+      return res.status(409).json({ error: '还没有转写文字，先转写再总结' });
+    }
+    if (note.status === 'summarizing') return res.json({ ok: true, status: 'summarizing' });
+    note.status = 'summarizing';
+    note.error = '';
+    note.updatedAt = now();
+    store.save();
+    res.json({ ok: true, status: 'summarizing' });
+    runSummarize(store, note);
+  });
+
+  /* ---- 素材柜：上传图片/视频/任意文件（存在本机，跟对话一起用） ---- */
+
+  function kindOf(mime) {
+    const m = String(mime || '').toLowerCase();
+    if (m.startsWith('image/')) return 'image';
+    if (m.startsWith('video/')) return 'video';
+    if (m.startsWith('audio/')) return 'audio';
+    if (m.startsWith('text/') || /json|markdown|csv|xml|javascript|plain/.test(m)) return 'text';
+    return 'other';
+  }
+
+  app.post('/api/files', express.raw({ type: () => true, limit: '400mb' }), (req, res) => {
+    const buf = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buf || !buf.length) return res.status(400).json({ error: '没有收到文件内容' });
+    const rawName = String(req.query.name || '').trim() || '未命名文件';
+    const name = rawName.replace(/[\\/:*?"<>|]/g, '_').slice(0, 120);
+    const mime = String(req.query.mime || req.headers['content-type'] || 'application/octet-stream');
+    const extMatch = name.match(/\.([A-Za-z0-9]{1,8})$/);
+    const ext = extMatch ? extMatch[1].toLowerCase() : 'bin';
+    const dir = path.join(store.dataDir, 'files');
+    fs.mkdirSync(dir, { recursive: true });
+    const id = crypto.randomUUID();
+    const rel = path.join('files', `${id}.${ext}`);
+    fs.writeFileSync(path.join(store.dataDir, rel), buf);
+    const item = {
+      id,
+      seq: store.nextSeq(),
+      createdAt: now(),
+      updatedAt: now(),
+      name,
+      mime,
+      size: buf.length,
+      kind: kindOf(mime),
+      file: rel,
+    };
+    store.db.data.files.push(item);
+    store.save();
+    res.json(item);
+  });
+
+  if (store?.dataDir) {
+    app.use('/files', express.static(path.join(store.dataDir, 'files')));
+  }
+
+  // 录音文件（受局域网口令保护，本机访问免口令）
+  if (store?.dataDir) {
+    app.use('/recordings', express.static(path.join(store.dataDir, 'recordings')));
+  }
 
   // 设计概念稿（本地演示页面）：从工作台里一键打开，不联网
   if (fs.existsSync(CONCEPT_DIR)) {
@@ -363,7 +810,7 @@ export function startServer({
       server.once('listening', () => {
         const actual = server.address().port;
         if (openBrowser) openUrl(`http://localhost:${actual}`);
-        resolve({ server, store, port: actual });
+        resolve({ server, store, app, port: actual });
       });
       server.once('error', (err) => {
         if (err.code === 'EADDRINUSE' && attempt < maxTries) {
@@ -387,10 +834,20 @@ if (isCli) {
       openUrl(`http://localhost:${basePort}`);
       return;
     }
-    const { port } = await startServer({});
+    const { port, app } = await startServer({});
+    const pin = app?.locals?.lanPin || '';
+    const lan = lanAddresses();
     console.log('');
     console.log(`🌸 我的工作台已启动： http://localhost:${port}`);
     console.log('   数据已实时保存。关闭这个窗口即退出，不影响数据。');
+    if (lan.length) {
+      console.log('');
+      console.log('📱 手机访问（和电脑连同一个 WiFi）：');
+      for (const ip of lan) console.log(`   http://${ip}:${port}`);
+      if (pin) console.log(`   手机第一次打开会让你输口令：${pin}（电脑上访问不需要）`);
+      console.log('   如果手机打不开：Windows 弹防火墙提示时选「允许（专用网络）」；');
+      console.log('   不放心的话手机用完可以把本窗口关掉，局域网就访问不到了。');
+    }
     console.log('');
   })().catch((err) => {
     console.error('启动失败：', err);

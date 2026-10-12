@@ -95,3 +95,41 @@ test('M10: 数据位置与文件信息可见', async ({ page }) => {
   await expect(page.getByTestId('data-location')).toContainText('KB');
   await expect(page.getByTestId('data-location')).toContainText('备份');
 });
+
+test('提醒简报：设置页能看到"今天要干什么"的预览（给 QQ 机器人/邮箱用）', async ({ page, request }) => {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const ds = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const tmr = new Date();
+  tmr.setDate(tmr.getDate() + 1);
+
+  await request.post('/api/tasks', {
+    data: {
+      title: '交方案',
+      date: ds(new Date()),
+      time: '',
+      estimate: '',
+      note: '',
+      priority: 'none',
+      done: false,
+      doneAt: null,
+    },
+  });
+  await request.post('/api/studyItems', {
+    data: {
+      title: '第三章课后习题',
+      course: '高等数学',
+      kind: '作业',
+      due: ds(tmr),
+      done: false,
+      doneAt: null,
+    },
+  });
+
+  await page.goto('/');
+  await page.getByTestId('nav-settings').click();
+  const preview = page.getByTestId('briefing-preview');
+  await expect(preview).toContainText('工作台日报');
+  await expect(preview).toContainText('今日任务');
+  await expect(preview).toContainText('交方案');
+  await expect(preview).toContainText('明天截止：第三章课后习题（高等数学）');
+});

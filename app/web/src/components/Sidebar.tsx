@@ -10,6 +10,7 @@ type NavNode =
 const NAV: NavNode[] = [
   { type: 'item', key: 'home', label: '首页总览', icon: '🏠' },
   { type: 'item', key: 'today', label: '今日计划', icon: '📋' },
+  { type: 'item', key: 'study', label: '学习计划', icon: '📚' },
   { type: 'item', key: 'assistant', label: 'AI 助手', icon: '✨' },
   { type: 'group', label: '工作' },
   { type: 'item', key: 'media', label: '自媒体', icon: '📣' },
@@ -43,6 +44,7 @@ export default function Sidebar({
 
   const badges: Partial<Record<PageKey, number>> = {
     today: data.tasks.filter((t) => t.date === today() && !t.done).length,
+    study: data.studyItems.filter((s) => !s.done && !!s.due && s.due <= today()).length,
     media: data.contentItems.filter((c) => c.status === 'ready').length,
     dev: data.projectTasks.filter((t) => t.status === 'doing').length,
   };

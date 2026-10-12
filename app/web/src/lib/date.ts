@@ -12,6 +12,11 @@ export function today(): string {
   return dateStr(new Date());
 }
 
+/** 时间戳（ISO 字符串）换算成本机日期 YYYY-MM-DD */
+export function localDay(iso: string): string {
+  return dateStr(new Date(iso));
+}
+
 export function addDays(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00`);
   d.setDate(d.getDate() + days);
