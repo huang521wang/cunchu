@@ -1,53 +1,8 @@
 import { useState } from 'react';
 import { useStore } from '../store/StoreContext';
 import { WEEKDAYS, addDays, fmtMD, today, weekdayIndex, weekRange } from '../lib/date';
-import type { WeightLog } from '../types';
 import { EmptyState, Modal } from '../components/common';
-
-function WeightChart({ logs }: { logs: WeightLog[] }) {
-  const sorted = [...logs].sort(
-    (a, b) => a.date.localeCompare(b.date) || (a.seq ?? 0) - (b.seq ?? 0),
-  );
-  if (sorted.length === 0) {
-    return (
-      <div className="row-sub" style={{ padding: '24px 8px', textAlign: 'center' }}>
-        还没有体重记录，加一条就有曲线啦
-      </div>
-    );
-  }
-  const W = 320;
-  const H = 130;
-  const PAD = 16;
-  const weights = sorted.map((l) => l.weight);
-  const min = Math.min(...weights);
-  const max = Math.max(...weights);
-  const span = max - min || 1;
-  const x = (i: number) => (sorted.length === 1 ? W / 2 : PAD + (i * (W - 2 * PAD)) / (sorted.length - 1));
-  const y = (w: number) => PAD + ((max - w) / span) * (H - 2 * PAD);
-  const points = sorted.map((l, i) => `${x(i)},${y(l.weight)}`).join(' ');
-  return (
-    <svg className="weight-chart" viewBox={`0 0 ${W} ${H}`} data-testid="weight-chart">
-      <defs>
-        <linearGradient id="wgrad" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#ff9ec4" />
-          <stop offset="100%" stopColor="#7edcc6" />
-        </linearGradient>
-      </defs>
-      {sorted.length > 1 && (
-        <polyline points={points} fill="none" stroke="url(#wgrad)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-      )}
-      {sorted.map((l, i) => (
-        <circle key={l.id} cx={x(i)} cy={y(l.weight)} r="4" fill="#ff9ec4" />
-      ))}
-      <text x={PAD} y={12} fontSize="11" fill="#9a8a94">
-        {max}kg
-      </text>
-      <text x={PAD} y={H - 4} fontSize="11" fill="#9a8a94">
-        {min}kg
-      </text>
-    </svg>
-  );
-}
+import LineChart from '../components/LineChart';
 
 export default function Fitness() {
   const { data, settings, create, update, remove, updateSettings } = useStore();
@@ -257,7 +212,13 @@ export default function Fitness() {
                 记录
               </button>
             </div>
-            <WeightChart logs={chartLogs} />
+            <LineChart
+              testid="weight-chart"
+              suffix="kg"
+              pts={[...chartLogs]
+                .sort((a, b) => a.date.localeCompare(b.date) || (a.seq ?? 0) - (b.seq ?? 0))
+                .map((l) => ({ id: l.id, value: l.weight }))}
+            />
             <div className="list" style={{ marginTop: 8 }} data-testid="weight-list">
               {weightList.length === 0 ? (
                 <div className="row-sub" style={{ padding: 6 }}>

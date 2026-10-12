@@ -49,6 +49,7 @@ export default function Sidebar({
   return (
     <aside className="sidebar">
       <div className="sidebar-title">我的工作台 🌸</div>
+      <div className="sidebar-sub">⋆｡°✩ 属于我的小天地 ✩°｡⋆</div>
       <nav className="sidebar-nav">
         {NAV.map((node, i) => {
           if (node.type === 'group') {

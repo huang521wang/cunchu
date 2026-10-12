@@ -28,6 +28,7 @@ export function defaultSettings() {
     theme: 'light',
     platforms: ['小红书', '抖音', 'B站', '公众号', '其他'],
     weeklyPlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
+    gamePlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
     waterGoal: 8,
   };
 }
@@ -64,6 +65,13 @@ function normalizeSettings(raw) {
       raw.weeklyPlan.every((x) => typeof x === 'string')
     ) {
       s.weeklyPlan = raw.weeklyPlan;
+    }
+    if (
+      Array.isArray(raw.gamePlan) &&
+      raw.gamePlan.length === 7 &&
+      raw.gamePlan.every((x) => typeof x === 'string')
+    ) {
+      s.gamePlan = raw.gamePlan;
     }
     if (typeof raw.waterGoal === 'number' && raw.waterGoal > 0) s.waterGoal = raw.waterGoal;
   }

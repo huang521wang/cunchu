@@ -349,7 +349,7 @@ export default function Consulting() {
                             data-testid={`followup-check-${f.id}`}
                             onClick={() => update('followUps', f.id, { done: !f.done })}
                           >
-                            {f.done ? '✓' : ''}
+                            {f.done ? '♥' : ''}
                           </button>
                           {editFollowId === f.id ? (
                             <input

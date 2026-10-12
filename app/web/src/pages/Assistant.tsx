@@ -33,7 +33,14 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   const [current, setCurrent] = useState<ActionKey | null>(null);
   const [toast, setToast] = useState<null | { msg: string; target: PageKey }>(null);
 
-  const [taskForm, setTaskForm] = useState({ title: '', date: today(), priority: 'none' });
+  const [taskForm, setTaskForm] = useState({
+    title: '',
+    date: today(),
+    time: '',
+    estimate: '',
+    note: '',
+    priority: 'none',
+  });
   const [memoText, setMemoText] = useState('');
   const [workoutNote, setWorkoutNote] = useState('');
   const [weight, setWeight] = useState('');
@@ -59,11 +66,14 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
       await create('tasks', {
         title,
         date: taskForm.date || t,
+        time: taskForm.time,
+        estimate: taskForm.estimate.trim(),
+        note: taskForm.note.trim(),
         priority: taskForm.priority,
         done: false,
         doneAt: null,
       });
-      setTaskForm({ title: '', date: today(), priority: 'none' });
+      setTaskForm({ title: '', date: today(), time: '', estimate: '', note: '', priority: 'none' });
       done('task');
     } else if (current === 'memo') {
       const text = memoText.trim();
@@ -214,6 +224,37 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                 data-testid="q-task-date"
                 value={taskForm.date}
                 onChange={(e) => setTaskForm({ ...taskForm, date: e.target.value })}
+              />
+            </div>
+            <div className="input-row" style={{ alignItems: 'flex-start' }}>
+              <div className="field grow">
+                <label className="field-label">时间</label>
+                <input
+                  type="time"
+                  className="input"
+                  data-testid="q-task-time"
+                  value={taskForm.time}
+                  onChange={(e) => setTaskForm({ ...taskForm, time: e.target.value })}
+                />
+              </div>
+              <div className="field grow">
+                <label className="field-label">预计时间</label>
+                <input
+                  className="input"
+                  placeholder="比如 1 小时"
+                  data-testid="q-task-estimate"
+                  value={taskForm.estimate}
+                  onChange={(e) => setTaskForm({ ...taskForm, estimate: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="field">
+              <label className="field-label">备注（选填）</label>
+              <input
+                className="input"
+                data-testid="q-task-note"
+                value={taskForm.note}
+                onChange={(e) => setTaskForm({ ...taskForm, note: e.target.value })}
               />
             </div>
             <div className="field">

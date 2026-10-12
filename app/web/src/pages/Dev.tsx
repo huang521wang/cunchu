@@ -4,10 +4,10 @@ import { fmtMD } from '../lib/date';
 import type { Project, ProjectTask } from '../types';
 import { Confirm, EmptyState, Modal } from '../components/common';
 
-const TASK_COLS: { key: ProjectTask['status']; label: string }[] = [
-  { key: 'todo', label: '待办' },
-  { key: 'doing', label: '进行中' },
-  { key: 'done', label: '完成' },
+const TASK_COLS: { key: ProjectTask['status']; label: string; icon: string }[] = [
+  { key: 'todo', label: '待办', icon: '📌' },
+  { key: 'doing', label: '进行中', icon: '🚀' },
+  { key: 'done', label: '完成', icon: '🎊' },
 ];
 const TASK_ORDER: ProjectTask['status'][] = ['todo', 'doing', 'done'];
 const PRIORITY_LABEL: Record<ProjectTask['priority'], string> = { high: '高', mid: '中', none: '' };
@@ -29,6 +29,7 @@ export default function Dev() {
   const [logEditId, setLogEditId] = useState<string | null>(null);
   const [logEditText, setLogEditText] = useState('');
   const [confirmDel, setConfirmDel] = useState<null | (() => void)>(null);
+  const [dragOver, setDragOver] = useState<ProjectTask['status'] | null>(null);
 
   const projects = data.projects;
   const selected = projects.find((p) => p.id === selectedId) ?? projects[0];
@@ -272,16 +273,44 @@ export default function Dev() {
                   {TASK_COLS.map((col) => {
                     const items = projectTasks.filter((t) => t.status === col.key);
                     return (
-                      <div className="kanban-col" key={col.key} data-testid={`task-col-${col.key}`}>
+                      <div
+                        className={`kanban-col${dragOver === col.key ? ' dragover' : ''}`}
+                        key={col.key}
+                        data-testid={`task-col-${col.key}`}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOver !== col.key) setDragOver(col.key);
+                        }}
+                        onDragLeave={() => setDragOver((k) => (k === col.key ? null : k))}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const id = e.dataTransfer.getData('text/plain');
+                          setDragOver(null);
+                          const item = data.projectTasks.find((x) => x.id === id);
+                          if (item && item.status !== col.key) {
+                            update('projectTasks', id, { status: col.key });
+                          }
+                        }}
+                      >
                         <div className="kanban-col-head">
                           <span>
-                            {col.label} ({items.length})
+                            {col.icon} {col.label} ({items.length})
                           </span>
                         </div>
                         {items.map((task) => {
                           const idx = TASK_ORDER.indexOf(task.status);
                           return (
-                            <div className="kcard" key={task.id} onClick={() => openTaskModal(task)}>
+                            <div
+                              className="kcard"
+                              key={task.id}
+                              draggable
+                              onDragStart={(e) => {
+                                e.dataTransfer.setData('text/plain', task.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                              }}
+                              onClick={() => openTaskModal(task)}
+                            >
                               <div className="kcard-title">{task.title}</div>
                               <div className="kcard-meta">
                                 {task.priority !== 'none' && (

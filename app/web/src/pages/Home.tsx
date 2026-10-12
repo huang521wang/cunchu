@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useStore } from '../store/StoreContext';
 import { fmtCN, fmtMD, today, weekdayIndex, weekRange, monthStr } from '../lib/date';
-import type { PageKey, Task } from '../types';
+import type { Memo, PageKey, Task } from '../types';
 import { petalBurst } from '../lib/petal';
+import PlanModal from '../components/PlanModal';
+import type { PlanValue } from '../components/PlanModal';
+import { Toast } from '../components/common';
 
 const PRIORITY_ORDER: Record<Task['priority'], number> = { high: 0, mid: 1, none: 2 };
 
@@ -23,6 +26,16 @@ export default function Home({ onNavigate }: { onNavigate: (p: PageKey) => void 
   const [memoText, setMemoText] = useState('');
   const [memoEditId, setMemoEditId] = useState<string | null>(null);
   const [memoEditText, setMemoEditText] = useState('');
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planInitial, setPlanInitial] = useState<Partial<PlanValue> | undefined>(undefined);
+  const [planMemo, setPlanMemo] = useState<Memo | null>(null);
+  const [toast, setToast] = useState<null | { msg: string; target: PageKey }>(null);
+
+  const closePlan = () => {
+    setPlanOpen(false);
+    setPlanInitial(undefined);
+    setPlanMemo(null);
+  };
 
   /* ----- 今日待办 ----- */
   const dayTasks = useMemo(() => data.tasks.filter((x) => x.date === t), [data.tasks, t]);
@@ -120,7 +133,7 @@ export default function Home({ onNavigate }: { onNavigate: (p: PageKey) => void 
       }}
     >
       <div className="card-head">
-        <span>{icon}</span>
+        <span className="card-ico">{icon}</span>
         <span className="card-title">{name}</span>
       </div>
       <div className="stat-num">{big}</div>
@@ -133,7 +146,11 @@ export default function Home({ onNavigate }: { onNavigate: (p: PageKey) => void 
   return (
     <section className="page" data-testid="page-home">
       <div className="home-greeting">
-        {fmtCN(t)} · {greeting()}
+        <span className="greeting-flower">🌸</span>
+        <span className="greeting-text">
+          {fmtCN(t)} · {greeting()}
+        </span>
+        <span className="greeting-spark">✨</span>
       </div>
 
       <div className="stack">
@@ -146,6 +163,18 @@ export default function Home({ onNavigate }: { onNavigate: (p: PageKey) => void 
                 {doneList.length}/{dayTasks.length}
               </span>
               <div className="grow" />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                data-testid="home-plan-btn"
+                onClick={() => {
+                  setPlanInitial(undefined);
+                  setPlanMemo(null);
+                  setPlanOpen(true);
+                }}
+              >
+                ✨ 一键计划
+              </button>
               <button type="button" className="link-more" data-testid="goto-today" onClick={() => onNavigate('today')}>
                 去今日计划 →
               </button>
@@ -163,10 +192,10 @@ export default function Home({ onNavigate }: { onNavigate: (p: PageKey) => void 
                 </div>
               ) : (
                 pending.map((task) => (
-                  <div className="list-row" key={task.id}>
+                  <div className="list-row task-item" key={task.id}>
                     <button
                       type="button"
-                      className="checkbox"
+                      className="checkbox task-checkbox"
                       aria-label="完成"
                       data-testid={`home-check-${task.id}`}
                       onClick={(e) => {
@@ -176,12 +205,19 @@ export default function Home({ onNavigate }: { onNavigate: (p: PageKey) => void 
                     >
                       {''}
                     </button>
-                    <span className="row-main">{task.title}</span>
-                    {task.priority !== 'none' && (
-                      <span className={`chip ${task.priority === 'high' ? 'chip-pink' : 'chip-blue'}`}>
-                        {task.priority === 'high' ? '高' : '中'}
-                      </span>
-                    )}
+                    <div className="task-body">
+                      <div className="row-main task-title">{task.title}</div>
+                      <div className="task-meta">
+                        {task.time && <span className="chip chip-blue">⏰ {task.time}</span>}
+                        {task.estimate && <span className="chip chip-mint">预计 {task.estimate}</span>}
+                        {task.priority !== 'none' && (
+                          <span className={`chip ${task.priority === 'high' ? 'chip-pink' : 'chip-blue'}`}>
+                            {task.priority === 'high' ? '高' : '中'}
+                          </span>
+                        )}
+                        {task.note && <span className="row-sub">{task.note}</span>}
+                      </div>
+                    </div>
                   </div>
                 ))
               )}
@@ -198,7 +234,7 @@ export default function Home({ onNavigate }: { onNavigate: (p: PageKey) => void 
                         aria-label="取消完成"
                         onClick={() => toggleTask(task)}
                       >
-                        ✓
+                        ♥
                       </button>
                       <span className="row-main done-text">{task.title}</span>
                     </div>
@@ -268,6 +304,19 @@ export default function Home({ onNavigate }: { onNavigate: (p: PageKey) => void 
                         • {m.text}
                       </span>
                     )}
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-blue"
+                      data-testid="memo-plan"
+                      title="把这条备忘计划成任务"
+                      onClick={() => {
+                        setPlanInitial({ title: m.text });
+                        setPlanMemo(m);
+                        setPlanOpen(true);
+                      }}
+                    >
+                      → 计划
+                    </button>
                     <div className="hover-actions">
                       <button
                         type="button"
@@ -330,6 +379,34 @@ export default function Home({ onNavigate }: { onNavigate: (p: PageKey) => void 
           )}
         </div>
       </div>
+
+      <PlanModal
+        open={planOpen}
+        initial={planInitial}
+        defaultDate={t}
+        onClose={closePlan}
+        onCreated={async () => {
+          const memo = planMemo;
+          closePlan();
+          if (memo) {
+            await remove('memos', memo.id);
+            setToast({ msg: '✓ 备忘已计划成任务', target: 'today' });
+          }
+        }}
+      />
+
+      {toast && (
+        <Toast
+          message={toast.msg}
+          actionLabel="去看看"
+          onAction={() => {
+            onNavigate(toast.target);
+            setToast(null);
+          }}
+          onClose={() => setToast(null)}
+          testid="home-toast"
+        />
+      )}
     </section>
   );
 }

@@ -151,6 +151,20 @@ test('设置接口：合法合并、非法值拒绝、持久化', async () => {
     });
     assert.equal(plan.status, 200);
     assert.equal(plan.body.weeklyPlan[0], '胸+三头');
+
+    // 游戏周计划：和健身周计划一样的校验
+    const badGamePlan = await sendJSON(`${t.base}/api/settings`, 'PUT', { gamePlan: ['只有一天'] });
+    assert.equal(badGamePlan.status, 400);
+    const gamePlan = await sendJSON(`${t.base}/api/settings`, 'PUT', {
+      gamePlan: ['塞尔达', '休息', '休息', '星露谷', '休息', '休息', '休息'],
+    });
+    assert.equal(gamePlan.status, 200);
+    assert.equal(gamePlan.body.gamePlan[0], '塞尔达');
+    assert.equal(gamePlan.body.weeklyPlan[0], '胸+三头', '改游戏计划不应影响健身周计划');
+
+    // 默认设置里就带着游戏周计划
+    const all = await getJSON(`${t.base}/api/all`);
+    assert.equal(all.body.settings.gamePlan.length, 7);
   } finally {
     await t.close();
   }

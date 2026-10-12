@@ -3,6 +3,7 @@ import { useStore } from '../store/StoreContext';
 import { addDays, fmtCN, today } from '../lib/date';
 import type { Task } from '../types';
 import { useConfirm } from '../components/common';
+import PlanModal from '../components/PlanModal';
 import { petalBurst } from '../lib/petal';
 
 const PRIORITY_LABEL: Record<Task['priority'], string> = { high: '高', mid: '中', none: '' };
@@ -16,6 +17,8 @@ export default function Today() {
   const [showDone, setShowDone] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planEdit, setPlanEdit] = useState<Task | null>(null);
   const confirm = useConfirm();
 
   const dayTasks = useMemo(() => data.tasks.filter((t) => t.date === date), [data.tasks, date]);
@@ -45,7 +48,16 @@ export default function Today() {
     const chosenPriority = priority;
     setTitle('');
     setPriority('none');
-    await create('tasks', { title: text, date, priority: chosenPriority, done: false, doneAt: null });
+    await create('tasks', {
+      title: text,
+      date,
+      priority: chosenPriority,
+      time: '',
+      estimate: '',
+      note: '',
+      done: false,
+      doneAt: null,
+    });
   };
 
   const toggle = (task: Task) =>
@@ -73,42 +85,91 @@ export default function Today() {
     }
   };
 
-  const renderRow = (task: Task) => (
+  /* 待办任务：醒目的大卡片 */
+  const renderPending = (task: Task) => (
+    <div className="list-row task-item" data-testid={`task-row-${task.id}`} key={task.id}>
+      <button
+        type="button"
+        className="checkbox task-checkbox"
+        data-testid={`task-check-${task.id}`}
+        aria-label="完成"
+        onClick={(e) => {
+          petalBurst(e.clientX, e.clientY);
+          toggle(task);
+        }}
+      >
+        {''}
+      </button>
+      <div className="task-body">
+        {editId === task.id ? (
+          <input
+            className="input"
+            autoFocus
+            value={editText}
+            onChange={(e) => setEditText(e.target.value)}
+            onBlur={commitEdit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commitEdit();
+              if (e.key === 'Escape') setEditId(null);
+            }}
+          />
+        ) : (
+          <div className="row-main task-title" onClick={() => startEdit(task)}>
+            {task.title}
+          </div>
+        )}
+        <div className="task-meta">
+          {task.time && <span className="chip chip-blue">⏰ {task.time}</span>}
+          {task.estimate && <span className="chip chip-mint">预计 {task.estimate}</span>}
+          {task.priority !== 'none' && (
+            <span className={`chip ${task.priority === 'high' ? 'chip-pink' : 'chip-blue'}`}>
+              {PRIORITY_LABEL[task.priority]}
+            </span>
+          )}
+          {task.note && <span className="row-sub">{task.note}</span>}
+        </div>
+      </div>
+      <div className="hover-actions">
+        <button
+          type="button"
+          className="icon-btn"
+          title="编辑详情"
+          data-testid={`task-edit-${task.id}`}
+          onClick={() => {
+            setPlanEdit(task);
+            setPlanOpen(true);
+          }}
+        >
+          ✎
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          title="删除"
+          data-testid={`task-del-${task.id}`}
+          onClick={() => remove('tasks', task.id)}
+        >
+          ✕
+        </button>
+      </div>
+    </div>
+  );
+
+  /* 已完成：低调的小行 */
+  const renderDone = (task: Task) => (
     <div className="list-row" data-testid={`task-row-${task.id}`} key={task.id}>
       <button
         type="button"
         className={`checkbox${task.done ? ' checked' : ''}`}
         data-testid={`task-check-${task.id}`}
-        aria-label={task.done ? '取消完成' : '完成'}
-        onClick={(e) => {
-          if (!task.done) petalBurst(e.clientX, e.clientY);
-          toggle(task);
-        }}
+        aria-label="取消完成"
+        onClick={() => toggle(task)}
       >
-        {task.done ? '✓' : ''}
+        {task.done ? '♥' : ''}
       </button>
-      {editId === task.id ? (
-        <input
-          className="input"
-          autoFocus
-          value={editText}
-          onChange={(e) => setEditText(e.target.value)}
-          onBlur={commitEdit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commitEdit();
-            if (e.key === 'Escape') setEditId(null);
-          }}
-        />
-      ) : (
-        <span className={`row-main${task.done ? ' done-text' : ''}`} onClick={() => startEdit(task)}>
-          {task.title}
-        </span>
-      )}
-      {task.priority !== 'none' && (
-        <span className={`chip ${task.priority === 'high' ? 'chip-pink' : 'chip-blue'}`}>
-          {PRIORITY_LABEL[task.priority]}
-        </span>
-      )}
+      <span className={`row-main${task.done ? ' done-text' : ''}`} onClick={() => startEdit(task)}>
+        {task.title}
+      </span>
       <div className="hover-actions">
         <button
           type="button"
@@ -154,11 +215,27 @@ export default function Today() {
       </div>
 
       <div className="card">
-        <div className="card-head">
+        <div className="card-head" style={{ flexWrap: 'wrap' }}>
           <span className="card-title" data-testid="today-progress">
             已完成 {completeCount}/{dayTasks.length}
           </span>
+          {pending.length > 0 && (
+            <span className="chip chip-pink" data-testid="today-remaining">
+              待完成 {pending.length} 件
+            </span>
+          )}
           <div className="grow" />
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            data-testid="open-plan"
+            onClick={() => {
+              setPlanEdit(null);
+              setPlanOpen(true);
+            }}
+          >
+            ✨ 一键计划
+          </button>
         </div>
         <div className="progress" style={{ marginBottom: 14 }}>
           <div
@@ -167,10 +244,10 @@ export default function Today() {
           />
         </div>
 
-        <div className="input-row" style={{ marginBottom: 8 }}>
+        <div className="input-row" style={{ marginBottom: 10 }}>
           <input
             className="input"
-            placeholder="今天要做点什么…"
+            placeholder="快速加一条（想填时间/预计时间就用右上角一键计划）"
             data-testid="task-input"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -201,7 +278,7 @@ export default function Today() {
               这天还空空的，添加第一件事吧
             </div>
           ) : (
-            pending.map(renderRow)
+            pending.map(renderPending)
           )}
         </div>
 
@@ -210,7 +287,7 @@ export default function Today() {
             <button type="button" className="group-label" data-testid="done-toggle" onClick={() => setShowDone(!showDone)}>
               ── 已完成 ({doneList.length}) ── {showDone ? '收起' : '点击展开'}
             </button>
-            {showDone && <div className="list">{doneList.map(renderRow)}</div>}
+            {showDone && <div className="list">{doneList.map(renderDone)}</div>}
           </div>
         )}
 
@@ -223,6 +300,16 @@ export default function Today() {
         )}
         {confirm.dialog}
       </div>
+
+      <PlanModal
+        open={planOpen}
+        editing={planEdit}
+        defaultDate={date}
+        onClose={() => {
+          setPlanOpen(false);
+          setPlanEdit(null);
+        }}
+      />
     </section>
   );
 }

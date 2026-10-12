@@ -4,11 +4,11 @@ import { fmtMD, monthStr, today } from '../lib/date';
 import type { ContentItem, PublishStat } from '../types';
 import { Confirm, EmptyState, SlidePanel } from '../components/common';
 
-const STATUSES: { key: ContentItem['status']; label: string; next?: string }[] = [
-  { key: 'idea', label: '想法' },
-  { key: 'writing', label: '创作中' },
-  { key: 'ready', label: '待发布' },
-  { key: 'published', label: '已发布' },
+const STATUSES: { key: ContentItem['status']; label: string; icon: string }[] = [
+  { key: 'idea', label: '想法', icon: '💡' },
+  { key: 'writing', label: '创作中', icon: '✏️' },
+  { key: 'ready', label: '待发布', icon: '📮' },
+  { key: 'published', label: '已发布', icon: '🎉' },
 ];
 const STATUS_LABEL: Record<ContentItem['status'], string> = {
   idea: '想法',
@@ -34,6 +34,7 @@ export default function Media() {
   const [statForm, setStatForm] = useState({ date: today(), reads: '', likes: '', comments: '' });
   const [ideaText, setIdeaText] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<null | (() => void)>(null);
+  const [dragOver, setDragOver] = useState<ContentItem['status'] | null>(null);
 
   const editing = panelId ? data.contentItems.find((c) => c.id === panelId) : undefined;
 
@@ -149,6 +150,11 @@ export default function Media() {
         className="kcard"
         key={c.id}
         data-testid={`content-card-${c.id}`}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData('text/plain', c.id);
+          e.dataTransfer.effectAllowed = 'move';
+        }}
         onClick={() => setPanelId(c.id)}
       >
         <div className="kcard-title">{c.title}</div>
@@ -241,10 +247,29 @@ export default function Media() {
             {STATUSES.map((col) => {
               const items = data.contentItems.filter((c) => c.status === col.key);
               return (
-                <div className="kanban-col" key={col.key} data-testid={`col-${col.key}`}>
+                <div
+                  className={`kanban-col${dragOver === col.key ? ' dragover' : ''}`}
+                  key={col.key}
+                  data-testid={`col-${col.key}`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOver !== col.key) setDragOver(col.key);
+                  }}
+                  onDragLeave={() => setDragOver((k) => (k === col.key ? null : k))}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const id = e.dataTransfer.getData('text/plain');
+                    setDragOver(null);
+                    const item = data.contentItems.find((x) => x.id === id);
+                    if (item && item.status !== col.key) {
+                      update('contentItems', id, { status: col.key });
+                    }
+                  }}
+                >
                   <div className="kanban-col-head">
                     <span>
-                      {col.label} ({items.length})
+                      {col.icon} {col.label} ({items.length})
                     </span>
                   </div>
                   {items.map(renderCard)}

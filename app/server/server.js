@@ -53,6 +53,13 @@ export function createApp(store) {
       }
       next.weeklyPlan = w;
     }
+    if ('gamePlan' in body) {
+      const g = body.gamePlan;
+      if (!Array.isArray(g) || g.length !== 7 || g.some((x) => typeof x !== 'string')) {
+        return res.status(400).json({ error: '游戏周计划必须是 7 条内容' });
+      }
+      next.gamePlan = g;
+    }
     if ('waterGoal' in body) {
       if (typeof body.waterGoal !== 'number' || !(body.waterGoal > 0)) {
         return res.status(400).json({ error: '喝水目标不合法' });

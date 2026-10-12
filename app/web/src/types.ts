@@ -10,6 +10,12 @@ export interface Task extends Base {
   title: string;
   date: string;
   priority: 'high' | 'mid' | 'none';
+  /** 计划开始时间 HH:mm（可空） */
+  time?: string;
+  /** 预计用时（自由文本，如 "1 小时"，可空） */
+  estimate?: string;
+  /** 备注（可空） */
+  note?: string;
   done: boolean;
   doneAt: string | null;
 }
@@ -123,6 +129,8 @@ export interface Settings {
   theme: 'light' | 'dark' | 'system';
   platforms: string[];
   weeklyPlan: string[];
+  /** 游戏周计划：周一到周日各一格 */
+  gamePlan: string[];
   waterGoal: number;
 }
 

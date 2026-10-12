@@ -39,6 +39,7 @@ const DEFAULT_SETTINGS: Settings = {
   theme: 'light',
   platforms: ['小红书', '抖音', 'B站', '公众号', '其他'],
   weeklyPlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
+  gamePlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
   waterGoal: 8,
 };
 
