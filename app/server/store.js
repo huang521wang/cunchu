@@ -4,6 +4,7 @@ import path from 'node:path';
 export const COLLECTIONS = [
   'tasks',
   'memos',
+  'memories',
   'ideas',
   'contentItems',
   'publishStats',
@@ -30,6 +31,10 @@ export function defaultSettings() {
     weeklyPlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
     gamePlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
     waterGoal: 8,
+    // 本地 AI 模型服务（llama-server / 任何 OpenAI 兼容接口，跑在本机）
+    modelApi: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'deepseek-r1-7b' },
+    // 是否让 AI 助手在对话时带上"记忆树"的内容
+    memoryEnabled: true,
   };
 }
 
@@ -74,6 +79,11 @@ function normalizeSettings(raw) {
       s.gamePlan = raw.gamePlan;
     }
     if (typeof raw.waterGoal === 'number' && raw.waterGoal > 0) s.waterGoal = raw.waterGoal;
+    if (raw.modelApi && typeof raw.modelApi === 'object') {
+      if (typeof raw.modelApi.baseUrl === 'string') s.modelApi.baseUrl = raw.modelApi.baseUrl.trim();
+      if (typeof raw.modelApi.model === 'string') s.modelApi.model = raw.modelApi.model.trim();
+    }
+    if (typeof raw.memoryEnabled === 'boolean') s.memoryEnabled = raw.memoryEnabled;
   }
   return s;
 }

@@ -24,6 +24,14 @@ export interface Memo extends Base {
   text: string;
 }
 
+export interface Memory extends Base {
+  /** 所属树枝：about / work / life / preference / idea */
+  branch: string;
+  text: string;
+  pinned: boolean;
+  source: 'manual' | 'chat';
+}
+
 export interface Idea extends Base {
   text: string;
 }
@@ -132,11 +140,16 @@ export interface Settings {
   /** 游戏周计划：周一到周日各一格 */
   gamePlan: string[];
   waterGoal: number;
+  /** 本地模型服务（OpenAI 兼容接口，只连本机） */
+  modelApi?: { baseUrl: string; model: string };
+  /** 是否让 AI 助手在对话时带上记忆树的内容 */
+  memoryEnabled?: boolean;
 }
 
 export interface AllData {
   tasks: Task[];
   memos: Memo[];
+  memories: Memory[];
   ideas: Idea[];
   contentItems: ContentItem[];
   publishStats: PublishStat[];
@@ -166,4 +179,5 @@ export type PageKey =
   | 'fitness'
   | 'diet'
   | 'games'
+  | 'design'
   | 'settings';

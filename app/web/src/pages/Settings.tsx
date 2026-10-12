@@ -191,6 +191,21 @@ export default function SettingsPage() {
 
         <div className="card">
           <div className="card-head">
+            <span className="card-title">AI 助手</span>
+          </div>
+          <label className="radio-line" style={{ cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              data-testid="memory-toggle"
+              checked={settings.memoryEnabled !== false}
+              onChange={(e) => updateSettings({ memoryEnabled: e.target.checked })}
+            />
+            让助手使用记忆（对话时带上「记忆树」里的内容）
+          </label>
+        </div>
+
+        <div className="card">
+          <div className="card-head">
             <span className="card-title text-danger">危险区</span>
           </div>
           <div className="input-row" style={{ flexWrap: 'wrap' }}>

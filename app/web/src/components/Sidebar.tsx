@@ -20,6 +20,7 @@ const NAV: NavNode[] = [
   { type: 'item', key: 'diet', label: '饮食计划', icon: '🍚' },
   { type: 'item', key: 'games', label: '游戏娱乐', icon: '🎮' },
   { type: 'group', label: '' },
+  { type: 'item', key: 'design', label: '设计稿', icon: '🎨' },
   { type: 'item', key: 'settings', label: '数据与设置', icon: '⚙️' },
 ];
 

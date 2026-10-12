@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store/StoreContext';
 import { today, weekdayIndex } from '../lib/date';
 import type { MealDay, PageKey } from '../types';
 import { Modal, Toast } from '../components/common';
+import MemoryTree from '../components/MemoryTree';
+import { BRANCHES } from '../lib/branches';
+import type { BranchKey } from '../lib/branches';
 
 type ActionKey = 'task' | 'memo' | 'workout' | 'weight' | 'hours' | 'idea' | 'meal' | 'playtime';
 
@@ -28,11 +31,177 @@ const MODAL_TITLES: Record<ActionKey, string> = {
   playtime: '记一段游玩时长',
 };
 
+interface ChatMsg {
+  role: 'user' | 'assistant';
+  content: string;
+  reasoning?: string;
+}
+
+interface ModelStatus {
+  online: boolean;
+  baseUrl: string;
+  model: string;
+}
+
 export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
   const { data, settings, create, update } = useStore();
   const [current, setCurrent] = useState<ActionKey | null>(null);
-  const [toast, setToast] = useState<null | { msg: string; target: PageKey }>(null);
+  const [toast, setToast] = useState<null | { msg: string; target?: PageKey; tab?: 'memory' }>(null);
+  const [tab, setTab] = useState<'chat' | 'memory'>('chat');
+  const [pendingMemory, setPendingMemory] = useState<null | { text: string }>(null);
+  const [memBranch, setMemBranch] = useState<BranchKey>('about');
 
+  /* ---------------- 本地模型对话 ---------------- */
+  const [chat, setChat] = useState<ChatMsg[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [status, setStatus] = useState<ModelStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [chatError, setChatError] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const checkStatus = async () => {
+    setChecking(true);
+    try {
+      const r = await fetch('/api/model/status');
+      setStatus(await r.json());
+    } catch {
+      setStatus({ online: false, baseUrl: '', model: '' });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    checkStatus();
+  }, []);
+
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+  }, [chat]);
+
+  const sendChat = async () => {
+    const text = chatInput.trim();
+    if (!text || generating || !status?.online) return;
+    setChatInput('');
+    setChatError('');
+    const history = [...chat, { role: 'user' as const, content: text }];
+    setChat([...history, { role: 'assistant', content: '' }]);
+    setGenerating(true);
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    let content = '';
+    let reasoning = '';
+    const flush = () => {
+      setChat((prev) => {
+        const next = [...prev];
+        const last = { ...next[next.length - 1] };
+        last.content = content;
+        last.reasoning = reasoning;
+        next[next.length - 1] = last;
+        return next;
+      });
+    };
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: history.map((m) => ({ role: m.role, content: m.content })) }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok || !res.body) {
+        const err = await res.json().catch(() => null);
+        throw new Error((err && err.error) || `请求失败（${res.status}）`);
+      }
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      let inThink = false;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const j = JSON.parse(payload);
+            const d = j.choices && j.choices[0] && j.choices[0].delta;
+            if (!d) continue;
+            if (d.reasoning_content) reasoning += d.reasoning_content;
+            if (d.content) {
+              let c: string = d.content;
+              while (c.length) {
+                if (inThink) {
+                  const close = c.indexOf('</think>');
+                  if (close === -1) {
+                    reasoning += c;
+                    c = '';
+                  } else {
+                    reasoning += c.slice(0, close);
+                    c = c.slice(close + 8);
+                    inThink = false;
+                  }
+                } else {
+                  const open = c.indexOf(' thinking');
+                  if (open === -1) {
+                    content += c;
+                    c = '';
+                  } else {
+                    content += c.slice(0, open);
+                    c = c.slice(open + 7);
+                    inThink = true;
+                  }
+                }
+              }
+            }
+            flush();
+          } catch {
+            // 半包 JSON 忽略，等下一段
+          }
+        }
+      }
+      flush();
+      // 说了"记住"就弹确认卡（前端规则识别，不依赖模型能力）
+      if (/记住|记一下|帮我记着|记着点/.test(text)) {
+        const cleaned = text.replace(/^.*?(记住|记一下|帮我记着|记着点)[：:，,、\s]*/, '').trim();
+        setPendingMemory({ text: cleaned || text });
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (!(e instanceof DOMException && e.name === 'AbortError')) setChatError(msg);
+      setChat((prev) => {
+        const next = [...prev];
+        const last = next[next.length - 1];
+        if (last && last.role === 'assistant' && !last.content.trim() && !(last.reasoning || '').trim()) {
+          next.pop();
+        }
+        return next;
+      });
+    } finally {
+      setGenerating(false);
+      abortRef.current = null;
+    }
+  };
+
+  const stopChat = () => abortRef.current?.abort();
+
+  const saveMemoryFromChat = async () => {
+    const text = pendingMemory ? pendingMemory.text.trim() : '';
+    setPendingMemory(null);
+    if (!text) return;
+    await create('memories', { branch: memBranch, text, pinned: false, source: 'chat' });
+    setToast({ msg: '✓ 已记入记忆树', tab: 'memory' });
+  };
+
+  /* ---------------- 快捷操作（保持原样） ---------------- */
   const [taskForm, setTaskForm] = useState({
     title: '',
     date: today(),
@@ -155,28 +324,179 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
 
   return (
     <section className="page" data-testid="page-assistant">
-      <h1 className="page-title">✨ AI 助手</h1>
+      <div className="page-head">
+        <h1 className="page-title">✨ AI 助手</h1>
+        <div className="tabs" style={{ marginLeft: 8 }}>
+          <button
+            type="button"
+            className={`tab${tab === 'chat' ? ' active' : ''}`}
+            data-testid="assistant-tab-chat"
+            onClick={() => setTab('chat')}
+          >
+            💬 对话
+          </button>
+          <button
+            type="button"
+            className={`tab${tab === 'memory' ? ' active' : ''}`}
+            data-testid="assistant-tab-memory"
+            onClick={() => setTab('memory')}
+          >
+            🌳 记忆树
+          </button>
+        </div>
+      </div>
 
+      {tab === 'memory' ? <MemoryTree /> : (
       <div className="stack">
+        {/* 本地模型对话 */}
         <div className="card">
-          <div className="chat-placeholder" data-testid="chat-placeholder">
-            <div className="empty-icon">💭</div>
-            <div>对话功能就位啦，接入模型后就能在这里聊天</div>
-            <div className="row-sub">（云端模型填个密钥就行，或者用本地模型，都支持）</div>
+          <div className="card-head">
+            <span className="card-title">本地 AI 对话</span>
+            {status &&
+              (status.online ? (
+                <span className="chip chip-mint" data-testid="model-online">
+                  已连接 · {status.model}
+                </span>
+              ) : (
+                <span className="chip chip-gray" data-testid="model-offline">
+                  模型未启动
+                </span>
+              ))}
+            <div className="grow" />
+            {chat.length > 0 && (
+              <button type="button" className="link-more" onClick={() => setChat([])}>
+                清空对话
+              </button>
+            )}
           </div>
-          <div className="input-row" style={{ marginTop: 14 }}>
-            <input
-              className="input"
-              placeholder="说点什么…（接入模型后可用）"
-              disabled
-              data-testid="chat-input"
-            />
-            <button type="button" className="btn" disabled data-testid="chat-send">
-              发送
-            </button>
-          </div>
+
+          {status && !status.online ? (
+            <div className="chat-offline" data-testid="chat-offline">
+              <div className="empty-icon">🌙</div>
+              <div>本地模型还没启动</div>
+              <div className="row-sub" style={{ lineHeight: 2 }}>
+                双击 E 盘「DeepSeek-R1-7B」文件夹里的「启动模型.bat」，
+                <br />
+                等窗口出现「就绪」字样后，点下面的按钮
+              </div>
+              <button type="button" className="btn btn-blue" data-testid="retry-status" onClick={checkStatus} disabled={checking}>
+                {checking ? '检测中…' : '重新检测'}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="chat-list" data-testid="chat-list" ref={listRef}>
+                {chat.length === 0 && (
+                  <div className="row-sub" style={{ padding: '14px 6px', lineHeight: 2 }}>
+                    和本地的 DeepSeek-R1 聊点什么吧，比如"帮我规划今天的任务"。
+                    <br />
+                    完全离线：模型在你自己的电脑上跑，不联网。
+                  </div>
+                )}
+                {chat.map((m, i) => (
+                  <div
+                    key={i}
+                    className={`chat-msg ${m.role}`}
+                    data-testid={m.role === 'assistant' ? 'chat-answer' : 'chat-question'}
+                  >
+                    {m.role === 'assistant' && m.reasoning ? (
+                      <details className="think">
+                        <summary>思考过程</summary>
+                        <div>{m.reasoning}</div>
+                      </details>
+                    ) : null}
+                    <div className="chat-bubble">
+                      {m.content || (generating && i === chat.length - 1 ? '正在思考…' : '')}
+                    </div>
+                    {m.role === 'assistant' && m.content && (
+                      <button
+                        type="button"
+                        className="leaf-btn"
+                        title="收藏到记忆树"
+                        data-testid={`leaf-${i}`}
+                        onClick={() => {
+                          setPendingMemory({ text: m.content.slice(0, 120).trim() });
+                          setMemBranch('about');
+                        }}
+                      >
+                        🍃 记到记忆树
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {chatError && (
+                <div className="text-danger" data-testid="chat-error" style={{ padding: '6px 4px' }}>
+                  {chatError}
+                </div>
+              )}
+              {pendingMemory && (
+                <div className="memory-confirm" data-testid="memory-confirm">
+                  <div className="mc-head">🍃 要记到记忆树吗？</div>
+                  <div className="mc-text" data-testid="memory-confirm-text">
+                    {pendingMemory.text}
+                  </div>
+                  <div className="input-row">
+                    <select
+                      className="input"
+                      style={{ maxWidth: 150 }}
+                      data-testid="memory-branch"
+                      value={memBranch}
+                      onChange={(e) => setMemBranch(e.target.value as BranchKey)}
+                    >
+                      {BRANCHES.map((b) => (
+                        <option key={b.key} value={b.key}>
+                          {b.emoji} {b.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      data-testid="memory-save"
+                      onClick={saveMemoryFromChat}
+                    >
+                      记下来
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPendingMemory(null)}>
+                      不用
+                    </button>
+                  </div>
+                </div>
+              )}
+              <div className="input-row" style={{ marginTop: 12 }}>
+                <input
+                  className="input"
+                  placeholder={status?.online ? '说点什么…（回车发送）' : '先启动本地模型…'}
+                  disabled={!status?.online || generating}
+                  data-testid="chat-input"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') sendChat();
+                  }}
+                />
+                {generating ? (
+                  <button type="button" className="btn" data-testid="chat-stop" onClick={stopChat}>
+                    停止
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    data-testid="chat-send"
+                    onClick={sendChat}
+                    disabled={!status?.online || !chatInput.trim()}
+                  >
+                    发送
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
+        {/* 快捷操作 */}
         <div className="card">
           <div className="card-head">
             <span className="card-title">快捷操作</span>
@@ -199,6 +519,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
           </div>
         </div>
       </div>
+      )}
 
       <Modal open={current !== null} title={modalTitle} onClose={() => setCurrent(null)} testid="quick-modal">
         {current === 'task' && (
@@ -476,7 +797,8 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
           message={toast.msg}
           actionLabel="去看看"
           onAction={() => {
-            onNavigate(toast.target);
+            if (toast.tab === 'memory') setTab('memory');
+            else if (toast.target) onNavigate(toast.target);
             setToast(null);
           }}
           onClose={() => setToast(null)}

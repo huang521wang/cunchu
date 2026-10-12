@@ -11,6 +11,7 @@ import Consulting from './pages/Consulting';
 import Fitness from './pages/Fitness';
 import Diet from './pages/Diet';
 import Games from './pages/Games';
+import Design from './pages/Design';
 import Settings from './pages/Settings';
 
 function Shell() {
@@ -34,6 +35,7 @@ function Shell() {
         {page === 'fitness' && <Fitness />}
         {page === 'diet' && <Diet />}
         {page === 'games' && <Games />}
+        {page === 'design' && <Design />}
         {page === 'settings' && <Settings />}
       </main>
     </div>

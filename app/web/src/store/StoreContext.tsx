@@ -18,6 +18,7 @@ export interface StoreApi {
 const EMPTY_DATA: AllData = {
   tasks: [],
   memos: [],
+  memories: [],
   ideas: [],
   contentItems: [],
   publishStats: [],
@@ -41,6 +42,8 @@ const DEFAULT_SETTINGS: Settings = {
   weeklyPlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
   gamePlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
   waterGoal: 8,
+  modelApi: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'deepseek-r1-7b' },
+  memoryEnabled: true,
 };
 
 const StoreContext = createContext<StoreApi | null>(null);
@@ -89,6 +92,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateSettings = useCallback(async (patch: Partial<Settings>) => {
+    // 先立即生效（开关/主题点下去马上有反应），再落盘
+    setSettings((prev) => ({ ...prev, ...patch }));
     const s = await api.settings(patch);
     setSettings(s);
     setSavedAt(new Date());

@@ -26,7 +26,7 @@ test('验收 A/L: 全程只访问本机地址（无外部请求）；深色模�
   await page.getByTestId('theme-dark').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
-  for (const key of ['home', 'today', 'assistant', 'media', 'dev', 'consulting', 'fitness', 'diet', 'games', 'settings']) {
+  for (const key of ['home', 'today', 'assistant', 'media', 'dev', 'consulting', 'fitness', 'diet', 'games', 'design', 'settings']) {
     await page.getByTestId(`nav-${key}`).click();
     await expect(page.getByTestId(`page-${key}`)).toBeVisible();
   }
@@ -75,7 +75,8 @@ test('验收 L: 空数据时每个页面都有引导语', async ({ page }) => {
   await page.getByTestId('nav-media').click();
   await expect(page.getByTestId('col-idea')).toContainText('空空的');
   await page.getByTestId('nav-assistant').click();
-  await expect(page.getByTestId('chat-placeholder')).toBeVisible();
+  // 助手页现在是真的聊天界面（连着或没连模型都有明确提示）
+  await expect(page.getByTestId('page-assistant')).toContainText('本地 AI 对话');
 });
 
 test('验收 L: 勾选完成的小花瓣是纯装饰，不影响任何操作', async ({ page }) => {

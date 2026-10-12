@@ -1162,6 +1162,311 @@ textarea.input::placeholder {
   cursor: not-allowed;
 }
 
+/* ---------- 本地 AI 对话 ---------- */
+
+.chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 420px;
+  overflow-y: auto;
+  padding: 2px 2px 6px;
+}
+
+.chat-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-width: 88%;
+}
+
+.chat-msg.user {
+  align-self: flex-end;
+}
+
+.chat-bubble {
+  padding: 10px 14px;
+  border-radius: 16px;
+  font-size: 13.5px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-msg.user .chat-bubble {
+  background: var(--grad);
+  color: #fff;
+  border-bottom-right-radius: 6px;
+  box-shadow: 0 6px 16px rgba(255, 158, 196, 0.25);
+}
+
+.chat-msg.assistant .chat-bubble {
+  background: var(--pink-white);
+  border: 1px solid var(--line);
+  border-bottom-left-radius: 6px;
+}
+
+.think {
+  background: #f7f4f1;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.think summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.think div {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  line-height: 1.8;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.chat-offline {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  padding: 18px 12px 22px;
+  color: var(--text-2);
+}
+
+[data-theme='dark'] .chat-msg.assistant .chat-bubble {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+[data-theme='dark'] .think {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* ---------- 记忆树 ---------- */
+
+.memory-layout {
+  display: grid;
+  grid-template-columns: 370px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1080px) {
+  .memory-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.tree-card {
+  padding: 12px 8px 6px;
+}
+
+.tree-stat {
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-2);
+  padding: 4px 0 2px;
+}
+
+.tree-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.trunk {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.trunk-outer {
+  stroke: #d9b7a4;
+  stroke-width: 11;
+}
+
+.trunk-inner {
+  stroke: #ead3c4;
+  stroke-width: 5.5;
+}
+
+.trunk-thin {
+  stroke: #d9b7a4;
+  stroke-width: 4;
+}
+
+.branch-line {
+  fill: none;
+  stroke-linecap: round;
+  transition: opacity 0.2s ease, stroke-width 0.2s ease;
+}
+
+.branch-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 26;
+  stroke-linecap: round;
+  cursor: pointer;
+}
+
+.branch-label {
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  letter-spacing: 0.04em;
+}
+
+.flower {
+  cursor: pointer;
+}
+
+.flower-in {
+  transition: transform 0.16s ease;
+  transform-origin: 0 0;
+}
+
+.flower:hover .flower-in,
+.flower.on .flower-in {
+  transform: scale(1.35);
+}
+
+.more-badge {
+  cursor: pointer;
+}
+
+.branch-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  padding: 8px 8px 12px;
+}
+
+.branch-chip {
+  font-size: 11.5px;
+  border-radius: 999px;
+  padding: 3px 10px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--text-2);
+  font-family: inherit;
+}
+
+.branch-chip.on {
+  border-color: currentColor;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(255, 158, 196, 0.18);
+}
+
+.memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 430px;
+  overflow-y: auto;
+}
+
+.memory-card {
+  background: var(--pink-white);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.memory-card.pinned {
+  border-color: var(--pink);
+  box-shadow: 0 4px 14px rgba(255, 158, 196, 0.16);
+}
+
+.memory-card .text {
+  font-size: 13.5px;
+  line-height: 1.8;
+  cursor: pointer;
+  word-break: break-word;
+}
+
+.memory-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.memory-card.flash {
+  animation: mem-flash 1.1s ease;
+}
+
+@keyframes mem-flash {
+  0%,
+  100% {
+    background: var(--pink-white);
+  }
+  30% {
+    background: var(--pink-soft);
+  }
+}
+
+.pin-btn.on {
+  color: #e8a33c;
+}
+
+.memory-confirm {
+  border: 1px solid var(--line);
+  background: var(--pink-white);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.memory-confirm .mc-head {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.memory-confirm .mc-text {
+  font-size: 13.5px;
+  line-height: 1.8;
+}
+
+.leaf-btn {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--text-2);
+  align-self: flex-start;
+}
+
+.chat-msg.user .leaf-btn {
+  align-self: flex-end;
+}
+
+.leaf-btn:hover {
+  background: var(--mint-soft);
+  color: var(--mint-deep);
+}
+
+[data-theme='dark'] .memory-card,
+[data-theme='dark'] .memory-confirm {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+[data-theme='dark'] .branch-chip {
+  background: rgba(255, 255, 255, 0.06);
+}
+
 /* ---------- 数据与设置 ---------- */
 
 .radio-line {

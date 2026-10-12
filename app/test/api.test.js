@@ -187,6 +187,171 @@ test('服务重启后数据仍在（验收 A 核心）', async () => {
   }
 });
 
+test('模型状态：未启动时显示离线；配置校验生效', async () => {
+  const t = await boot();
+  try {
+    // 指向一个必然没人监听的端口，保证确定性
+    const cfg = await sendJSON(`${t.base}/api/settings`, 'PUT', {
+      modelApi: { baseUrl: 'http://127.0.0.1:59987/v1', model: 'test-model' },
+    });
+    assert.equal(cfg.status, 200);
+    assert.equal(cfg.body.modelApi.baseUrl, 'http://127.0.0.1:59987/v1');
+
+    const bad = await sendJSON(`${t.base}/api/settings`, 'PUT', { modelApi: 'not-an-object' });
+    assert.equal(bad.status, 400);
+
+    const status = await getJSON(`${t.base}/api/model/status`);
+    assert.equal(status.status, 200);
+    assert.equal(status.body.online, false);
+
+    const chat = await sendJSON(`${t.base}/api/chat`, 'POST', { messages: [{ role: 'user', content: '你好' }] });
+    assert.equal(chat.status, 502);
+    assert.ok(String(chat.body.error).includes('启动模型'), '应提示启动本地模型');
+  } finally {
+    await t.close();
+  }
+});
+
+test('AI 对话：把上游模型服务的流式输出原样转发', async () => {
+  // 起一个假的"模型服务"，只回 SSE
+  const http = await import('node:http');
+  const stub = http.createServer((req, res) => {
+    if (req.url === '/v1/models') {
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ data: [{ id: 'stub-model' }] }));
+    }
+    if (req.url === '/v1/chat/completions') {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.write('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n');
+      setTimeout(() => {
+        res.write('data: {"choices":[{"delta":{"content":"呀"}}]}\n\n');
+        res.write('data: [DONE]\n\n');
+        res.end();
+      }, 60);
+      return;
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+  await new Promise((r) => stub.listen(0, '127.0.0.1', r));
+  const stubPort = stub.address().port;
+
+  const t = await boot();
+  try {
+    await sendJSON(`${t.base}/api/settings`, 'PUT', {
+      modelApi: { baseUrl: `http://127.0.0.1:${stubPort}/v1`, model: 'stub-model' },
+    });
+
+    const status = await getJSON(`${t.base}/api/model/status`);
+    assert.equal(status.body.online, true);
+    assert.equal(status.body.model, 'stub-model');
+
+    const res = await fetch(`${t.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: '你好' }] }),
+    });
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.ok(text.includes('"content":"你好"'), '应包含第一段内容');
+    assert.ok(text.includes('"content":"呀"'), '应包含第二段内容');
+    assert.ok(text.includes('[DONE]'), '应包含结束标记');
+  } finally {
+    await t.close();
+    await new Promise((r) => stub.close(r));
+  }
+});
+
+test('记忆树：对话自动带上记忆（钉住优先），开关可关闭', async () => {
+  const http = await import('node:http');
+  let captured = null;
+  const stub = http.createServer((req, res) => {
+    if (req.url === '/v1/chat/completions') {
+      let data = '';
+      req.on('data', (c) => (data += c));
+      req.on('end', () => {
+        captured = JSON.parse(data);
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.write('data: {"choices":[{"delta":{"content":"好的"}}]}\n\n');
+        res.write('data: [DONE]\n\n');
+        res.end();
+      });
+      return;
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+  await new Promise((r) => stub.listen(0, '127.0.0.1', r));
+  const stubPort = stub.address().port;
+
+  const t = await boot();
+  try {
+    await sendJSON(`${t.base}/api/settings`, 'PUT', {
+      modelApi: { baseUrl: `http://127.0.0.1:${stubPort}/v1`, model: 'stub' },
+    });
+    // 存两条记忆：一条普通、一条钉住
+    await sendJSON(`${t.base}/api/memories`, 'POST', {
+      branch: 'about',
+      text: '叫阿珑',
+      pinned: false,
+      source: 'manual',
+    });
+    await sendJSON(`${t.base}/api/memories`, 'POST', {
+      branch: 'preference',
+      text: '周末不接工作电话',
+      pinned: true,
+      source: 'chat',
+    });
+
+    // 默认开启：应注入 system 提示，且钉住的排前面
+    await sendJSON(`${t.base}/api/chat`, 'POST', { messages: [{ role: 'user', content: '你好' }] });
+    assert.ok(captured, '桩服务应收到请求');
+    const sys = captured.messages[0];
+    assert.equal(sys.role, 'system');
+    assert.ok(sys.content.includes('【关于我】叫阿珑'), '应包含关于我分支');
+    assert.ok(sys.content.includes('【偏好】周末不接工作电话'), '应包含偏好分支');
+    assert.ok(
+      sys.content.indexOf('周末不接工作电话') < sys.content.indexOf('叫阿珑'),
+      '钉住的记忆应排在前面',
+    );
+
+    // 关闭开关：不再注入
+    const off = await sendJSON(`${t.base}/api/settings`, 'PUT', { memoryEnabled: false });
+    assert.equal(off.status, 200);
+    captured = null;
+    await sendJSON(`${t.base}/api/chat`, 'POST', { messages: [{ role: 'user', content: '你好' }] });
+    assert.equal(captured.messages[0].role, 'user', '关闭后第一条应是用户消息');
+    assert.ok(!JSON.stringify(captured.messages).includes('叫阿珑'), '关闭后不应带上记忆');
+
+    // 非法开关值 → 400
+    const bad = await sendJSON(`${t.base}/api/settings`, 'PUT', { memoryEnabled: 'yes' });
+    assert.equal(bad.status, 400);
+  } finally {
+    await t.close();
+    await new Promise((r) => stub.close(r));
+  }
+});
+
+test('设计概念稿通过 /concept 路径托管（含中文文件名）', async () => {
+  const t = await boot();
+  try {
+    const index = await fetch(`${t.base}/concept/`);
+    assert.equal(index.status, 200);
+    const html = await index.text();
+    assert.ok(html.includes('设计概念稿'), '总览页应能打开');
+
+    const draft = await fetch(`${t.base}/concept/微信-概念稿.html`);
+    assert.equal(draft.status, 200);
+    const draftHtml = await draft.text();
+    assert.ok(draftHtml.includes('非官方'), '概念稿页面应能打开');
+
+    const css = await fetch(`${t.base}/concept/style.css`);
+    assert.equal(css.status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
 test('meta 返回数据文件信息', async () => {
   const t = await boot();
   try {

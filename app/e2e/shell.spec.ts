@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test';
 import { resetData } from './helpers';
 
-const NAV = ['home', 'today', 'assistant', 'media', 'dev', 'consulting', 'fitness', 'diet', 'games', 'settings'];
+const NAV = ['home', 'today', 'assistant', 'media', 'dev', 'consulting', 'fitness', 'diet', 'games', 'design', 'settings'];
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
 });
 
-test('M1: 应用能加载，十个导航入口都在', async ({ page }) => {
+test('M1: 应用能加载，全部导航入口都在', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.sidebar-title')).toContainText('我的工作台');
   for (const key of NAV) {

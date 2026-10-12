@@ -1,16 +1,63 @@
 import { test, expect } from '@playwright/test';
+import http from 'node:http';
 import { resetData } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
 });
 
-test('M9: 对话区就位但未接入模型（输入禁用）', async ({ page }) => {
+test('M9: 模型未启动时给出引导，输入禁用；重新检测可用', async ({ page, request }) => {
+  // 指向一个必然没人监听的端口，保证这条测试不依赖本机是否真开着模型
+  await request.put('/api/settings', {
+    data: { modelApi: { baseUrl: 'http://127.0.0.1:59986/v1', model: 'x' } },
+  });
   await page.goto('/');
   await page.getByTestId('nav-assistant').click();
-  await expect(page.getByTestId('chat-placeholder')).toContainText('接入模型后');
-  await expect(page.getByTestId('chat-input')).toBeDisabled();
-  await expect(page.getByTestId('chat-send')).toBeDisabled();
+  await expect(page.getByTestId('model-offline')).toBeVisible();
+  await expect(page.getByTestId('chat-offline')).toContainText('启动模型');
+  // 离线时不出现输入框，只给引导
+  await expect(page.getByTestId('chat-input')).toHaveCount(0);
+
+  await page.getByTestId('retry-status').click();
+  await expect(page.getByTestId('model-offline')).toBeVisible();
+});
+
+test('M9: 连上模型服务后可以对话（用桩服务模拟流式回复）', async ({ page, request }) => {
+  const stub = http.createServer((req, res) => {
+    if (req.url === '/v1/models') {
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ data: [{ id: 'stub-r1' }] }));
+    }
+    if (req.url === '/v1/chat/completions') {
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.write('data: {"choices":[{"delta":{"reasoning_content":"让我想想…"}}]}\n\n');
+      res.write('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n');
+      res.write('data: {"choices":[{"delta":{"content":"呀，我是本地模型"}}]}\n\n');
+      res.write('data: [DONE]\n\n');
+      return res.end();
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+  await new Promise((r) => stub.listen(0, '127.0.0.1', r));
+  const port = stub.address().port;
+  try {
+    await request.put('/api/settings', {
+      data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub-r1' } },
+    });
+    await page.goto('/');
+    await page.getByTestId('nav-assistant').click();
+    await expect(page.getByTestId('model-online')).toContainText('stub-r1');
+
+    await page.getByTestId('chat-input').fill('你好');
+    await page.getByTestId('chat-input').press('Enter');
+    await expect(page.getByTestId('chat-question').first()).toContainText('你好');
+    const answer = page.getByTestId('chat-answer').first();
+    await expect(answer).toContainText('你好呀，我是本地模型');
+    await expect(answer.locator('details.think')).toContainText('让我想想…');
+  } finally {
+    await new Promise((r) => stub.close(r));
+  }
 });
 
 test('M9: 8 个快捷操作都能一步记入对应模块', async ({ page, request }) => {
