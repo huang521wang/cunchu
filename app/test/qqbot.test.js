@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  answerFor,
+  commandAnswer,
   clip,
   validateConfig,
   parseEvent,
   replyPath,
+  parseConfirm,
+  remember,
+  historyOf,
   INTENTS,
   HELP_TEXT,
 } from '../tools/qqbot/bridge.mjs';
@@ -20,10 +23,10 @@ const addDay = (n) => {
 
 test('机器人问答：今天/日报 返回简报', () => {
   const data = { briefing: '🌸 工作台日报 · 测试' };
-  assert.equal(answerFor('今天', data), '🌸 工作台日报 · 测试');
-  assert.equal(answerFor('日报', data), '🌸 工作台日报 · 测试');
-  assert.equal(answerFor('<@!12345678> 今天', data), '🌸 工作台日报 · 测试'); // @标记会被去掉
-  assert.equal(answerFor('<@!12345678> 今天呀', data), '🌸 工作台日报 · 测试'); // 宽容匹配：带语气词也认
+  assert.equal(commandAnswer('今天', data), '🌸 工作台日报 · 测试');
+  assert.equal(commandAnswer('日报', data), '🌸 工作台日报 · 测试');
+  assert.equal(commandAnswer('<@!12345678> 今天', data), '🌸 工作台日报 · 测试'); // @标记会被去掉
+  assert.equal(commandAnswer('<@!12345678> 今天呀', data), '🌸 工作台日报 · 测试'); // 宽容匹配：带语气词也认
 });
 
 test('机器人问答：明天 → 只列明天截止的作业', () => {
@@ -36,11 +39,11 @@ test('机器人问答：明天 → 只列明天截止的作业', () => {
       { title: '已完成的', due: tmr, done: true },
     ],
   };
-  const r = answerFor('明天', data);
+  const r = commandAnswer('明天', data);
   assert.ok(r.includes('实验报告（物理）'));
   assert.ok(!r.includes('后天的事'));
   assert.ok(!r.includes('已完成的'));
-  assert.equal(answerFor('明天', { briefing: '', studyItems: [] }), '明天没有截止的作业，轻松一点 🌸');
+  assert.equal(commandAnswer('明天', { briefing: '', studyItems: [] }), '明天没有截止的作业，轻松一点 🌸');
 });
 
 test('机器人问答：作业 → 按截止时间升序列未完成项', () => {
@@ -53,13 +56,13 @@ test('机器人问答：作业 → 按截止时间升序列未完成项', () => 
       { title: '做完的', due: addDay(1), done: true },
     ],
   };
-  const r = answerFor('作业', data);
+  const r = commandAnswer('作业', data);
   const iA = r.indexOf('甲作业');
   const iB = r.indexOf('乙作业');
   const iN = r.indexOf('无日期的');
   assert.ok(iA > 0 && iB > iA && iN > iB, '顺序应为：有日期的在前（按截止升序）、无日期的在后');
   assert.ok(!r.includes('做完的'));
-  assert.equal(answerFor('学习', { briefing: '', studyItems: [] }), '学习任务都清完啦 🎉');
+  assert.equal(commandAnswer('学习', { briefing: '', studyItems: [] }), '学习任务都清完啦 🎉');
 });
 
 test('机器人问答：任务 → 只列今天未完成', () => {
@@ -72,17 +75,44 @@ test('机器人问答：任务 → 只列今天未完成', () => {
       { title: '今天做完的', date: today, done: true },
     ],
   };
-  const r = answerFor('任务', data);
+  const r = commandAnswer('任务', data);
   assert.ok(r.includes('今天要交的方案'));
   assert.ok(!r.includes('明天的事'));
   assert.ok(!r.includes('今天做完的'));
-  assert.equal(answerFor('待办', { briefing: '', tasks: [] }), '今天没有待办任务，享受一天吧 🌸');
+  assert.equal(commandAnswer('待办', { briefing: '', tasks: [] }), '今天没有待办任务，享受一天吧 🌸');
 });
 
-test('机器人问答：看不懂的话给出帮助', () => {
-  assert.equal(answerFor('你好呀', { briefing: 'x' }), HELP_TEXT);
-  assert.equal(answerFor('', {}), HELP_TEXT);
-  assert.ok(HELP_TEXT.includes('今天'));
+test('机器人问答：不是命令的话交给 AI 聊天；「帮助」给说明', () => {
+  assert.equal(commandAnswer('你好呀', { briefing: 'x' }), null); // → 送去聊天
+  assert.equal(commandAnswer('帮我写个周报', {}), null);
+  assert.equal(commandAnswer('', {}), HELP_TEXT);
+  assert.equal(commandAnswer('帮助', {}), HELP_TEXT);
+  assert.ok(HELP_TEXT.includes('聊天') || HELP_TEXT.includes('直接聊'));
+});
+
+test('确认/取消的识别（只在"有动作待确认"时使用）', () => {
+  assert.equal(parseConfirm('1'), 'yes');
+  assert.equal(parseConfirm('确认'), 'yes');
+  assert.equal(parseConfirm('好的'), 'yes');
+  assert.equal(parseConfirm('2'), 'no');
+  assert.equal(parseConfirm('取消'), 'no');
+  assert.equal(parseConfirm('算了'), 'no');
+  assert.equal(parseConfirm('那明天呢'), null);
+  assert.equal(parseConfirm(''), null);
+});
+
+test('最近几轮上下文：最多保留 3 问 3 答', () => {
+  const hist = new Map();
+  const key = 'c2c:someone';
+  for (let i = 1; i <= 5; i++) {
+    remember(hist, key, 'user', `问${i}`);
+    remember(hist, key, 'assistant', `答${i}`);
+  }
+  const list = historyOf(hist, key);
+  assert.equal(list.length, 6);
+  assert.equal(list[0].content, '问3');
+  assert.equal(list[5].content, '答5');
+  assert.deepEqual(historyOf(hist, 'never'), []);
 });
 
 test('回复太长会截断', () => {

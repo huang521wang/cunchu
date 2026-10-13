@@ -288,6 +288,54 @@ async function runSummarize(store, note) {
   store.save();
 }
 
+/* ---- 助手"帮记录"意图识别（服务端版，供 QQ 机器人等非浏览器场景使用）
+   注意：这里的规则要和前端 Assistant.tsx 的 detectAction 保持一致 ---- */
+
+export function detectAssistantAction(text, day) {
+  const t = String(text || '').trim();
+  let m;
+  if (
+    (m = t.match(/^(?:请)?(?:帮我)?(?:加|添加|新增|新建|记)(?:一[条个])?(?:个)?任务[：:，,\s]*(.+)$/)) ||
+    (m = t.match(/^(?:待办|任务)[：:，,\s]*(.+)$/))
+  ) {
+    return { kind: 'task', text: m[1].trim(), date: day };
+  }
+  if (
+    (m = t.match(/^(?:请)?(?:帮我)?(?:记|加|添加)(?:一[条个])?备忘[：:，,\s]*(.+)$/)) ||
+    (m = t.match(/^备忘[：:，,\s]*(.+)$/))
+  ) {
+    return { kind: 'memo', text: m[1].trim() };
+  }
+  if ((m = t.match(/^(?:请)?(?:帮我)?记(?:一下)?体重[：:，,\s]*([\d.]+)/))) {
+    return { kind: 'weight', value: m[1] };
+  }
+  if ((m = t.match(/^(?:请)?(?:帮我)?(?:健身)?打卡[：:，,\s]*(.*)$/)) || /^(?:今天)?练完了/.test(t)) {
+    const note = m && m[1] ? m[1].trim() : (t.match(/练完了[，,：:\s]*(.*)$/) || [])[1] || '';
+    return { kind: 'workout', note };
+  }
+  if ((m = t.match(/^(?:请)?(?:帮我)?记(?:录)?饮食[：:，,\s]*(.+)$/))) {
+    return { kind: 'meal', slot: 'lunch', text: m[1].trim() };
+  }
+  if (/记住|记一下|帮我记着|记着点/.test(t)) {
+    const cleaned = t.replace(/^.*?(记住|记一下|帮我记着|记着点)[：:，,、\s]*/, '').trim();
+    return { kind: 'memory', text: cleaned || t };
+  }
+  return null;
+}
+
+/** 描述一条动作（给 QQ 回复用） */
+export function describeAction(action) {
+  if (!action) return '';
+  const SLOT = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐', snack: '加餐' };
+  if (action.kind === 'task') return `把「${action.text}」加进今日计划`;
+  if (action.kind === 'memo') return `记一条备忘：「${action.text}」`;
+  if (action.kind === 'weight') return `记录体重 ${action.value} kg`;
+  if (action.kind === 'workout') return `记一次健身打卡${action.note ? `（备注：${action.note}）` : ''}`;
+  if (action.kind === 'meal') return `记一顿${SLOT[action.slot] || '饭'}：「${action.text}」`;
+  if (action.kind === 'memory') return `记进记忆树：「${action.text}」`;
+  return '';
+}
+
 /* ---- 每日简报：本机生成一段"今天要干什么"的文字（给 QQ 机器人 / 邮箱推送用） ---- */
 const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -531,6 +579,95 @@ export function createApp(store) {
     res.json(buildBriefing(store.db.data, date));
   });
 
+  /* 记录意图识别（QQ 机器人等非浏览器场景用） */
+  app.post('/api/assistant-action', (req, res) => {
+    const b = req.body;
+    if (!isObject(b) || typeof b.text !== 'string') return res.status(400).json({ error: '请求格式不对' });
+    const action = detectAssistantAction(b.text, todayLocal());
+    res.json({ action, describe: action ? describeAction(action) : '' });
+  });
+
+  /* 一次性对话（QQ 机器人等非流式场景）：走当前激活模型 + 记忆注入；可把这段存进对话记录 */
+  app.post('/api/chat-once', async (req, res) => {
+    const body = req.body;
+    if (!isObject(body) || !Array.isArray(body.messages) || !body.messages.length) {
+      return res.status(400).json({ error: '请求格式不对' });
+    }
+    const api = resolveActiveModel(store.db.settings);
+    const base = (api.baseUrl || '').replace(/\/+$/, '');
+    if (!base) return res.status(400).json({ error: '还没有配置模型' });
+    const outMessages = body.messages.slice(-12).map((m) => ({
+      role: m && m.role === 'assistant' ? 'assistant' : 'user',
+      content: String((m && m.content) || '').slice(0, 4000),
+    }));
+    if (store.db.settings.memoryEnabled !== false) {
+      const sys = buildMemorySystem(store.db.data.memories || []);
+      if (sys) outMessages.unshift({ role: 'system', content: sys });
+    }
+    // 让"推理型"模型别写长篇大论：QQ 里要的是能读的短回答
+    outMessages.unshift({
+      role: 'system',
+      content: '请给出简洁的中文最终回答（尽量几句话内说完），不要罗列推理过程。',
+    });
+    try {
+      const r = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...modelHeaders(api) },
+        signal: AbortSignal.timeout(180000),
+        body: JSON.stringify({
+          model: api.model,
+          messages: outMessages,
+          stream: false,
+          temperature: 0.6,
+          max_tokens: Math.min(Number(body.maxTokens) || 4096, 4096),
+        }),
+      });
+      if (!r.ok) {
+        const text = await r.text().catch(() => '');
+        const hint =
+          r.status === 402 ? '（这个模型的余额不足）' : r.status === 401 ? '（密钥不对或没权限）' : '';
+        return res.status(502).json({ error: `模型服务返回异常（${r.status}）${hint}${text.slice(0, 100)}` });
+      }
+      const j = await r.json();
+      const msg = j.choices && j.choices[0] && j.choices[0].message;
+      let content = (msg && String(msg.content || '').trim()) || '';
+      // 推理型模型（如 R1）有时把预算全花在"思考"上、正式回答为空：
+      // 兜底取思考的结尾部分当回答（通常就是结论），避免 QQ 里收到一条空消息
+      if (!content && msg && msg.reasoning_content) {
+        const tail = String(msg.reasoning_content)
+          .trim()
+          .split(/\n+/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .slice(-6)
+          .join('\n')
+          .trim();
+        if (tail) content = tail;
+      }
+      // 可选：把这一问一答存进工作台对话记录（QQ 里聊的，电脑上"AI 助手-对话"里也能翻到）
+      if (body.record && content) {
+        const lastUser = outMessages.filter((m) => m.role === 'user').pop();
+        const push = (role, text) => {
+          store.db.data.chatMessages.push({
+            id: crypto.randomUUID(),
+            seq: store.nextSeq(),
+            createdAt: now(),
+            updatedAt: now(),
+            role,
+            content: text,
+            source: 'qq',
+          });
+        };
+        if (lastUser) push('user', lastUser.content);
+        push('assistant', content);
+        store.save();
+      }
+      res.json({ content, model: api.model, name: api.name });
+    } catch (e) {
+      res.status(502).json({ error: `连不上模型：${e && e.message}` });
+    }
+  });
+
   app.get('/api/meta', (req, res) => {
     const exists = fs.existsSync(store.file);
     const stat = exists ? fs.statSync(store.file) : null;
@@ -723,7 +860,7 @@ export function createApp(store) {
 
   app.post('/api/:collection', (req, res, next) => {
     const c = req.params.collection;
-    if (c === 'recordings' || c === 'files') return next(); // 上传走专门的路由（在下面）
+    if (c === 'recordings' || c === 'files' || c === 'chat-once' || c === 'assistant-action') return next();
     if (!isCollection(c)) return res.status(404).json({ error: '未知的数据集合' });
     if (!isObject(req.body)) return res.status(400).json({ error: '请求内容必须是对象' });
     const item = { ...req.body };

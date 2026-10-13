@@ -62,11 +62,10 @@ export function validateConfig(cfg) {
 /* ---------------- 机器人问答逻辑（纯函数，方便测试） ---------------- */
 
 export const HELP_TEXT = [
-  '你好呀，我是工作台的小助手 🌸 可以这样问我：',
-  '· 今天 / 日报 → 今天要做什么（任务 + 作业截止）',
-  '· 明天 → 明天截止的作业',
-  '· 作业 / 学习 → 还没做完的学习任务',
-  '· 任务 / 待办 → 今天还没完成的任务',
+  '你好呀，我是工作台的小助手 🌸',
+  '· 快捷命令：今天 / 明天 / 作业 / 任务（秒回）',
+  '· 其他任何话都可以直接聊——用工作台里选中的模型回答（本机模型约 10~30 秒）',
+  '· 想让我记东西，比如「加任务：明天交方案」，我会先问你一句再记',
 ].join('\n');
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -81,8 +80,8 @@ function kindLabel(s) {
   return `${s.title}${s.course ? `（${s.course}）` : ''}${s.due ? ` · 截止 ${s.due.slice(5).replace('-', '/')}` : ''}`;
 }
 
-/** 把用户发来的话变成回复文本；data 来自工作台本机接口 */
-export function answerFor(text, data) {
+/** 快捷命令（秒回）；不是命令就返回 null（交给 AI 聊天） */
+export function commandAnswer(text, data) {
   const t = String(text || '')
     .replace(/<@!?\d+>/g, '') // 去掉 @机器人 的标记
     .trim();
@@ -114,7 +113,30 @@ export function answerFor(text, data) {
     if (!items.length) return '今天没有待办任务，享受一天吧 🌸';
     return [`📋 今天的任务（${items.length} 条）：`, ...items.slice(0, 15).map((x) => `· ${x.title}`)].join('\n');
   }
-  return HELP_TEXT;
+  if (/^(帮助|help|你能干嘛|会什么)/i.test(t)) return HELP_TEXT;
+  return null;
+}
+
+/** 是不是"确认/取消"（在有待确认动作时才会被用到） */
+export function parseConfirm(text) {
+  const t = String(text || '').trim().toLowerCase();
+  if (/^(1|1\.|1！|确认|确定|好|好的|好呀|是|嗯|y|yes|ok)$/.test(t)) return 'yes';
+  if (/^(2|2\.|取消|不|不用|不要|否|算了|n|no)$/.test(t)) return 'no';
+  return null;
+}
+
+/* ---- 最近几轮上下文（只存在内存里，重启就忘） ---- */
+const HISTORY_MAX = 6; // 3 问 3 答
+
+export function remember(hist, key, role, content) {
+  const list = hist.get(key) || [];
+  list.push({ role, content: String(content || '').slice(0, 2000) });
+  while (list.length > HISTORY_MAX) list.shift();
+  hist.set(key, list);
+}
+
+export function historyOf(hist, key) {
+  return [...(hist.get(key) || [])];
 }
 
 const MAX_LEN = 900;
@@ -181,14 +203,109 @@ export function replyPath(e, msgSeq) {
   return `/dms/${e.target}/messages`;
 }
 
-/** 工作台本机数据 + 简报（供回答用） */
+/** 工作台本机数据 + 简报 + 设置（供回答和记录用） */
 export async function loadWorkbench(cfg) {
   const base = cfg.workbench.replace(/\/$/, '');
   const [all, briefing] = await Promise.all([
     fetch(`${base}/api/all`).then((r) => r.json()),
     fetch(`${base}/api/briefing`).then((r) => r.json()),
   ]);
-  return { ...all.data, briefing: briefing.text };
+  return { ...all.data, settings: all.settings, briefing: briefing.text };
+}
+
+async function wbJSON(cfg, path, method, body) {
+  const r = await fetch(`${cfg.workbench.replace(/\/$/, '')}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`${path} HTTP ${r.status}`);
+  return r.json();
+}
+
+/** 让工作台的 AI 回答（走"设置里当前选中的模型"+记忆树；顺便把这段聊天存进工作台记录） */
+export async function chatOnce(cfg, messages, record = true) {
+  const r = await fetch(`${cfg.workbench.replace(/\/$/, '')}/api/chat-once`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages, record }),
+    signal: AbortSignal.timeout(200000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j.content || '';
+}
+
+/** 让工作台识别"要记录什么" */
+export async function fetchAction(cfg, text) {
+  const r = await fetch(`${cfg.workbench.replace(/\/$/, '')}/api/assistant-action`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return null;
+  return j.action ? { ...j.action, describe: j.describe } : null;
+}
+
+/** 执行一条已确认的记录动作 */
+export async function executeAction(cfg, action, data) {
+  const today = ds(new Date());
+  const SLOT = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐', snack: '加餐' };
+  if (action.kind === 'task') {
+    await wbJSON(cfg, '/api/tasks', 'POST', {
+      title: action.text,
+      date: action.date || today,
+      time: '',
+      estimate: '',
+      note: '',
+      priority: 'none',
+      done: false,
+      doneAt: null,
+    });
+    return `✓ 已记入今日计划：「${action.text}」（日期回工作台可改）`;
+  }
+  if (action.kind === 'memo') {
+    await wbJSON(cfg, '/api/memos', 'POST', { text: action.text });
+    return `✓ 已记入快速备忘：「${action.text}」`;
+  }
+  if (action.kind === 'weight') {
+    await wbJSON(cfg, '/api/weightLogs', 'POST', { date: today, weight: Math.round(Number(action.value) * 10) / 10 });
+    return `✓ 已记录体重 ${action.value} kg`;
+  }
+  if (action.kind === 'workout') {
+    const plan = (data && data.settings && data.settings.weeklyPlan) || [];
+    const idx = (new Date().getDay() + 6) % 7;
+    const p = plan[idx];
+    await wbJSON(cfg, '/api/workoutLogs', 'POST', {
+      date: today,
+      content: p && p !== '休息' ? p : '训练',
+      note: action.note || '',
+    });
+    return '✓ 已记一次健身打卡 💪';
+  }
+  if (action.kind === 'meal') {
+    const meal = (data && data.mealDays ? data.mealDays : []).find((m) => m.date === today);
+    const prev = meal ? String(meal[action.slot] || '').trim() : '';
+    const merged = prev ? `${prev}\n${action.text}` : action.text;
+    if (meal) await wbJSON(cfg, `/api/mealDays/${meal.id}`, 'PATCH', { [action.slot]: merged });
+    else
+      await wbJSON(cfg, '/api/mealDays', 'POST', {
+        date: today,
+        breakfast: '',
+        lunch: '',
+        dinner: '',
+        snack: '',
+        water: 0,
+        [action.slot]: merged,
+      });
+    return `✓ 已记入饮食（${SLOT[action.slot] || ''}）：「${action.text}」`;
+  }
+  if (action.kind === 'memory') {
+    await wbJSON(cfg, '/api/memories', 'POST', { branch: 'about', text: action.text, pinned: false, source: 'qq' });
+    return `✓ 已记进记忆树：「${action.text}」`;
+  }
+  return '这条我还不会记，去工作台里加吧';
 }
 
 async function sendReply(cfg, e, content, msgSeq) {
@@ -208,6 +325,11 @@ async function sendReply(cfg, e, content, msgSeq) {
 function log(msg) {
   console.log(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${msg}`);
 }
+
+/** 等确认的记录动作（按会话存，重连不丢） */
+const pendingActions = new Map();
+/** 最近几轮聊天上下文（按会话存，重连不丢；重启程序会忘） */
+const chatHist = new Map();
 
 export async function run() {
   const { cfg, problems } = loadConfig();
@@ -275,14 +397,75 @@ export async function run() {
     if (pkt.op === 0 && pkt.t) {
       const e = parseEvent(pkt.t, pkt.d || {});
       if (!e || !e.target) return;
-      log(`收到消息（${e.kind}）：${String(e.text || '').trim().slice(0, 40)}`);
+      const clean = String(e.text || '')
+        .replace(/<@!?\d+>/g, '')
+        .trim();
+      log(`收到消息（${e.kind}）：${clean.slice(0, 40) || '(空)'}`);
+      const key = `${e.kind}:${e.target}`;
       try {
         const data = await loadWorkbench(cfg);
-        const reply = clip(answerFor(e.text, data));
+
+        // 1) 正在等"确认 / 取消"？
+        const pending = pendingActions.get(key);
+        if (pending) {
+          const c = parseConfirm(clean);
+          if (c === 'yes') {
+            pendingActions.delete(key);
+            msgSeq += 1;
+            await sendReply(cfg, e, await executeAction(cfg, pending, data), msgSeq);
+            return;
+          }
+          if (c === 'no') {
+            pendingActions.delete(key);
+            msgSeq += 1;
+            await sendReply(cfg, e, '好的，不记了 ✓', msgSeq);
+            return;
+          }
+          pendingActions.delete(key); // 既不是确认也不是取消：当新消息继续处理
+        }
+
+        // 2) 快捷命令（秒回）
+        const cmd = commandAnswer(clean, data);
+        if (cmd) {
+          msgSeq += 1;
+          await sendReply(cfg, e, clip(cmd), msgSeq);
+          return;
+        }
+
+        // 3) 要不要帮你记录？先问一句，回「1」才真记
+        const act = await fetchAction(cfg, clean);
+        if (act) {
+          pendingActions.set(key, act);
+          msgSeq += 1;
+          await sendReply(cfg, e, `要${act.describe || '记这条'}吗？\n回复「1」确认，「2」取消`, msgSeq);
+          return;
+        }
+
+        // 4) 普通聊天：交给工作台的 AI（用你设置里选的模型，带记忆）
         msgSeq += 1;
-        await sendReply(cfg, e, reply, msgSeq);
+        await sendReply(cfg, e, '🤔 收到，我让工作台里的模型想想…（本机模型要 10~60 秒，别急）', msgSeq);
+        const messages = [...historyOf(chatHist, key), { role: 'user', content: clean }];
+        const answer = await chatOnce(cfg, messages, true);
+        remember(chatHist, key, 'user', clean);
+        remember(chatHist, key, 'assistant', answer);
+        msgSeq += 1;
+        await sendReply(cfg, e, clip(answer || '（模型这次没说话，再问一次试试）'), msgSeq);
       } catch (err) {
-        console.error('[机器人] 处理消息出错：', err?.message || err);
+        const m = String((err && err.message) || err);
+        console.error('[机器人] 处理消息出错：', m);
+        try {
+          msgSeq += 1;
+          await sendReply(
+            cfg,
+            e,
+            m.includes('连不上模型') || m.includes('fetch failed')
+              ? '😥 连不上工作台的模型——先看看电脑上「启动模型.bat」开着没'
+              : `😥 没成功：${m.slice(0, 120)}`,
+            msgSeq,
+          );
+        } catch {
+          // 连错误回复都发不出去就算了
+        }
       }
     }
   });
