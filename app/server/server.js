@@ -561,8 +561,51 @@ export function createApp(store) {
     res.json({ online, baseUrl: base, model: m.model, name: m.name, id: m.id, type: m.type });
   });
 
-  app.get('/api/models/status', async (req, res) => {
-    // 10 秒缓存，助手页轮询不折腾
+  /* 测试一个模型服务能不能连上（云端/本机都行）：顺带把可用的模型名拉回来 */
+  app.post('/api/models/test', async (req, res) => {
+    const b = req.body;
+    if (!isObject(b) || typeof b.baseUrl !== 'string' || !/^https?:\/\/.+/i.test(b.baseUrl.trim())) {
+      return res.status(400).json({ error: '服务地址不合法（要 http/https 开头）' });
+    }
+    const baseUrl = b.baseUrl.trim().replace(/\/+$/, '');
+    const apiKey = typeof b.apiKey === 'string' ? b.apiKey.trim() : '';
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 6000);
+      const r = await fetch(`${baseUrl}/models`, {
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (!r.ok) {
+        const hint =
+          r.status === 401
+            ? '密钥不对，或这个密钥没有权限'
+            : r.status === 402
+              ? '账户余额不足，需要先充值'
+              : r.status === 403
+                ? '对方拒绝访问（403），检查密钥或账号状态'
+                : r.status === 404
+                  ? '地址不对（没有 /models 接口），检查服务地址'
+                  : `对方返回 HTTP ${r.status}`;
+        return res.json({ ok: false, status: r.status, error: hint });
+      }
+      const data = await r.json().catch(() => null);
+      const models = ((data && data.data) || [])
+        .map((x) => (x && typeof x.id === 'string' ? x.id : ''))
+        .filter(Boolean)
+        .slice(0, 50);
+      res.json({ ok: true, models });
+    } catch (e) {
+      res.json({
+        ok: false,
+        status: 0,
+        error: e && e.name === 'AbortError' ? '连接超时：地址不对或网络不通' : `连不上：${e && e.message}`,
+      });
+    }
+  });
+
+  app.get('/api/models/status', async (req, res) => {    // 10 秒缓存，助手页轮询不折腾
     if (modelsStatusCache.data && Date.now() - modelsStatusCache.at < 10000) {
       return res.json(modelsStatusCache.data);
     }
@@ -615,7 +658,8 @@ export function createApp(store) {
       });
       if (!upstream.ok || !upstream.body) {
         const text = await upstream.text().catch(() => '');
-        const hint = upstream.status === 402 ? '（这个模型的余额不足）' : '';
+        const hint =
+          upstream.status === 402 ? '（这个模型的余额不足）' : upstream.status === 401 ? '（密钥不对或没权限）' : '';
         return res.status(502).json({ error: `模型服务返回异常（${upstream.status}）${hint}${text.slice(0, 120)}` });
       }
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');

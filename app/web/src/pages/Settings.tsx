@@ -15,6 +15,49 @@ interface ModelStatusRow {
   note?: string;
 }
 
+/** 常用服务商预设：一击填好地址（模型名只是建议，可以改/也可以测试后拉取） */
+const MODEL_PRESETS: { id: string; label: string; type: ModelEntry['type']; baseUrl: string; model: string; hint?: string }[] = [
+  {
+    id: 'deepseek',
+    label: 'DeepSeek 官方 API',
+    type: 'cloud',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    hint: '按量计费，余额不足会提示 402',
+  },
+  {
+    id: 'dashscope',
+    label: '通义千问（阿里云百炼）',
+    type: 'cloud',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen-plus',
+  },
+  {
+    id: 'zhipu',
+    label: '智谱 GLM',
+    type: 'cloud',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    model: 'glm-4-flash',
+    hint: 'glm-4-flash 有免费额度',
+  },
+  {
+    id: 'moonshot',
+    label: 'Kimi（月之暗面）',
+    type: 'cloud',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    model: 'moonshot-v1-8k',
+  },
+  {
+    id: 'siliconflow',
+    label: '硅基流动（SiliconFlow）',
+    type: 'cloud',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    model: 'deepseek-ai/DeepSeek-V3',
+  },
+  { id: 'local', label: '本机模型（llama.cpp）', type: 'local', baseUrl: 'http://127.0.0.1:8081/v1', model: '' },
+  { id: 'custom', label: '自定义（OpenAI 兼容接口）', type: 'cloud', baseUrl: '', model: '' },
+];
+
 const OVERVIEW_LABELS: { key: string; label: string }[] = [
   { key: 'tasks', label: '任务' },
   { key: 'memos', label: '备忘' },
@@ -61,6 +104,50 @@ export default function SettingsPage() {
   const [briefing, setBriefing] = useState<string | null>(null);
   const [modelsStatus, setModelsStatus] = useState<ModelStatusRow[] | null>(null);
   const [modelEdit, setModelEdit] = useState<null | { mode: 'new' | 'edit'; entry: ModelEntry }>(null);
+  const [presetId, setPresetId] = useState('');
+  const [testState, setTestState] = useState<null | { busy?: boolean; ok?: boolean; msg: string; models?: string[] }>(null);
+
+  const applyPreset = (id: string) => {
+    setPresetId(id);
+    const p = MODEL_PRESETS.find((x) => x.id === id);
+    if (!p || !modelEdit) return;
+    setTestState(null);
+    setModelEdit({
+      ...modelEdit,
+      entry: {
+        ...modelEdit.entry,
+        type: p.type,
+        baseUrl: p.baseUrl || modelEdit.entry.baseUrl,
+        model: p.model || modelEdit.entry.model,
+        note: modelEdit.entry.note || p.hint || '',
+      },
+    });
+  };
+
+  const testModel = async () => {
+    if (!modelEdit) return;
+    const e = modelEdit.entry;
+    setTestState({ busy: true, msg: '正在连接…' });
+    try {
+      const r = await pFetch('/api/models/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseUrl: e.baseUrl, apiKey: e.apiKey || '' }),
+      });
+      const j = await r.json();
+      if (j.ok) {
+        setTestState({
+          ok: true,
+          msg: j.models && j.models.length ? `连接成功 ✓ 拉到 ${j.models.length} 个可用模型，下面选一个` : '连接成功 ✓（对方没提供模型列表，手动填模型名即可）',
+          models: j.models || [],
+        });
+      } else {
+        setTestState({ ok: false, msg: `连不上：${j.error}` });
+      }
+    } catch {
+      setTestState({ ok: false, msg: '测试请求失败，稍后再试' });
+    }
+  };
 
   const loadModelsStatus = () => {
     pFetch('/api/models/status')
@@ -313,7 +400,11 @@ export default function SettingsPage() {
                       className="icon-btn"
                       title="编辑"
                       data-testid={`model-edit-${m.id}`}
-                      onClick={() => setModelEdit({ mode: 'edit', entry: { ...m } })}
+                      onClick={() => {
+                        setPresetId('');
+                        setTestState(null);
+                        setModelEdit({ mode: 'edit', entry: { ...m } });
+                      }}
                     >
                       ✎
                     </button>
@@ -337,12 +428,14 @@ export default function SettingsPage() {
               type="button"
               className="btn btn-primary btn-sm"
               data-testid="model-add"
-              onClick={() =>
+              onClick={() => {
+                setPresetId('');
+                setTestState(null);
                 setModelEdit({
                   mode: 'new',
                   entry: { id: '', name: '', type: 'local', baseUrl: 'http://127.0.0.1:8081/v1', model: '', apiKey: '', note: '' },
-                })
-              }
+                });
+              }}
             >
               ＋ 添加模型
             </button>
@@ -456,6 +549,22 @@ export default function SettingsPage() {
         {modelEdit && (
           <>
             <div className="field">
+              <label className="field-label">常用服务商（选一个自动填好地址）</label>
+              <select
+                className="input"
+                data-testid="model-form-preset"
+                value={presetId}
+                onChange={(e) => applyPreset(e.target.value)}
+              >
+                <option value="">— 手动填写 —</option>
+                {MODEL_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
               <label className="field-label">名称（随便起，能认出就行）</label>
               <input
                 className="input"
@@ -526,6 +635,44 @@ export default function SettingsPage() {
                 onChange={(e) => setModelEdit({ ...modelEdit, entry: { ...modelEdit.entry, note: e.target.value } })}
               />
             </div>
+            <div className="input-row">
+              <button
+                type="button"
+                className="btn btn-blue btn-sm"
+                data-testid="model-form-test"
+                disabled={!modelEdit.entry.baseUrl.trim() || Boolean(testState?.busy)}
+                onClick={testModel}
+              >
+                {testState?.busy ? '连接中…' : '🔌 测试连接'}
+              </button>
+              {testState && !testState.busy && (
+                <span
+                  className={testState.ok ? 'row-sub' : 'text-danger'}
+                  style={{ fontSize: 12.5 }}
+                  data-testid="model-form-test-result"
+                >
+                  {testState.msg}
+                </span>
+              )}
+            </div>
+            {testState?.ok && testState.models && testState.models.length > 0 && (
+              <div className="field">
+                <label className="field-label">对方可用的模型（选一个就填到上面）</label>
+                <select
+                  className="input"
+                  data-testid="model-form-models"
+                  value={testState.models.includes(modelEdit.entry.model) ? modelEdit.entry.model : ''}
+                  onChange={(e) => setModelEdit({ ...modelEdit, entry: { ...modelEdit.entry, model: e.target.value } })}
+                >
+                  <option value="">— 选择模型 —</option>
+                  {testState.models.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {modelEdit.entry.type === 'cloud' && (
               <div className="text-danger" style={{ fontSize: 12.5, lineHeight: 1.9 }}>
                 注意：云端模型的对话内容会离开这台电脑（走对方的服务器），并按量计费——余额不足时会提示 402。

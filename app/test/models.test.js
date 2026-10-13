@@ -246,3 +246,67 @@ test('切换模型后对话真的走新模型；云端模型的密钥会带上',
     await keyed.close();
   }
 });
+
+test('外接模型：测试连接接口（成功/密钥错/连不上/地址不合法）', async () => {
+  const dir = tmpDir();
+  const okStub = await stubModel('hi'); // /v1/models 返回 stub-model
+  const keyStub = await stubModel('hi', 'the-key');
+  const t = await boot(dir);
+  try {
+    // 成功：还能拉到可用模型名
+    const ok = await (
+      await fetch(`${t.base}/api/models/test`, {
+        method: 'POST',
+        headers: J,
+        body: JSON.stringify({ baseUrl: `http://127.0.0.1:${okStub.port}/v1` }),
+      })
+    ).json();
+    assert.equal(ok.ok, true);
+    assert.deepEqual(ok.models, ['stub-model']);
+
+    // 密钥错（对方 401）
+    const bad = await (
+      await fetch(`${t.base}/api/models/test`, {
+        method: 'POST',
+        headers: J,
+        body: JSON.stringify({ baseUrl: `http://127.0.0.1:${keyStub.port}/v1`, apiKey: 'wrong' }),
+      })
+    ).json();
+    assert.equal(bad.ok, false);
+    assert.equal(bad.status, 401);
+    assert.ok(bad.error.includes('密钥'));
+
+    // 密钥对：成功
+    const good = await (
+      await fetch(`${t.base}/api/models/test`, {
+        method: 'POST',
+        headers: J,
+        body: JSON.stringify({ baseUrl: `http://127.0.0.1:${keyStub.port}/v1`, apiKey: 'the-key' }),
+      })
+    ).json();
+    assert.equal(good.ok, true);
+
+    // 连不上
+    const dead = await (
+      await fetch(`${t.base}/api/models/test`, {
+        method: 'POST',
+        headers: J,
+        body: JSON.stringify({ baseUrl: 'http://127.0.0.1:9/v1' }),
+      })
+    ).json();
+    assert.equal(dead.ok, false);
+    assert.equal(dead.status, 0);
+
+    // 地址不合法
+    const badUrl = await fetch(`${t.base}/api/models/test`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ baseUrl: '不是网址' }),
+    });
+    assert.equal(badUrl.status, 400);
+  } finally {
+    await t.close();
+    await okStub.close();
+    await keyStub.close();
+  }
+});

@@ -83,3 +83,52 @@ test('AI 模型：设置页管理列表 + 助手页小下拉切换', async ({ pa
     await new Promise((r) => stub.close(r));
   }
 });
+
+test('外接模型：服务商预设 + 测试连接 + 拉取模型名', async ({ page, request }) => {
+  const stub = http.createServer((req, res) => {
+    if (req.url === '/v1/models') {
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ data: [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }] }));
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+  await new Promise((r) => stub.listen(0, '127.0.0.1', r));
+  const port = stub.address().port;
+  try {
+    await page.goto('/');
+    await page.getByTestId('nav-settings').click();
+    await page.getByTestId('model-add').click();
+    await expect(page.getByTestId('model-modal')).toBeVisible();
+
+    // 选"DeepSeek 官方 API"预设：地址和类型自动填好（离线安全，不真的请求它）
+    await page.getByTestId('model-form-preset').selectOption('deepseek');
+    await expect(page.getByTestId('model-form-url')).toHaveValue('https://api.deepseek.com/v1');
+    await expect(page.getByTestId('model-form-model')).toHaveValue('deepseek-chat');
+    await expect(page.getByTestId('model-form-key')).toBeVisible();
+
+    // 换成测试桩地址，测一次"连接"：成功 + 拉到模型名可选
+    await page.getByTestId('model-form-name').fill('外接 · 测试');
+    await page.getByTestId('model-form-url').fill(`http://127.0.0.1:${port}/v1`);
+    await page.getByTestId('model-form-test').click();
+    await expect(page.getByTestId('model-form-test-result')).toContainText('连接成功', { timeout: 10000 });
+    await page.getByTestId('model-form-models').selectOption('deepseek-reasoner');
+    await expect(page.getByTestId('model-form-model')).toHaveValue('deepseek-reasoner');
+
+    // 保存后进入列表
+    await page.getByTestId('model-form-save').click();
+    await expect(page.getByTestId('models-card')).toContainText('外接 · 测试');
+    const s = await (await request.get('/api/settings')).json();
+    const added = s.models.find((m: any) => m.name === '外接 · 测试');
+    expect(added.baseUrl).toBe(`http://127.0.0.1:${port}/v1`);
+    expect(added.model).toBe('deepseek-reasoner');
+
+    // 连不上的情况给出人话提示
+    await page.getByTestId(`model-edit-${added.id}`).click();
+    await page.getByTestId('model-form-url').fill('http://127.0.0.1:59986/v1');
+    await page.getByTestId('model-form-test').click();
+    await expect(page.getByTestId('model-form-test-result')).toContainText('连不上', { timeout: 15000 });
+  } finally {
+    await new Promise((r) => stub.close(r));
+  }
+});
