@@ -1057,13 +1057,18 @@ export function createApp(store) {
 }
 
 function findAppBrowser() {
+  const local = process.env.LOCALAPPDATA || '';
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
   const candidates = [
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    `${pf86}\\Microsoft\\Edge\\Application\\msedge.exe`,
+    `${pf}\\Microsoft\\Edge\\Application\\msedge.exe`,
+    `${local}\\Microsoft\\Edge\\Application\\msedge.exe`,
+    `${pf}\\Google\\Chrome\\Application\\chrome.exe`,
+    `${pf86}\\Google\\Chrome\\Application\\chrome.exe`,
+    `${local}\\Google\\Chrome\\Application\\chrome.exe`,
   ];
-  return candidates.find((p) => fs.existsSync(p)) || null;
+  return candidates.find((p) => p && fs.existsSync(p)) || null;
 }
 
 /** 优先用浏览器的"应用窗口"模式打开：独立窗口 + 任务栏独立图标，像桌面应用 */
