@@ -1,0 +1,256 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startServer, lanAddresses } from '../server/server.js';
+
+const J = { 'Content-Type': 'application/json' };
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FAKE_WHISPER = path.join(__dirname, '..', 'test-fixtures', 'fake-whisper.mjs');
+
+function tmpDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'longapp-sec-'));
+}
+
+async function boot(dir) {
+  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+  return { base: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(r)) };
+}
+
+async function until(fn, timeoutMs = 6000) {
+  const t0 = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() - t0 > timeoutMs) throw new Error('等待超时');
+    await new Promise((r) => setTimeout(r, 150));
+  }
+}
+
+test('安全：静态目录不可被 ../ 穿越（/files、/recordings）', async () => {
+  const dir = tmpDir();
+  const t = await boot(dir);
+  try {
+    // 先在数据目录里放一个"库文件"作为穿越目标
+    fs.writeFileSync(path.join(dir, 'db.json'), JSON.stringify({ secretMarker: 'DO-NOT-LEAK' }));
+    for (const u of [
+      '/files/..%2fdb.json',
+      '/files/%2e%2e%2fdb.json',
+      '/files/..%5cdb.json',
+      '/recordings/..%2fdb.json',
+      '/files/subdir/..%2f..%2fdb.json',
+    ]) {
+      const r = await fetch(`${t.base}${u}`);
+      const body = await r.text();
+      // 核心：数据目录里的文件绝不能出去
+      assert.ok(!body.includes('DO-NOT-LEAK'), `${u} 泄漏了数据目录里的文件！`);
+      // 如果返回 200，只允许是前端页面（SPA 兜底），不能是别的文件
+      if (r.status === 200) {
+        assert.ok(body.includes('<div id="root">'), `${u} 返回了 200 但不是前端页面，可疑`);
+      }
+    }
+  } finally {
+    await t.close();
+  }
+});
+
+test('安全：被篡改的备份不能借"删除"越界删文件', async () => {
+  const dir = tmpDir();
+  // 数据目录外的"重要文件"
+  const outsideName = `longapp-outside-${Date.now()}.txt`;
+  const outside = path.resolve(dir, '..', outsideName);
+  fs.writeFileSync(outside, '不可以被删掉的内容');
+  const t = await boot(dir);
+  try {
+    // 导入一份"恶意备份"：files 记录里把 file 指到数据目录外
+    const imp = await fetch(`${t.base}/api/import`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({
+        data: {
+          files: [
+            {
+              id: 'evil-1',
+              seq: 1,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+              name: 'evil.txt',
+              mime: 'text/plain',
+              size: 1,
+              kind: 'other',
+              file: `../${outsideName}`,
+            },
+          ],
+        },
+      }),
+    });
+    assert.equal(imp.status, 200);
+
+    // 删掉这条记录：记录应被删，但目录外的文件必须完好
+    const del = await fetch(`${t.base}/api/files/evil-1`, { method: 'DELETE' });
+    assert.equal(del.status, 200);
+    assert.ok(fs.existsSync(outside), '目录外的文件被越界删除了！');
+
+    // 同样的篡改放在录音记录上，也一样
+    await fetch(`${t.base}/api/import`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({
+        data: {
+          lessonNotes: [
+            {
+              id: 'evil-2',
+              seq: 2,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+              title: 'evil',
+              date: '2026-01-01',
+              duration: 0,
+              audioFile: `../${outsideName}`,
+              status: 'recorded',
+              transcript: '',
+              summary: '',
+            },
+          ],
+        },
+      }),
+    });
+    await fetch(`${t.base}/api/lessonNotes/evil-2`, { method: 'DELETE' });
+    assert.ok(fs.existsSync(outside), '录音记录的越界删除没被拦住！');
+  } finally {
+    await t.close();
+    fs.unlinkSync(outside);
+  }
+});
+
+test('安全：伪造的音频路径不会被拿去转写/写文件', async () => {
+  const dir = tmpDir();
+  const fakeModel = path.join(dir, 'fake-model.bin');
+  fs.writeFileSync(fakeModel, 'x');
+  process.env.WHISPER_BIN = FAKE_WHISPER;
+  process.env.WHISPER_MODEL = fakeModel;
+  const outsideName = `longapp-outside2-${Date.now()}.txt`;
+  const outside = path.resolve(dir, '..', outsideName);
+  const t = await boot(dir);
+  try {
+    await fetch(`${t.base}/api/import`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({
+        data: {
+          lessonNotes: [
+            {
+              id: 'evil-3',
+              seq: 1,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+              title: 'evil',
+              date: '2026-01-01',
+              duration: 0,
+              audioFile: `../${outsideName}`,
+              status: 'recorded',
+              transcript: '',
+              summary: '',
+            },
+          ],
+        },
+      }),
+    });
+    const r = await fetch(`${t.base}/api/recordings/evil-3/transcribe`, { method: 'POST' });
+    assert.equal(r.status, 200);
+    const failed = await until(async () => {
+      const all = await (await fetch(`${t.base}/api/all`)).json();
+      const n = all.data.lessonNotes.find((x) => x.id === 'evil-3');
+      return n && n.status === 'failed' ? n : null;
+    });
+    assert.ok(failed.error.includes('不合法'));
+    assert.ok(!fs.existsSync(outside), '在数据目录外写了东西！');
+  } finally {
+    await t.close();
+    delete process.env.WHISPER_BIN;
+    delete process.env.WHISPER_MODEL;
+  }
+});
+
+test('安全：局域网访问录音/素材文件同样要口令', async (t) => {
+  const dir = tmpDir();
+  const srv = await boot(dir);
+  const pin = JSON.parse(fs.readFileSync(path.join(dir, 'lan-access.json'), 'utf8')).pin;
+  try {
+    // 先本机传一个文件
+    const up = await fetch(`${srv.base}/api/files?name=pic.txt&mime=text/plain`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: Buffer.from('hello'),
+    });
+    const asset = await up.json();
+    const fileUrl = `/files/${asset.file.split(/[\\/]/).pop()}`;
+
+    // 本机访问：直接可读
+    assert.equal((await fetch(`${srv.base}${fileUrl}`)).status, 200);
+
+    const ip = lanAddresses()[0];
+    if (!ip) {
+      t.diagnostic('没有局域网地址，跳过');
+      return;
+    }
+    const port = new URL(srv.base).port;
+    // 局域网访问：无口令 401
+    const noPin = await fetch(`http://${ip}:${port}${fileUrl}`);
+    assert.equal(noPin.status, 401);
+    const body = await noPin.text();
+    assert.ok(!body.includes('hello'), '文件内容泄漏了！');
+    // 带口令可读
+    assert.equal((await fetch(`http://${ip}:${port}${fileUrl}?k=${pin}`)).status, 200);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('安全：方法与边界（未知集合、错误方法、坏请求体）', async () => {
+  const dir = tmpDir();
+  const t = await boot(dir);
+  try {
+    // 有副作用的路由都是 POST，GET 摸不到
+    assert.equal((await fetch(`${t.base}/api/wipe`)).status, 404);
+    assert.equal((await fetch(`${t.base}/api/reveal-data-folder`)).status, 404);
+    assert.equal((await fetch(`${t.base}/api/health`, { method: 'POST' })).status, 404);
+
+    // 未知集合 / 不存在的记录
+    assert.equal((await fetch(`${t.base}/api/notACollection`)).status, 404);
+    assert.equal(
+      (await fetch(`${t.base}/api/tasks/nope`, { method: 'DELETE' })).status,
+      404,
+    );
+
+    // 坏请求体：chat 与 import
+    const badChat = await fetch(`${t.base}/api/chat`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ messages: '不是数组' }),
+    });
+    assert.equal(badChat.status, 400);
+    const badImport = await fetch(`${t.base}/api/import`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ data: 'garbage' }),
+    });
+    assert.equal(badImport.status, 400);
+
+    // 清空数据需要口令字符串
+    const badWipe = await fetch(`${t.base}/api/wipe`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ confirm: '清' }),
+    });
+    assert.equal(badWipe.status, 400);
+
+    // 响应带 nosniff
+    const h = await fetch(`${t.base}/api/health`);
+    assert.equal(h.headers.get('x-content-type-options'), 'nosniff');
+  } finally {
+    await t.close();
+  }
+});

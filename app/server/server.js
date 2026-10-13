@@ -60,6 +60,15 @@ export function lanAddresses() {
   return out;
 }
 
+/** 把记录里记的"相对路径"解析成绝对路径，且必须落在数据目录里（防恶意备份做路径穿越） */
+function safeDataPath(dataDir, rel) {
+  if (typeof rel !== 'string' || !rel.trim()) return null;
+  const root = path.resolve(dataDir);
+  const abs = path.resolve(root, rel);
+  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
+  return abs;
+}
+
 /* ---- AI 模型列表：当前激活哪个 / 逐个探测在线 ---- */
 
 /** 当前用哪个模型：优先 activeModelId，回退列表第一条；都没有就回退旧字段 */
@@ -146,7 +155,14 @@ function whisperCommand(bin, args) {
 /** 后台转写一段录音（fire-and-forget，状态写回记录） */
 function startTranscribe(store, note) {
   const { bin, model } = whisperPaths();
-  const audioAbs = path.join(store.dataDir, note.audioFile);
+  const audioAbs = safeDataPath(store.dataDir, note.audioFile);
+  if (!audioAbs) {
+    note.status = 'failed';
+    note.error = '这条记录的音频路径不合法（记录可能被篡改过）';
+    note.updatedAt = now();
+    store.save();
+    return;
+  }
   const outPrefix = audioAbs.replace(/\.[^.]+$/, '');
   const args = [
     '-m', model,
@@ -358,6 +374,10 @@ function buildMemorySystem(memories) {
 export function createApp(store) {
   const app = express();
   app.use(express.json({ limit: '50mb' }));
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    next();
+  });
 
   /* ---- 局域网访问口令：本机访问免口令；同一 WiFi 下的手机/别的设备需要口令 ---- */
 
@@ -743,15 +763,16 @@ export function createApp(store) {
     const idx = list.findIndex((x) => x.id === id);
     if (idx === -1) return res.status(404).json({ error: '找不到这条记录' });
     const [removed] = list.splice(idx, 1);
-    // 录音笔记 / 素材文件：顺手把磁盘上的文件也删掉
+    // 录音笔记 / 素材文件：顺手把磁盘上的文件也删掉（路径必须落在数据目录里）
     if ((c === 'lessonNotes' || c === 'files') && removed && (removed.audioFile || removed.file)) {
-      const rel = removed.audioFile || removed.file;
-      const abs = path.join(store.dataDir, rel);
-      for (const f of [abs, `${abs.replace(/\.[^.]+$/, '')}.txt`]) {
-        try {
-          fs.unlinkSync(f);
-        } catch {
-          // 文件不在了就算了
+      const abs = safeDataPath(store.dataDir, removed.audioFile || removed.file);
+      if (abs) {
+        for (const f of [abs, `${abs.replace(/\.[^.]+$/, '')}.txt`]) {
+          try {
+            fs.unlinkSync(f);
+          } catch {
+            // 文件不在了就算了
+          }
         }
       }
     }
