@@ -28,6 +28,9 @@ test('可安装成软件：manifest / 图标 / service worker 都就位', async 
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/icons/icon-192.png');
   await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', '/icons/apple-touch-icon.png');
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#ff9ec4');
+  // iPhone"添加到主屏幕"后全屏打开需要这几个（苹果不看 manifest，看这几个 meta）
+  await expect(page.locator('meta[name="apple-mobile-web-app-capable"]')).toHaveAttribute('content', 'yes');
+  await expect(page.locator('meta[name="apple-mobile-web-app-title"]')).toHaveAttribute('content', '工作台');
 
   // service worker 注册成功（本机 localhost 下应该能注册）
   await expect
