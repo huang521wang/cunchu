@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { exec, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { Store, COLLECTIONS, THEMES } from './store.js';
+import { Store, COLLECTIONS, THEMES, normalizeModelEntry } from './store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -58,6 +58,52 @@ export function lanAddresses() {
     }
   }
   return out;
+}
+
+/* ---- AI 模型列表：当前激活哪个 / 逐个探测在线 ---- */
+
+/** 当前用哪个模型：优先 activeModelId，回退列表第一条；都没有就回退旧字段 */
+export function resolveActiveModel(settings) {
+  const models = Array.isArray(settings.models) ? settings.models : [];
+  const active = models.find((m) => m.id === settings.activeModelId) || models[0] || null;
+  if (active) {
+    return {
+      id: active.id,
+      name: active.name || active.model,
+      type: active.type || 'local',
+      baseUrl: active.baseUrl,
+      model: active.model,
+      apiKey: active.apiKey || '',
+    };
+  }
+  const api = settings.modelApi || {};
+  return {
+    id: 'legacy',
+    name: '本机模型',
+    type: 'local',
+    baseUrl: api.baseUrl || 'http://127.0.0.1:8080/v1',
+    model: api.model || 'deepseek-r1-7b',
+    apiKey: '',
+  };
+}
+
+function modelHeaders(m) {
+  return m.apiKey ? { Authorization: `Bearer ${m.apiKey}` } : {};
+}
+
+async function probeModel(m, timeoutMs = 1500) {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const r = await fetch(`${String(m.baseUrl || '').replace(/\/+$/, '')}/models`, {
+      headers: modelHeaders(m),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    return r.ok;
+  } catch {
+    return false;
+  }
 }
 
 /* ---- 课堂/会议录音：本地转写（whisper.cpp）+ 本地总结（你本机的模型） ---- */
@@ -166,14 +212,17 @@ function chunkText(text, size = 1200, maxChunks = 12) {
   return out;
 }
 
-async function modelChat(baseUrl, model, messages, maxTokens = 900) {
+async function modelChat(baseUrl, model, messages, maxTokens = 900, apiKey = '') {
   const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
     body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature: 0.3, stream: false }),
     signal: AbortSignal.timeout(20 * 60 * 1000),
   });
-  if (!res.ok) throw new Error(`模型请求失败 HTTP ${res.status}`);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`模型请求失败 HTTP ${res.status}${res.status === 402 ? '（这个模型的余额不足）' : ''}${text ? '：' + text.slice(0, 100) : ''}`);
+  }
   const j = await res.json();
   const msg = j.choices && j.choices[0] && j.choices[0].message;
   return (msg && String(msg.content || '').trim()) || '';
@@ -182,7 +231,7 @@ async function modelChat(baseUrl, model, messages, maxTokens = 900) {
 /** 后台总结（分段要点 → 合并成完整总结，状态写回记录） */
 async function runSummarize(store, note) {
   try {
-    const api = store.db.settings.modelApi || {};
+    const api = resolveActiveModel(store.db.settings);
     const baseUrl = api.baseUrl || 'http://127.0.0.1:8080/v1';
     const model = api.model || 'deepseek-r1-7b';
     const chunks = chunkText(note.transcript || '');
@@ -195,7 +244,7 @@ async function runSummarize(store, note) {
           content: '你是课堂笔记助手。把用户给的课堂/会议录音转写整理成简洁的中文要点，保留关键概念、数字、人名，以及任何提到的作业、截止时间、待办事项。不要客套话，直接给要点列表。',
         },
         { role: 'user', content: ch },
-      ]);
+      ], 900, api.apiKey);
       parts.push(r);
     }
     const merged = await modelChat(
@@ -210,6 +259,7 @@ async function runSummarize(store, note) {
         { role: 'user', content: parts.join('\n---\n') },
       ],
       1200,
+      api.apiKey,
     );
     note.summary = merged;
     note.status = 'done';
@@ -320,6 +370,9 @@ export function createApp(store) {
   const MAX_FAILS = 5;
   const LOCK_MS = 5 * 60 * 1000;
 
+  // 模型状态查询的 10 秒缓存
+  let modelsStatusCache = { at: 0, data: null };
+
   app.use((req, res, next) => {
     if (!req.path.startsWith('/api') && !req.path.startsWith('/recordings') && !req.path.startsWith('/files')) {
       return next();
@@ -400,12 +453,39 @@ export function createApp(store) {
       }
       next.waterGoal = body.waterGoal;
     }
+    if ('models' in body) {
+      if (!Array.isArray(body.models)) return res.status(400).json({ error: '模型列表必须是数组' });
+      // 显式传列表时严格校验：每条都要合法（不做"迁移兜底"）
+      const seen = new Set();
+      const normalized = body.models.map((m) => normalizeModelEntry(m, seen)).filter(Boolean);
+      if (!normalized.length || normalized.length !== body.models.length) {
+        return res.status(400).json({ error: '模型列表里有不合法的条目（地址要 http/https 开头，模型名不能为空）' });
+      }
+      next.models = normalized;
+      if (!next.models.some((m) => m.id === next.activeModelId)) {
+        next.activeModelId = next.models[0].id;
+      }
+    }
+    if ('activeModelId' in body) {
+      const list = next.models || store.db.settings.models || [];
+      if (!list.some((m) => m.id === body.activeModelId)) {
+        return res.status(400).json({ error: '这个模型不在列表里' });
+      }
+      next.activeModelId = body.activeModelId;
+    }
     if ('modelApi' in body) {
       const m = body.modelApi;
       if (!isObject(m) || typeof m.baseUrl !== 'string' || typeof m.model !== 'string') {
         return res.status(400).json({ error: '模型服务配置不合法' });
       }
       next.modelApi = { baseUrl: m.baseUrl.trim(), model: m.model.trim() };
+      // 老写法改的是"当前激活模型"的地址/名字，同步进模型列表
+      const list = [...(next.models || [])];
+      const idx = list.findIndex((x) => x.id === next.activeModelId);
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], baseUrl: next.modelApi.baseUrl, model: next.modelApi.model };
+        next.models = list;
+      }
     }
     if ('memoryEnabled' in body) {
       if (typeof body.memoryEnabled !== 'boolean') {
@@ -413,6 +493,11 @@ export function createApp(store) {
       }
       next.memoryEnabled = body.memoryEnabled;
     }
+    // 兼容镜像：modelApi 始终跟随"当前激活"的模型
+    const activeNow =
+      (next.models || []).find((m) => m.id === next.activeModelId) || (next.models || [])[0] || null;
+    if (activeNow) next.modelApi = { baseUrl: activeNow.baseUrl, model: activeNow.model };
+    modelsStatusCache = { at: 0, data: null }; // 设置变了，状态缓存作废
     store.db.settings = next;
     store.save();
     res.json(next);
@@ -470,29 +555,37 @@ export function createApp(store) {
   /* ---- 本地 AI 模型（llama-server 等 OpenAI 兼容接口，只连本机） ---- */
 
   app.get('/api/model/status', async (req, res) => {
-    const api = store.db.settings.modelApi || {};
-    const base = (api.baseUrl || '').replace(/\/+$/, '');
-    const out = { online: false, baseUrl: base, model: api.model || '' };
-    if (!base) return res.json(out);
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 1500);
-      const r = await fetch(`${base}/models`, { signal: ctrl.signal });
-      clearTimeout(timer);
-      if (r.ok) {
-        const data = await r.json().catch(() => null);
-        out.online = true;
-        const id = data && Array.isArray(data.data) && data.data[0] && data.data[0].id;
-        if (id) out.model = id;
-      }
-    } catch {
-      // 连不上就是没启动，保持 offline
+    const m = resolveActiveModel(store.db.settings);
+    const base = (m.baseUrl || '').replace(/\/+$/, '');
+    const online = base ? await probeModel(m) : false;
+    res.json({ online, baseUrl: base, model: m.model, name: m.name, id: m.id, type: m.type });
+  });
+
+  app.get('/api/models/status', async (req, res) => {
+    // 10 秒缓存，助手页轮询不折腾
+    if (modelsStatusCache.data && Date.now() - modelsStatusCache.at < 10000) {
+      return res.json(modelsStatusCache.data);
     }
-    res.json(out);
+    const s = store.db.settings;
+    const list = Array.isArray(s.models) ? s.models : [];
+    const data = await Promise.all(
+      list.map(async (m) => ({
+        id: m.id,
+        name: m.name,
+        type: m.type,
+        baseUrl: m.baseUrl,
+        model: m.model,
+        note: m.note || '',
+        active: m.id === s.activeModelId,
+        online: await probeModel(m),
+      })),
+    );
+    modelsStatusCache = { at: Date.now(), data };
+    res.json(data);
   });
 
   app.post('/api/chat', async (req, res) => {
-    const api = store.db.settings.modelApi || {};
+    const api = resolveActiveModel(store.db.settings);
     const base = (api.baseUrl || '').replace(/\/+$/, '');
     const body = req.body;
     if (!base) return res.status(400).json({ error: '还没有配置本地模型服务' });
@@ -510,7 +603,7 @@ export function createApp(store) {
     try {
       const upstream = await fetch(`${base}/chat/completions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...modelHeaders(api) },
         signal: ctrl.signal,
         body: JSON.stringify({
           model: api.model || 'local-model',
@@ -522,7 +615,8 @@ export function createApp(store) {
       });
       if (!upstream.ok || !upstream.body) {
         const text = await upstream.text().catch(() => '');
-        return res.status(502).json({ error: `模型服务返回异常（${upstream.status}）${text.slice(0, 120)}` });
+        const hint = upstream.status === 402 ? '（这个模型的余额不足）' : '';
+        return res.status(502).json({ error: `模型服务返回异常（${upstream.status}）${hint}${text.slice(0, 120)}` });
       }
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');

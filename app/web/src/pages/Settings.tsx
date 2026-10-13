@@ -4,6 +4,16 @@ import { api, pFetch } from '../lib/api';
 import type { MetaInfo } from '../lib/api';
 import { fmtTime, today } from '../lib/date';
 import { Modal, Toast } from '../components/common';
+import type { ModelEntry } from '../types';
+
+interface ModelStatusRow {
+  id: string;
+  name: string;
+  type: 'local' | 'cloud';
+  online: boolean;
+  active: boolean;
+  note?: string;
+}
 
 const OVERVIEW_LABELS: { key: string; label: string }[] = [
   { key: 'tasks', label: '任务' },
@@ -49,6 +59,36 @@ export default function SettingsPage() {
   const [wipeText, setWipeText] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [briefing, setBriefing] = useState<string | null>(null);
+  const [modelsStatus, setModelsStatus] = useState<ModelStatusRow[] | null>(null);
+  const [modelEdit, setModelEdit] = useState<null | { mode: 'new' | 'edit'; entry: ModelEntry }>(null);
+
+  const loadModelsStatus = () => {
+    pFetch('/api/models/status')
+      .then((r) => r.json())
+      .then(setModelsStatus)
+      .catch(() => setModelsStatus(null));
+  };
+
+  const modelsList = settings.models ?? [];
+
+  const saveModelEntry = async () => {
+    if (!modelEdit) return;
+    const e = modelEdit.entry;
+    const model = e.model.trim();
+    const baseUrl = e.baseUrl.trim().replace(/\/$/, '');
+    const name = e.name.trim() || `${e.type === 'cloud' ? '云端' : '本机'} · ${model}`;
+    const entry: ModelEntry = {
+      ...e,
+      id: e.id || `m-${Date.now().toString(36)}`,
+      name,
+      baseUrl,
+      model,
+    };
+    const list = e.id ? modelsList.map((x) => (x.id === entry.id ? entry : x)) : [...modelsList, entry];
+    setModelEdit(null);
+    await updateSettings({ models: list });
+    loadModelsStatus();
+  };
 
   const loadBriefing = () => {
     pFetch(`/api/briefing?date=${today()}`)
@@ -59,6 +99,7 @@ export default function SettingsPage() {
 
   useEffect(() => {
     loadBriefing();
+    loadModelsStatus();
   }, [data]);
 
   const refreshMeta = () => {
@@ -222,6 +263,93 @@ export default function SettingsPage() {
           </label>
         </div>
 
+        <div className="card" data-testid="models-card">
+          <div className="card-head">
+            <span className="card-title">🤖 AI 模型</span>
+            <div className="grow" />
+            <button type="button" className="link-more" data-testid="models-refresh" onClick={loadModelsStatus}>
+              刷新状态
+            </button>
+          </div>
+          <div className="row-sub" style={{ lineHeight: 2 }}>
+            当前用哪个模型，对话和录音总结都跟着它。以后加了别的本地模型，各用各的端口（比如 8081）就行。
+          </div>
+          <div className="list" style={{ marginTop: 8 }}>
+            {modelsList.map((m) => {
+              const st = modelsStatus?.find((x) => x.id === m.id);
+              const active = settings.activeModelId === m.id;
+              return (
+                <div className="list-row" key={m.id} data-testid={`model-row-${m.id}`}>
+                  <span
+                    className={`model-dot${st ? (st.online ? ' on' : ' off') : ''}`}
+                    title={st ? (st.online ? '在线' : '连不上（可能没启动）') : '状态检测中…'}
+                    data-testid={`model-dot-${m.id}`}
+                  />
+                  <span className="text grow">
+                    {m.name}
+                    <span className="row-sub">
+                      {' '}
+                      · {m.type === 'cloud' ? '云端' : '本机'} · {m.model}
+                      {m.note ? ` · ${m.note}` : ''}
+                    </span>
+                  </span>
+                  {active ? (
+                    <span className="chip chip-mint" data-testid={`model-active-${m.id}`}>
+                      当前
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      data-testid={`model-use-${m.id}`}
+                      onClick={() => updateSettings({ activeModelId: m.id })}
+                    >
+                      设为当前
+                    </button>
+                  )}
+                  <div className="hover-actions">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="编辑"
+                      data-testid={`model-edit-${m.id}`}
+                      onClick={() => setModelEdit({ mode: 'edit', entry: { ...m } })}
+                    >
+                      ✎
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title={modelsList.length <= 1 ? '至少要留一个模型' : '删除'}
+                      data-testid={`model-del-${m.id}`}
+                      disabled={modelsList.length <= 1}
+                      onClick={() => updateSettings({ models: modelsList.filter((x) => x.id !== m.id) })}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="input-row" style={{ marginTop: 10 }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              data-testid="model-add"
+              onClick={() =>
+                setModelEdit({
+                  mode: 'new',
+                  entry: { id: '', name: '', type: 'local', baseUrl: 'http://127.0.0.1:8081/v1', model: '', apiKey: '', note: '' },
+                })
+              }
+            >
+              ＋ 添加模型
+            </button>
+            <span className="row-sub">比如以后装第二个本地模型，就再开一个端口填进来</span>
+          </div>
+        </div>
+
         <div className="card">
           <div className="card-head">
             <span className="card-title">📨 提醒简报</span>
@@ -316,6 +444,109 @@ export default function SettingsPage() {
             清空全部数据
           </button>
         </div>
+      </Modal>
+
+      {/* 模型编辑 */}
+      <Modal
+        open={modelEdit !== null}
+        title={modelEdit?.mode === 'edit' ? '编辑模型' : '添加模型'}
+        onClose={() => setModelEdit(null)}
+        testid="model-modal"
+      >
+        {modelEdit && (
+          <>
+            <div className="field">
+              <label className="field-label">名称（随便起，能认出就行）</label>
+              <input
+                className="input"
+                autoFocus
+                data-testid="model-form-name"
+                placeholder="比如：本机 · DeepSeek-R1-14B"
+                value={modelEdit.entry.name}
+                onChange={(e) => setModelEdit({ ...modelEdit, entry: { ...modelEdit.entry, name: e.target.value } })}
+              />
+            </div>
+            <div className="field">
+              <label className="field-label">服务地址</label>
+              <input
+                className="input"
+                data-testid="model-form-url"
+                placeholder="http://127.0.0.1:8081/v1"
+                value={modelEdit.entry.baseUrl}
+                onChange={(e) => setModelEdit({ ...modelEdit, entry: { ...modelEdit.entry, baseUrl: e.target.value } })}
+              />
+            </div>
+            <div className="field">
+              <label className="field-label">模型名</label>
+              <input
+                className="input"
+                data-testid="model-form-model"
+                placeholder="启动模型窗口里显示的名字"
+                value={modelEdit.entry.model}
+                onChange={(e) => setModelEdit({ ...modelEdit, entry: { ...modelEdit.entry, model: e.target.value } })}
+              />
+            </div>
+            <div className="input-row" style={{ alignItems: 'flex-start' }}>
+              <div className="field grow">
+                <label className="field-label">类型</label>
+                <select
+                  className="input"
+                  data-testid="model-form-type"
+                  value={modelEdit.entry.type}
+                  onChange={(e) =>
+                    setModelEdit({
+                      ...modelEdit,
+                      entry: { ...modelEdit.entry, type: e.target.value as ModelEntry['type'] },
+                    })
+                  }
+                >
+                  <option value="local">本机模型</option>
+                  <option value="cloud">云端模型</option>
+                </select>
+              </div>
+              <div className="field grow">
+                <label className="field-label">密钥（只有云端才要）</label>
+                <input
+                  className="input"
+                  type="password"
+                  data-testid="model-form-key"
+                  placeholder="只存在这台电脑上"
+                  value={modelEdit.entry.apiKey || ''}
+                  onChange={(e) => setModelEdit({ ...modelEdit, entry: { ...modelEdit.entry, apiKey: e.target.value } })}
+                />
+              </div>
+            </div>
+            <div className="field">
+              <label className="field-label">备注（选填）</label>
+              <input
+                className="input"
+                data-testid="model-form-note"
+                placeholder="比如：免费离线、快/慢"
+                value={modelEdit.entry.note || ''}
+                onChange={(e) => setModelEdit({ ...modelEdit, entry: { ...modelEdit.entry, note: e.target.value } })}
+              />
+            </div>
+            {modelEdit.entry.type === 'cloud' && (
+              <div className="text-danger" style={{ fontSize: 12.5, lineHeight: 1.9 }}>
+                注意：云端模型的对话内容会离开这台电脑（走对方的服务器），并按量计费——余额不足时会提示 402。
+              </div>
+            )}
+            <div className="modal-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setModelEdit(null)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="model-form-save"
+                disabled={!modelEdit.entry.baseUrl.trim() || !modelEdit.entry.model.trim()}
+                onClick={saveModelEntry}
+              >
+                保存
+              </button>
+            </div>
+          </>
+        )}
       </Modal>
 
       {toast && <Toast message={toast} onClose={() => setToast(null)} testid="settings-toast" />}

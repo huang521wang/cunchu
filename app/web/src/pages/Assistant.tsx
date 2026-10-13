@@ -114,7 +114,7 @@ function detectAction(text: string, day: string): PendingAction | null {
 }
 
 export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
-  const { data, settings, create, update, remove } = useStore();
+  const { data, settings, create, update, remove, updateSettings } = useStore();
   const [current, setCurrent] = useState<ActionKey | null>(null);
   const [toast, setToast] = useState<null | { msg: string; target?: PageKey; tab?: 'memory' | 'docs' }>(null);
   const [tab, setTab] = useState<'chat' | 'docs' | 'memory'>('chat');
@@ -147,8 +147,29 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   const [checking, setChecking] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [chatError, setChatError] = useState('');
+  const [modelMenu, setModelMenu] = useState(false);
+  const [models, setModels] = useState<
+    Array<{ id: string; name: string; type: string; online: boolean; active: boolean }>
+  >([]);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  // 打开小下拉时拉一次各模型的状态
+  useEffect(() => {
+    if (!modelMenu) return;
+    pFetch('/api/models/status')
+      .then((r) => r.json())
+      .then(setModels)
+      .catch(() => setModels([]));
+  }, [modelMenu]);
+
+  const switchModel = async (id: string) => {
+    setModelMenu(false);
+    const m = models.find((x) => x.id === id);
+    await updateSettings({ activeModelId: id });
+    setToast({ msg: `✓ 已切换到「${m?.name || id}」` });
+    await checkStatus();
+  };
 
   const checkStatus = async () => {
     setChecking(true);
@@ -585,16 +606,44 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
         <div className="card">
           <div className="card-head">
             <span className="card-title">本地 AI 对话</span>
-            {status &&
-              (status.online ? (
-                <span className="chip chip-mint" data-testid="model-online">
-                  已连接 · {status.model}
-                </span>
-              ) : (
-                <span className="chip chip-gray" data-testid="model-offline">
-                  模型未启动
-                </span>
-              ))}
+            {status && (
+              <span className="model-pick">
+                <button
+                  type="button"
+                  className={`chip ${status.online ? 'chip-mint' : 'chip-gray'}`}
+                  data-testid={status.online ? 'model-online' : 'model-offline'}
+                  title="点这里切换模型"
+                  onClick={() => setModelMenu(!modelMenu)}
+                >
+                  {status.online ? `● ${status.model}` : '模型未启动'} ▾
+                </button>
+                {modelMenu && (
+                  <>
+                    <span className="menu-backdrop" onClick={() => setModelMenu(false)} />
+                    <div className="model-menu" data-testid="model-menu">
+                      {models.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          className={`model-menu-item${m.active ? ' active' : ''}`}
+                          data-testid={`model-choose-${m.id}`}
+                          onClick={() => switchModel(m.id)}
+                        >
+                          <span className={`model-dot ${m.online ? 'on' : 'off'}`} />
+                          <span className="grow">{m.name}</span>
+                          {m.active && <span className="row-sub">当前</span>}
+                        </button>
+                      ))}
+                      {models.length === 0 && (
+                        <div className="row-sub" style={{ padding: 8 }}>
+                          还没有模型，去「数据与设置」里添加
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </span>
+            )}
             <div className="grow" />
             {chatHistory.length > 0 &&
               (clearAllArmed ? (

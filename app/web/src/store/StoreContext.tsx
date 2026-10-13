@@ -50,6 +50,18 @@ const DEFAULT_SETTINGS: Settings = {
   gamePlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
   waterGoal: 8,
   modelApi: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'deepseek-r1-7b' },
+  models: [
+    {
+      id: 'local-r1-7b',
+      name: '本机 · DeepSeek-R1-7B',
+      type: 'local',
+      baseUrl: 'http://127.0.0.1:8080/v1',
+      model: 'deepseek-r1-7b',
+      apiKey: '',
+      note: '免费离线 · 约 36 字/秒',
+    },
+  ],
+  activeModelId: 'local-r1-7b',
   memoryEnabled: true,
 };
 

@@ -36,11 +36,91 @@ export function defaultSettings() {
     weeklyPlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
     gamePlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
     waterGoal: 8,
-    // 本地 AI 模型服务（llama-server / 任何 OpenAI 兼容接口，跑在本机）
+    // AI 模型列表：可以加多个（本机/以后接云端），当前激活其中一个
+    models: [
+      {
+        id: 'local-r1-7b',
+        name: '本机 · DeepSeek-R1-7B',
+        type: 'local',
+        baseUrl: 'http://127.0.0.1:8080/v1',
+        model: 'deepseek-r1-7b',
+        apiKey: '',
+        note: '免费离线 · 约 36 字/秒',
+      },
+    ],
+    activeModelId: 'local-r1-7b',
+    // 兼容镜像：始终跟随"当前激活"的模型（老代码/老配置都读这里）
     modelApi: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'deepseek-r1-7b' },
     // 是否让 AI 助手在对话时带上"记忆树"的内容
     memoryEnabled: true,
   };
+}
+
+/** 校验并整理一份模型条目；合法就返回规范化对象，不合法返回 null */
+export function normalizeModelEntry(m, seen) {
+  if (!m || typeof m !== 'object') return null;
+  const baseUrl = typeof m.baseUrl === 'string' ? m.baseUrl.trim().replace(/\/$/, '') : '';
+  const model = typeof m.model === 'string' ? m.model.trim() : '';
+  if (!/^https?:\/\/.+/i.test(baseUrl) || !model) return null;
+  let id = typeof m.id === 'string' && m.id.trim() ? m.id.trim().slice(0, 64) : '';
+  if (!id) {
+    // 没有 id 的旧数据：用地址+模型名生成一个稳定的 id，保证每次加载都一样
+    id = `auto-${Buffer.from(`${baseUrl}|${model}`).toString('hex').slice(0, 12)}`;
+  }
+  let unique = id;
+  let n = 2;
+  while (seen.has(unique)) unique = `${id}-${n++}`;
+  seen.add(unique);
+  const type = m.type === 'cloud' ? 'cloud' : 'local';
+  const name =
+    typeof m.name === 'string' && m.name.trim()
+      ? m.name.trim().slice(0, 60)
+      : `${type === 'cloud' ? '云端' : '本机'} · ${model}`;
+  return {
+    id: unique,
+    name,
+    type,
+    baseUrl,
+    model,
+    apiKey: typeof m.apiKey === 'string' ? m.apiKey : '',
+    note: typeof m.note === 'string' ? m.note.slice(0, 120) : '',
+  };
+}
+
+/**
+ * 整理模型列表：
+ * - 有合法 models 就用；
+ * - 一个都没有时，用旧的 modelApi（或默认值）自动迁移成第一条（老用户无感升级）。
+ */
+export function normalizeModels(rawModels, fallbackApi) {
+  const models = [];
+  const seen = new Set();
+  if (Array.isArray(rawModels)) {
+    for (const m of rawModels) {
+      const entry = normalizeModelEntry(m, seen);
+      if (entry) models.push(entry);
+    }
+  }
+  if (!models.length) {
+    const api = fallbackApi && typeof fallbackApi === 'object' ? fallbackApi : {};
+    const migrated =
+      normalizeModelEntry(
+        { baseUrl: api.baseUrl, model: api.model, name: '本机 · DeepSeek-R1-7B', type: 'local', id: 'local-r1-7b' },
+        seen,
+      ) || null;
+    models.push(
+      migrated || {
+        id: 'local-r1-7b',
+        name: '本机 · DeepSeek-R1-7B',
+        type: 'local',
+        baseUrl: 'http://127.0.0.1:8080/v1',
+        model: 'deepseek-r1-7b',
+        apiKey: '',
+        note: '免费离线 · 约 36 字/秒',
+      },
+    );
+  }
+  return models;
 }
 
 export function emptyDb() {
@@ -88,6 +168,12 @@ function normalizeSettings(raw) {
       if (typeof raw.modelApi.baseUrl === 'string') s.modelApi.baseUrl = raw.modelApi.baseUrl.trim();
       if (typeof raw.modelApi.model === 'string') s.modelApi.model = raw.modelApi.model.trim();
     }
+    // 模型列表：校验 + 老配置自动迁移（只有 modelApi 没 models 时）
+    s.models = normalizeModels(raw.models, s.modelApi);
+    s.activeModelId = s.models.some((m) => m.id === raw.activeModelId) ? raw.activeModelId : s.models[0].id;
+    // 兼容镜像：modelApi 始终指向"当前激活"的模型
+    const activeModel = s.models.find((m) => m.id === s.activeModelId) || s.models[0];
+    s.modelApi = { baseUrl: activeModel.baseUrl, model: activeModel.model };
     if (typeof raw.memoryEnabled === 'boolean') s.memoryEnabled = raw.memoryEnabled;
   }
   return s;

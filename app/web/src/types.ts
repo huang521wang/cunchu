@@ -163,6 +163,9 @@ export interface Settings {
   waterGoal: number;
   /** 本地模型服务（OpenAI 兼容接口，只连本机） */
   modelApi?: { baseUrl: string; model: string };
+  /** 模型列表（可多个）+ 当前激活的那个 */
+  models?: ModelEntry[];
+  activeModelId?: string;
   /** 是否让 AI 助手在对话时带上记忆树的内容 */
   memoryEnabled?: boolean;
 }
@@ -223,6 +226,18 @@ export interface Doc extends Base {
   title: string;
   content: string;
   source: 'chat' | 'manual';
+}
+
+/** AI 模型条目：本机模型 /（预留）云端模型 */
+export interface ModelEntry {
+  id: string;
+  name: string;
+  type: 'local' | 'cloud';
+  baseUrl: string;
+  model: string;
+  /** 云端模型才用；只存本机 */
+  apiKey?: string;
+  note?: string;
 }
 
 export type CollectionName = keyof AllData;
