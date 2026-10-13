@@ -398,16 +398,18 @@ export function createApp(store) {
       return next();
     }
     if (req.path === '/api/health') return next();
-    if (isLocalAddress(req.socket && req.socket.remoteAddress)) return next();
+    // 走隧道/反代的请求：真正的来源在代理头里，绝不能当"本机访问"放行
+    const forwarded = `${req.get('cf-connecting-ip') || ''}`.trim() || `${req.get('x-forwarded-for') || ''}`.split(',')[0].trim();
+    const ownerKey = forwarded || String((req.socket && req.socket.remoteAddress) || '?');
+    if (!forwarded && isLocalAddress(req.socket && req.socket.remoteAddress)) return next();
     if (!pinCache.pin) return next();
-    const key = String((req.socket && req.socket.remoteAddress) || '?');
-    const rec = lanFails.get(key);
+    const rec = lanFails.get(ownerKey);
     if (rec && rec.lockedUntil > Date.now()) {
       return res.status(429).json({ error: '口令错误次数太多，等 5 分钟再试', needPin: true });
     }
     const given = req.get('x-workbench-pin') || req.query.k || '';
     if (String(given) === pinCache.pin) {
-      lanFails.delete(key);
+      lanFails.delete(ownerKey);
       return next();
     }
     const r2 = rec || { count: 0, lockedUntil: 0 };
@@ -416,7 +418,7 @@ export function createApp(store) {
       r2.lockedUntil = Date.now() + LOCK_MS;
       r2.count = 0;
     }
-    lanFails.set(key, r2);
+    lanFails.set(ownerKey, r2);
     if (lanFails.size > 500) {
       // 简单清理，防止 Map 无限长大
       const nowMs = Date.now();

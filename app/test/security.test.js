@@ -254,3 +254,52 @@ test('安全：方法与边界（未知集合、错误方法、坏请求体）',
     await t.close();
   }
 });
+
+test('安全：经隧道/反代的请求不能冒充"本机"免口令；按真实来源分别锁定', async () => {
+  const dir = tmpDir();
+  const t = await boot(dir);
+  const pin = JSON.parse(fs.readFileSync(path.join(dir, 'lan-access.json'), 'utf8')).pin;
+  try {
+    // 本机发出的、带代理头的请求（模拟隧道把外部流量送进本机）：必须口令
+    const spoof = await fetch(`${t.base}/api/all`, { headers: { 'cf-connecting-ip': '203.0.113.9' } });
+    assert.equal(spoof.status, 401);
+    const body = await spoof.json();
+    assert.equal(body.needPin, true);
+
+    // X-Forwarded-For 一样处理
+    assert.equal(
+      (await fetch(`${t.base}/api/all`, { headers: { 'x-forwarded-for': '203.0.113.9' } })).status,
+      401,
+    );
+
+    // 带对口令才放行
+    assert.equal(
+      (
+        await fetch(`${t.base}/api/all`, {
+          headers: { 'cf-connecting-ip': '203.0.113.9', 'x-workbench-pin': pin },
+        })
+      ).status,
+      200,
+    );
+
+    // 本机、无代理头：维持免口令
+    assert.equal((await fetch(`${t.base}/api/all`)).status, 200);
+
+    // 隧道流量按"真实来源"分别锁定：来源 A 连错 5 次 → A 被锁，来源 B 不受影响
+    for (let i = 0; i < 5; i++) {
+      await fetch(`${t.base}/api/all`, {
+        headers: { 'cf-connecting-ip': '198.51.100.7', 'x-workbench-pin': '000000' },
+      });
+    }
+    const locked = await fetch(`${t.base}/api/all`, {
+      headers: { 'cf-connecting-ip': '198.51.100.7', 'x-workbench-pin': pin },
+    });
+    assert.equal(locked.status, 429);
+    const other = await fetch(`${t.base}/api/all`, {
+      headers: { 'cf-connecting-ip': '203.0.113.9', 'x-workbench-pin': pin },
+    });
+    assert.equal(other.status, 200);
+  } finally {
+    await t.close();
+  }
+});
