@@ -141,7 +141,7 @@ const AUDIO_EXTS = {
 
 /** 找 whisper 引擎和模型（都装好返回路径；可用环境变量覆盖，测试也用这个） */
 export function whisperPaths() {
-  const base = process.env.WHISPER_DIR || 'E:\\DeepSeek-R1-7B\\whisper';
+  const base = process.env.WHISPER_DIR || 'D:\\DeepSeek-R1-7B\\whisper';
   const bins = [
     process.env.WHISPER_BIN,
     path.join(base, 'cuda', 'whisper-cli.exe'),
@@ -1031,7 +1031,7 @@ export function createApp(store) {
       res.end();
     } catch (e) {
       if (!res.headersSent) {
-        return res.status(502).json({ error: '连不上本地模型服务：请先双击 E 盘 DeepSeek-R1-7B 里的「启动模型.bat」' });
+        return res.status(502).json({ error: '连不上本地模型服务：请先双击 D 盘 DeepSeek-R1-7B 里的「启动模型.bat」' });
       }
       res.end();
     }

@@ -1,6 +1,6 @@
 @echo off
 title 推送工作台代码（本地 + E盘备份 + GitHub）
-cd /d "C:\Users\珑贝\Desktop\long.app"
+cd /d "D:\long.app"
 
 echo.
 echo  == 正在把最新代码推送到三处：本地仓库 / E盘备份 / GitHub ==
