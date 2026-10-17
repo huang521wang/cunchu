@@ -359,3 +359,65 @@ test('对话记录按天分组：可以只清掉某一天，其它天的还在',
     await new Promise((r) => stub.close(r));
   }
 });
+
+test('记忆机制：聊完她自动发现值得记住的话 → 确认卡 → 入树（加强不重复）', async ({ page, request }) => {
+  const stub = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (d) => (raw += d));
+    req.on('end', () => {
+      if (req.url === '/v1/models') {
+        res.setHeader('Content-Type', 'application/json');
+        return res.end(JSON.stringify({ data: [{ id: 'stub-r1' }] }));
+      }
+      if (req.url === '/v1/chat/completions') {
+        const body = JSON.parse(raw || '{}');
+        const sys = ((body.messages || []).find((m) => m.role === 'system') || {}).content || '';
+        if (sys.includes('记忆整理助手')) {
+          res.setHeader('Content-Type', 'application/json');
+          return res.end(JSON.stringify({ choices: [{ message: { content: '我下周三要答辩' } }] }));
+        }
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.write('data: {"choices":[{"delta":{"content":"好的呀"}}]}\n\n');
+        res.write('data: [DONE]\n\n');
+        return res.end();
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+  });
+  await new Promise((r) => stub.listen(0, '127.0.0.1', r));
+  const port = stub.address().port;
+  try {
+    await request.put('/api/settings', {
+      data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub-r1' } },
+    });
+    await page.goto('/');
+    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('chat-input').fill('我下周三要答辩');
+    await page.getByTestId('chat-input').press('Enter');
+    await expect(page.getByTestId('chat-answer').first()).toContainText('好的呀');
+
+    // 过几秒她发现"值得记住的" → 确认卡
+    await expect(page.getByTestId('mem-propose')).toBeVisible({ timeout: 20000 });
+    await expect(page.getByTestId('mem-propose-text')).toContainText('我下周三要答辩');
+
+    // 确认 → 入记忆树
+    await page.getByTestId('mem-propose-ok').click();
+    await expect(page.getByTestId('assistant-toast')).toContainText('已记进记忆树');
+    const memories = await (await request.get('/api/memories')).json();
+    const m = memories.find((x: any) => x.text === '我下周三要答辩');
+    expect(m).toBeTruthy();
+    expect(m.weight).toBe(1);
+    expect(m.source).toBe('discover');
+
+    // 再来一条相似的 → 只加强不新增
+    const r2 = await request.post('/api/memory/save', { data: { text: '下周三我答辩' } });
+    const saved = await r2.json();
+    expect(saved.boosted).toBe(true);
+    const memories2 = await (await request.get('/api/memories')).json();
+    expect(memories2.length).toBe(1);
+    expect(memories2[0].weight).toBe(2);
+  } finally {
+    await new Promise((r) => stub.close(r));
+  }
+});

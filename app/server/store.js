@@ -53,6 +53,11 @@ export function defaultSettings() {
     modelApi: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'deepseek-r1-7b' },
     // 是否让 AI 助手在对话时带上"记忆树"的内容
     memoryEnabled: true,
+    // 记忆机制：自动发现值得记住的话（确认后才记）+ 发现配额与去重缓存
+    autoMemory: true,
+    memorySeen: [],
+    memoryQuota: { hour: 0, count: 0 },
+    memoryPending: [],
     // 她（柳月虹）：工作台里的 AI 伙伴（人设 + 性格档案 + 心事本 + 梦记）
     persona: {
       name: '柳月虹',
@@ -253,6 +258,25 @@ function normalizeSettings(raw) {
     const activeModel = s.models.find((m) => m.id === s.activeModelId) || s.models[0];
     s.modelApi = { baseUrl: activeModel.baseUrl, model: activeModel.model };
     if (typeof raw.memoryEnabled === 'boolean') s.memoryEnabled = raw.memoryEnabled;
+    if (typeof raw.autoMemory === 'boolean') s.autoMemory = raw.autoMemory;
+    if (Array.isArray(raw.memorySeen)) {
+      s.memorySeen = raw.memorySeen.filter((x) => typeof x === 'string').slice(-20);
+    }
+    if (raw.memoryQuota && typeof raw.memoryQuota === 'object') {
+      s.memoryQuota = { hour: 0, count: 0 };
+      if (typeof raw.memoryQuota.hour === 'number') s.memoryQuota.hour = raw.memoryQuota.hour;
+      if (typeof raw.memoryQuota.count === 'number') s.memoryQuota.count = raw.memoryQuota.count;
+    }
+    if (Array.isArray(raw.memoryPending)) {
+      s.memoryPending = raw.memoryPending
+        .filter((p) => p && typeof p.text === 'string')
+        .slice(-4)
+        .map((p) => ({
+          text: String(p.text).slice(0, 80),
+          branch: typeof p.branch === 'string' ? p.branch : 'life',
+          at: typeof p.at === 'number' ? p.at : Date.now(),
+        }));
+    }
     s.persona = normalizePersona(raw.persona);
   }
   return s;

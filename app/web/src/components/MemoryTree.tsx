@@ -293,6 +293,18 @@ export default function MemoryTree() {
                   <span className={`chip ${m.source === 'chat' ? 'chip-blue' : 'chip-gray'}`}>
                     {m.source === 'chat' ? '聊天里记的' : '手动记的'}
                   </span>
+                  <span className="mem-weight" title={`强度 ${m.weight || 1}/5：被再次印证会 +1`} data-testid={`memory-weight-${m.id}`}>
+                    {'⋆'.repeat(Math.max(1, Math.min(5, Number(m.weight) || 1)))}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="强度 +1（手动加强）"
+                    data-testid={`memory-plus-${m.id}`}
+                    onClick={() => update('memories', m.id, { weight: Math.min(5, (Number(m.weight) || 1) + 1) })}
+                  >
+                    ＋
+                  </button>
                   <span className="row-sub">{fmtMD(String(m.createdAt).slice(0, 10))}</span>
                   <div className="grow" />
                   <button

@@ -472,14 +472,53 @@ function buildBriefing(data, date) {
   };
 }
 
-/** 把记忆树的内容拼成一段给模型的系统提示；钉住的优先、总字数控制在约 1200 以内 */
+/** 两条文字的相似度（0~1）：互相包含或字符重合率，用于去重与印证 */
+export function similarity(a, b) {
+  const x = String(a || '').replace(/\s+/g, '');
+  const y = String(b || '').replace(/\s+/g, '');
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  if (x.includes(y) || y.includes(x)) {
+    return Math.min(x.length, y.length) / Math.max(x.length, y.length) >= 0.45 ? 0.9 : 0.6;
+  }
+  const set = new Set(x);
+  let hit = 0;
+  for (const ch of y) if (set.has(ch)) hit++;
+  return hit / Math.max(x.length, y.length);
+}
+
+/** 按内容猜记忆该放哪根枝 */
+export function guessMemoryBranch(text) {
+  const t = String(text || '');
+  if (/喜欢|不喜欢|讨厌|最爱|偏好|爱(吃|看|听|喝)/.test(t)) return 'preference';
+  if (/工作|项目|公司|客户|同事|老板|加班|上班/.test(t)) return 'work';
+  if (/住在|年龄|生日|我是|我叫|家乡|在(读|上学|考研|考公)|学校|专业/.test(t)) return 'about';
+  if (/点子|想法|灵感|想做|打算(做|写|学)/.test(t)) return 'idea';
+  return 'life';
+}
+
+/** 记忆加强：新内容与旧记忆相似时，旧记忆强度+1并刷新时间（返回是否命中） */
+export function boostMemoryIfMatched(memories, text) {
+  let hit = false;
+  for (const m of memories) {
+    if (similarity(m.text, text) >= 0.55) {
+      m.weight = Math.min(5, (Number(m.weight) || 1) + 1);
+      m.updatedAt = now();
+      hit = true;
+    }
+  }
+  return hit;
+}
+
+/** 把记忆树的内容拼成一段给模型的系统提示；置顶→强度→最近更新，总字数控制在约 1200 以内 */
 function buildMemorySystem(memories) {
   const list = memories
     .filter((m) => m && String(m.text || '').trim())
     .sort(
       (a, b) =>
         Number(!!b.pinned) - Number(!!a.pinned) ||
-        String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
+        Number(b.weight || 1) - Number(a.weight || 1) ||
+        String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')),
     );
   const groups = new Map();
   let budget = 1200;
@@ -767,6 +806,7 @@ export function createApp(store) {
       noteChatActivity(store);
       store.save();
       maybeReflect(store);
+      maybeDiscoverMemory(store).catch(() => {});
       res.json({ content, model: api.model, name: api.name });
     } catch (e) {
       res.status(502).json({ error: `连不上模型：${e && e.message}` });
@@ -987,6 +1027,136 @@ export function createApp(store) {
     res.json({ traits: p.traits });
   });
 
+  /* ---- 记忆机制：自动发现（确认后才记）+ 加强 ---- */
+
+  function memQuotaLeft() {
+    const q = store.db.settings.memoryQuota || { hour: 0, count: 0 };
+    const h = Math.floor(Date.now() / 3600000);
+    return q.hour === h ? Math.max(0, 2 - q.count) : 2;
+  }
+
+  /** 聊天/屏幕内容里自动发现"值得记住的话"（只产生待确认提议，绝不静默写入） */
+  async function maybeDiscoverMemory(store, textSource) {
+    const s = store.db.settings;
+    if (s.autoMemory === false) return;
+    if (s.persona && s.persona.freedom === 'quiet') return;
+    if (memQuotaLeft() <= 0) return;
+    try {
+      const memories = store.db.data.memories || [];
+      // ① 自动加强：最近用户消息与旧记忆印证 → 强度+1（确定性，无需模型）
+      const recentUser = (store.db.data.chatMessages || [])
+        .slice(-6)
+        .filter((m) => m.role === 'user')
+        .map((m) => m.content)
+        .join(' ');
+      if (recentUser) {
+        for (const m of memories) {
+          if (similarity(recentUser, m.text) >= 0.55) {
+            m.weight = Math.min(5, (Number(m.weight) || 1) + 1);
+            m.updatedAt = now();
+          }
+        }
+      }
+      // ② 自动发现：模型从最近对话/屏幕文字里找新记忆
+      const recent = (store.db.data.chatMessages || [])
+        .slice(-4)
+        .map(
+          (m) =>
+            `${m.role === 'user' ? s.persona?.addressAs || '用户' : s.persona?.name || '助手'}：${String(m.content || '').slice(0, 160)}`,
+        )
+        .join('\n');
+      const src = (textSource ? `屏幕内容：${String(textSource).slice(0, 800)}\n` : '') + (recent || '');
+      if (!src.trim()) return;
+      const existing = memories.slice(0, 15).map((m) => `· ${m.text}`).join('\n');
+      const answer = await quickModelText(store, [
+        { role: 'system', content: '你是记忆整理助手。请直接输出结果，不要思考过程。' },
+        {
+          role: 'user',
+          content: `已有记忆：\n${existing || '（空）'}\n\n从下面的内容里找出"值得记住的、关于用户的新事实/偏好/决定"，最多 2 条，每条一行，直接写内容本身（不要编号、不要解释）；没有就只输出「无」。别重复已有记忆。\n---\n${src}`,
+        },
+      ], 200, 60000);
+      if (!answer) return;
+      const lines = answer
+        .split(/\n+/)
+        .map((l) => l.replace(/^[-\d.、\s]+/, '').trim())
+        .filter((l) => l && l !== '无' && l !== '没有' && !/^#/.test(l))
+        .slice(0, 2);
+      const proposals = [];
+      for (const line of lines) {
+        const text = line.slice(0, 80);
+        if ((s.memorySeen || []).includes(text)) continue;
+        if (memories.some((m) => similarity(m.text, text) >= 0.55)) continue; // 已存在的只加强不重提
+        proposals.push(text);
+      }
+      if (!proposals.length) return;
+      s.memorySeen = [...(s.memorySeen || []), ...proposals].slice(-20);
+      const h = Math.floor(Date.now() / 3600000);
+      const q = s.memoryQuota || { hour: 0, count: 0 };
+      s.memoryQuota = q.hour === h ? { hour: h, count: q.count + proposals.length } : { hour: h, count: proposals.length };
+      s.memoryPending = [
+        ...(s.memoryPending || []),
+        ...proposals.map((text) => ({ text, branch: guessMemoryBranch(text), at: Date.now() })),
+      ].slice(-4);
+      store.save();
+    } catch {
+      // 发现失败静默，不影响聊天
+    }
+  }
+
+  app.get('/api/memory/pending', (req, res) => {
+    res.json({ pending: store.db.settings.memoryPending || [], quotaLeft: memQuotaLeft() });
+  });
+
+  app.post('/api/memory/discover', async (req, res) => {
+    const b = isObject(req.body) ? req.body : {};
+    if (typeof b.text === 'string' && b.text.trim()) {
+      await maybeDiscoverMemory(store, b.text);
+      store.save();
+    }
+    res.json({ pending: store.db.settings.memoryPending || [], quotaLeft: memQuotaLeft() });
+  });
+
+  app.post('/api/memory/save', (req, res) => {
+    const b = req.body;
+    const s = store.db.settings;
+    const text = String((b && b.text) || '').trim().slice(0, 80);
+    if (!text) return res.status(400).json({ error: '内容不能为空' });
+    const memories = store.db.data.memories;
+    // 和旧记忆撞了 → 加强而不是新增
+    const boosted = boostMemoryIfMatched(memories, text);
+    let saved = null;
+    if (!boosted) {
+      const branch = ['about', 'work', 'life', 'preference', 'idea'].includes(b && b.branch)
+        ? b.branch
+        : guessMemoryBranch(text);
+      saved = {
+        id: crypto.randomUUID(),
+        seq: store.nextSeq(),
+        createdAt: now(),
+        updatedAt: now(),
+        branch,
+        text,
+        pinned: false,
+        source: (b && b.source) || 'discover',
+        weight: 1,
+      };
+      memories.push(saved);
+    }
+    s.memoryPending = (s.memoryPending || []).filter((p) => p.text !== text);
+    store.save();
+    res.json({ boosted, saved });
+  });
+
+  app.post('/api/memory/ignore', (req, res) => {
+    const b = req.body;
+    const s = store.db.settings;
+    const text = String((b && b.text) || '').trim();
+    if (text) s.memorySeen = [...(s.memorySeen || []), text].slice(-20);
+    s.memoryPending = (s.memoryPending || []).filter((p) => p.text !== text);
+    store.save();
+    res.json({ ok: true });
+  });
+
   app.get('/api/meta', (req, res) => {
     const exists = fs.existsSync(store.file);
     const stat = exists ? fs.statSync(store.file) : null;
@@ -1123,6 +1293,7 @@ export function createApp(store) {
     outMessages.unshift({ role: 'system', content: buildPersonaSystem(store.db.settings.persona) });
     noteChatActivity(store);
     store.save();
+    maybeDiscoverMemory(store).catch(() => {});
     const ctrl = new AbortController();
     res.on('close', () => ctrl.abort());
     try {

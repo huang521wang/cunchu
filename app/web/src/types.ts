@@ -51,6 +51,8 @@ export interface Memory extends Base {
   text: string;
   pinned: boolean;
   source: 'manual' | 'chat';
+  /** 强度 1~5：被再次印证会 +1，久不印证自然淡出 */
+  weight?: number;
 }
 
 export interface Idea extends Base {
@@ -170,6 +172,8 @@ export interface Settings {
   persona?: Persona;
   /** 是否让 AI 助手在对话时带上记忆树的内容 */
   memoryEnabled?: boolean;
+  /** 自动发现值得记住的话（确认后才记） */
+  autoMemory?: boolean;
 }
 
 export interface AllData {

@@ -2727,3 +2727,12 @@ body::before {
 @media (prefers-reduced-motion: reduce) {
   .persona-avatar, .p-zzz, .p-star, .p-dots i, .p-spark { animation: none; }
 }
+
+/* ---------- 记忆强度 ---------- */
+
+.mem-weight {
+  color: var(--pink-deep);
+  font-size: 11px;
+  letter-spacing: 1px;
+  cursor: default;
+}

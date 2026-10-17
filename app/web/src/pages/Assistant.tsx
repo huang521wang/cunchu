@@ -201,6 +201,50 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   const [tab, setTab] = useState<'chat' | 'docs' | 'memory'>('chat');
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [memBranch, setMemBranch] = useState<BranchKey>('about');
+  const [memProps, setMemProps] = useState<{ text: string; branch: string }[]>([]);
+  const [memPropBranch, setMemPropBranch] = useState<BranchKey>('life');
+
+  /** 聊完后过几秒查一下"她发现了什么值得记住的"（服务端异步发现） */
+  const checkMemoryPending = (delayMs = 4000) => {
+    setTimeout(() => {
+      pFetch('/api/memory/pending')
+        .then((r) => r.json())
+        .then((j) => {
+          if (j && Array.isArray(j.pending) && j.pending.length) {
+            setMemProps(j.pending);
+            setMemPropBranch((j.pending[0].branch || 'life') as BranchKey);
+          }
+        })
+        .catch(() => {});
+    }, delayMs);
+  };
+
+  const saveProposed = async () => {
+    const p = memProps[0];
+    if (!p) return;
+    const rest = memProps.slice(1);
+    setMemProps(rest);
+    if (rest[0]) setMemPropBranch((rest[0].branch || 'life') as BranchKey);
+    await pFetch('/api/memory/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: p.text, branch: memPropBranch }),
+    });
+    setToast({ msg: '✓ 已记进记忆树', tab: 'memory' });
+  };
+
+  const ignoreProposed = async () => {
+    const p = memProps[0];
+    if (!p) return;
+    const rest = memProps.slice(1);
+    setMemProps(rest);
+    if (rest[0]) setMemPropBranch((rest[0].branch || 'life') as BranchKey);
+    await pFetch('/api/memory/ignore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: p.text }),
+    });
+  };
 
   /* ---------------- 本地模型对话（记录存本机数据文件，重启不丢） ---------------- */
   const chatHistory = useMemo(
@@ -393,6 +437,9 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
       setGenerating(false);
       setStreaming(null);
       abortRef.current = null;
+      // 聊完过几秒看看她有没有"想帮你记住"的提议
+      checkMemoryPending(4000);
+      checkMemoryPending(9000);
     }
   };
 
@@ -1108,6 +1155,35 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
               {pendingImage && (
                 <div className="row-sub" style={{ marginTop: 6 }} data-testid="chat-image-preview">
                   📷 已附图片（{pendingImage.file.name}）——发送后柳月虹会说她的感觉
+                </div>
+              )}
+              {memProps.length > 0 && (
+                <div className="memory-confirm" data-testid="mem-propose">
+                  <div className="mc-head">🌳 我想帮你记住</div>
+                  <div className="mc-text" data-testid="mem-propose-text">
+                    {memProps[0].text}
+                  </div>
+                  <div className="input-row">
+                    <select
+                      className="input"
+                      style={{ maxWidth: 150 }}
+                      data-testid="mem-propose-branch"
+                      value={memPropBranch}
+                      onChange={(e) => setMemPropBranch(e.target.value as BranchKey)}
+                    >
+                      {BRANCHES.map((b) => (
+                        <option key={b.key} value={b.key}>
+                          {b.emoji} {b.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button type="button" className="btn btn-primary btn-sm" data-testid="mem-propose-ok" onClick={saveProposed}>
+                      ✓ 记下来
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" data-testid="mem-propose-cancel" onClick={ignoreProposed}>
+                      不用了
+                    </button>
+                  </div>
                 </div>
               )}
             </>

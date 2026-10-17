@@ -381,6 +381,15 @@ export default function SettingsPage() {
             />
             让助手使用记忆（对话时带上「记忆树」里的内容）
           </label>
+          <label className="radio-line" style={{ cursor: 'pointer', marginTop: 8 }}>
+            <input
+              type="checkbox"
+              data-testid="auto-memory-toggle"
+              checked={settings.autoMemory !== false}
+              onChange={(e) => updateSettings({ autoMemory: e.target.checked })}
+            />
+            自动发现值得记住的话（聊完/屏幕整理后她会提议，你确认了才记进记忆树）
+          </label>
         </div>
 
         <div className="card" data-testid="models-card">
