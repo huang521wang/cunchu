@@ -87,6 +87,7 @@ test('视觉：状态探测 / 图片描述 / 视频抽帧描述（桩视觉服�
 test('视觉：服务不在线时给友好提示', async () => {
   const dir = tmpDir();
   process.env.VISION_URL = 'http://127.0.0.1:59999/v1';
+  process.env.OLLAMA_URL = 'http://127.0.0.1:59998/v1';
   const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   try {
     const st = await (await fetch(`http://127.0.0.1:${port}/api/vision/status`)).json();
@@ -98,9 +99,54 @@ test('视觉：服务不在线时给友好提示', async () => {
     });
     assert.equal(r.status, 502);
     const j = await r.json();
-    assert.ok(j.error.includes('启动视觉模型'));
+    assert.ok(j.error.includes('视觉模型没响应'));
   } finally {
     await new Promise((r) => server.close(r));
     delete process.env.VISION_URL;
+    delete process.env.OLLAMA_URL;
+  }
+});
+
+test('视觉：llama 版离线时自动用 Ollama 兜底', async () => {
+  const dir = tmpDir();
+  const ollamaStub = http.createServer((req, res) => {
+    if (req.url === '/v1/models') {
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ models: [{ name: 'qwen2.5vl:3b' }] }));
+    }
+    if (req.url === '/v1/chat/completions') {
+      let raw = '';
+      req.on('data', (d) => (raw += d));
+      req.on('end', () => {
+        const body = JSON.parse(raw || '{}');
+        assert.equal(body.model, 'qwen2.5vl:3b', '应使用 Ollama 的模型名');
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ choices: [{ message: { content: 'OLLAMA 视角：一只橘猫' } }] }));
+      });
+      return;
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+  await new Promise((r) => ollamaStub.listen(0, '127.0.0.1', r));
+  process.env.VISION_URL = 'http://127.0.0.1:59997/v1'; // llama 版死掉
+  process.env.OLLAMA_URL = `http://127.0.0.1:${ollamaStub.address().port}/v1`;
+  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+  try {
+    const st = await (await fetch(`http://127.0.0.1:${port}/api/vision/status`)).json();
+    assert.equal(st.online, true);
+    assert.equal(st.engine, 'ollama');
+    const d = await fetch(`http://127.0.0.1:${port}/api/vision/describe`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ image: 'aGk=', mime: 'image/png' }),
+    }).then((r) => r.json());
+    assert.ok(d.description.includes('OLLAMA'));
+    assert.equal(d.engine, 'ollama');
+  } finally {
+    await new Promise((r) => server.close(r));
+    await new Promise((r) => ollamaStub.close(r));
+    delete process.env.VISION_URL;
+    delete process.env.OLLAMA_URL;
   }
 });

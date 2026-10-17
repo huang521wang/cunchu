@@ -1806,39 +1806,70 @@ export function createApp(store) {
     res.json({ ok: true });
   });
 
+  const OLLAMA_URL = () => process.env.OLLAMA_URL || 'http://127.0.0.1:11434/v1';
+
+  /** 视觉双引擎：先试 llama 版（8083），离线自动用 Ollama（qwen2.5vl:3b）兜底 */
   async function visionChat(blocks, maxTokens = 400) {
-    const r = await fetch(`${VISION_URL().replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'vision',
-        messages: [{ role: 'user', content: blocks }],
-        stream: false,
-        temperature: 0.2,
-        max_tokens: maxTokens,
-      }),
-      signal: AbortSignal.timeout(300000),
-    });
-    if (!r.ok) throw new Error(`视觉模型返回 ${r.status}`);
-    const j = await r.json();
-    const msg = j.choices && j.choices[0] && j.choices[0].message;
-    const text = (msg && String(msg.content || '').trim()) || '';
-    if (!text) throw new Error('视觉模型没输出内容');
-    return text;
+    const targets = [
+      { url: VISION_URL().replace(/\/$/, ''), model: 'vision', engine: 'llama' },
+      { url: OLLAMA_URL().replace(/\/$/, ''), model: 'qwen2.5vl:3b', engine: 'ollama' },
+    ];
+    let lastErr = null;
+    for (const t of targets) {
+      try {
+        const r = await fetch(`${t.url}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: t.model,
+            messages: [{ role: 'user', content: blocks }],
+            stream: false,
+            temperature: 0.2,
+            max_tokens: maxTokens,
+          }),
+          signal: AbortSignal.timeout(300000),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const j = await r.json();
+        const msg = j.choices && j.choices[0] && j.choices[0].message;
+        const text = (msg && String(msg.content || '').trim()) || '';
+        if (!text) throw new Error('无输出');
+        return { text, engine: t.engine };
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error('视觉模型没响应');
   }
 
   app.get('/api/vision/status', async (req, res) => {
     let online = false;
+    let engine = null;
     try {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 1500);
       const r = await fetch(`${VISION_URL().replace(/\/$/, '')}/models`, { signal: ctrl.signal });
       clearTimeout(t);
       online = r.ok;
+      if (online) engine = 'llama';
     } catch {
       online = false;
     }
-    res.json({ online, url: VISION_URL(), ffmpeg: fs.existsSync(VISION_FFMPEG()) });
+    // llama 版不在线就看 Ollama 兜底
+    let ollamaOnline = false;
+    if (!online) {
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 1500);
+        const r = await fetch(`${OLLAMA_URL().replace(/\/$/, '')}/models`, { signal: ctrl.signal });
+        clearTimeout(t);
+        ollamaOnline = r.ok;
+        if (ollamaOnline) engine = 'ollama';
+      } catch {
+        ollamaOnline = false;
+      }
+    }
+    res.json({ online: online || ollamaOnline, engine, url: VISION_URL(), ffmpeg: fs.existsSync(VISION_FFMPEG()) });
   });
 
   app.post('/api/vision/describe', async (req, res) => {
@@ -1854,10 +1885,10 @@ export function createApp(store) {
         ],
         400,
       );
-      res.json({ description: desc });
+      res.json({ description: desc.text, engine: desc.engine });
     } catch (e) {
       res.status(502).json({
-        error: `视觉模型没响应：${e.message}（先双击 D 盘 DeepSeek-R1-7B 里的「启动视觉模型.bat」）`,
+        error: `视觉模型没响应：${e.message}（视觉组件还没就绪——正在后台下载 Ollama 兜底方案，稍后再试）`,
       });
     }
   });
@@ -1900,7 +1931,7 @@ export function createApp(store) {
         text: `这是从一段视频里每隔 3 秒抽出的一帧（按时间顺序，共 ${frames.length} 帧）。请用中文描述这段视频大概在讲什么，提到关键画面。`,
       });
       const desc = await visionChat(blocks, 400);
-      res.json({ description: desc, frames: frames.length });
+      res.json({ description: desc.text, engine: desc.engine, frames: frames.length });
     } catch (e) {
       res.status(502).json({ error: `视频识别失败：${e.message}` });
     } finally {
