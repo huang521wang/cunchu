@@ -58,6 +58,8 @@ export function defaultSettings() {
     memorySeen: [],
     memoryQuota: { hour: 0, count: 0 },
     memoryPending: [],
+    // 模型协同：自动调度（日常用千问/快模型，数学逻辑自动切推理模型，离线自动降级）
+    autoRoute: true,
     // 她（柳月虹）：工作台里的 AI 伙伴（人设 + 性格档案 + 心事本 + 梦记）
     persona: {
       name: '柳月虹',
@@ -259,6 +261,7 @@ function normalizeSettings(raw) {
     s.modelApi = { baseUrl: activeModel.baseUrl, model: activeModel.model };
     if (typeof raw.memoryEnabled === 'boolean') s.memoryEnabled = raw.memoryEnabled;
     if (typeof raw.autoMemory === 'boolean') s.autoMemory = raw.autoMemory;
+    if (typeof raw.autoRoute === 'boolean') s.autoRoute = raw.autoRoute;
     if (Array.isArray(raw.memorySeen)) {
       s.memorySeen = raw.memorySeen.filter((x) => typeof x === 'string').slice(-20);
     }

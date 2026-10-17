@@ -174,6 +174,8 @@ export interface Settings {
   memoryEnabled?: boolean;
   /** 自动发现值得记住的话（确认后才记） */
   autoMemory?: boolean;
+  /** 模型协同：自动调度（日常快模型、数学逻辑推理模型、离线降级） */
+  autoRoute?: boolean;
 }
 
 export interface AllData {

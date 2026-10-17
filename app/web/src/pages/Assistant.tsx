@@ -277,6 +277,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   const [clearDay, setClearDay] = useState<string | null>(null);
   const [clearAllArmed, setClearAllArmed] = useState(false);
   const [streaming, setStreaming] = useState<null | { content: string; reasoning: string }>(null);
+  const [usedModel, setUsedModel] = useState<null | { name: string; auto: boolean }>(null);
   const [chatInput, setChatInput] = useState('');
   const [pendingImage, setPendingImage] = useState<null | { file: File; impression: string; kind: 'image' | 'video' }>(null);
   const [looking, setLooking] = useState(false);
@@ -385,6 +386,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
     if (!text || generating || !status?.online) return;
     if (customText === undefined) setChatInput('');
     setChatError('');
+    setUsedModel(null);
     // 先把"我"这条存进对话记录（关机重启也不丢）
     await create('chatMessages', { role: 'user', content: text });
     // 发送瞬间就识别"让它帮忙记录"的意图，确认卡不用等模型说完（读文件时不识别）
@@ -433,6 +435,11 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
           if (!payload || payload === '[DONE]') continue;
           try {
             const j = JSON.parse(payload);
+            // 第一条元信息：这次由哪个模型回答（自动调度）
+            if (j.meta) {
+              setUsedModel({ name: j.meta.name || j.meta.model, auto: j.meta.auto === true });
+              continue;
+            }
             const d = j.choices && j.choices[0] && j.choices[0].delta;
             if (!d) continue;
             if (d.reasoning_content) reasoning += d.reasoning_content;
@@ -836,6 +843,11 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
             <span className="card-title">本地 AI 对话</span>
             {status && (
               <span className="model-pick">
+                {usedModel?.auto && (
+                  <span className="chip chip-mint" data-testid="chat-used-model">
+                    ✨ 自动 · {usedModel.name}
+                  </span>
+                )}
                 <button
                   type="button"
                   className={`chip ${status.online ? 'chip-mint' : 'chip-gray'}`}
@@ -849,6 +861,19 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                   <>
                     <span className="menu-backdrop" onClick={() => setModelMenu(false)} />
                     <div className="model-menu" data-testid="model-menu">
+                      <button
+                        type="button"
+                        className={`model-menu-item${settings.autoRoute !== false ? ' active' : ''}`}
+                        data-testid="model-choose-auto"
+                        onClick={() => {
+                          setModelMenu(false);
+                          updateSettings({ autoRoute: true });
+                          setToast({ msg: '✓ 已开启自动调度：日常用快的，数学/逻辑自动切 R1' });
+                        }}
+                      >
+                        <span className="grow">✨ 自动（推荐）</span>
+                        {settings.autoRoute !== false && <span className="row-sub">当前</span>}
+                      </button>
                       {models.map((m) => (
                         <button
                           key={m.id}

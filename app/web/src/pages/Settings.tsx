@@ -526,6 +526,15 @@ export default function SettingsPage() {
             </button>
             <span className="row-sub">比如以后装第二个本地模型，就再开一个端口填进来</span>
           </div>
+          <label className="radio-line" style={{ cursor: 'pointer', marginTop: 10 }}>
+            <input
+              type="checkbox"
+              data-testid="auto-route-toggle"
+              checked={settings.autoRoute !== false}
+              onChange={(e) => updateSettings({ autoRoute: e.target.checked })}
+            />
+            自动调度（模型协同）：日常用千问这类快模型，数学/逻辑/代码自动切 DeepSeek-R1，目标离线自动换别的
+          </label>
         </div>
 
         <div className="card" data-testid="local-models">

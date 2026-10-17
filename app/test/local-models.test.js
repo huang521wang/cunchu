@@ -19,7 +19,10 @@ test('本地模型管理：状态包含三件套；文件不全时启动返回 4
   try {
     const st = await (await fetch(`http://127.0.0.1:${port}/api/local/status`)).json();
     const kinds = st.models.map((m) => m.kind);
-    assert.ok(kinds.includes('chat') && kinds.includes('vision') && kinds.includes('whisper'), '三件套都在');
+    assert.ok(
+      kinds.includes('chat') && kinds.includes('vision') && kinds.includes('whisper') && kinds.includes('qwen'),
+      '聊天(R1)/视觉/语音/千问 四件套都在',
+    );
 
     const chat = st.models.find((m) => m.kind === 'chat');
     const vision = st.models.find((m) => m.kind === 'vision');

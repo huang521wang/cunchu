@@ -201,6 +201,7 @@ test('切换模型后对话真的走新模型；云端模型的密钥会带上',
           },
         ],
         activeModelId: 'a',
+        autoRoute: false,
       }),
     });
 
@@ -209,7 +210,7 @@ test('切换模型后对话真的走新模型；云端模型的密钥会带上',
     await fetch(`${t.base}/api/settings`, {
       method: 'PUT',
       headers: J,
-      body: JSON.stringify({ activeModelId: 'b' }),
+      body: JSON.stringify({ activeModelId: 'b', autoRoute: false }),
     });
     assert.ok((await chatText(t.base)).includes('B模型回答'));
 
@@ -217,7 +218,7 @@ test('切换模型后对话真的走新模型；云端模型的密钥会带上',
     await fetch(`${t.base}/api/settings`, {
       method: 'PUT',
       headers: J,
-      body: JSON.stringify({ activeModelId: 'k' }),
+      body: JSON.stringify({ activeModelId: 'k', autoRoute: false }),
     });
     assert.ok((await chatText(t.base)).includes('带钥匙的回答'));
 
@@ -231,6 +232,7 @@ test('切换模型后对话真的走新模型；云端模型的密钥会带上',
           { id: 'k2', name: '没钥匙的', type: 'cloud', baseUrl: `http://127.0.0.1:${keyed.port}/v1`, model: 'keyed' },
         ],
         activeModelId: 'k2',
+        autoRoute: false,
       }),
     });
     const res = await fetch(`${t.base}/api/chat`, {

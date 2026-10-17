@@ -107,6 +107,60 @@ export function resolveActiveModel(settings) {
   };
 }
 
+/** 是不是"要动脑"的任务：数学/逻辑/代码类 → 优先推理模型（R1） */
+export function isReasoningTask(text) {
+  const t = String(text || '');
+  if (t.length > 300) return false;
+  return /深度思考|深思|数学|方程|积分|微积分|导数|概率|证明|推导|求解|算一下|计算结果|算法|复杂度|写代码|编程|代码|bug|调试|逻辑题|推理题|脑筋急转弯/.test(t);
+}
+
+/** 模型协同：自动调度。
+ *  - 推理型任务 → 优先 R1/推理模型；日常 → 优先 千问/指令模型
+ *  - 目标离线 → 自动降级到其它在线模型；都不在线 → 用当前激活（保持原报错行为）
+ *  - 在线状态有 8 秒缓存，避免每次聊天都探测 */
+const autoRouteCache = { at: 0, map: new Map() };
+export async function resolveBestModel(store, lastUserText, preferReasoning = null) {
+  const s = store.db.settings;
+  if (s.autoRoute === false) return { pick: resolveActiveModel(s), auto: false };
+  const wantReasoning = preferReasoning !== null ? preferReasoning : isReasoningTask(lastUserText);
+  const list = Array.isArray(s.models) ? s.models : [];
+  if (!list.length) return { pick: resolveActiveModel(s), auto: false };
+
+  let map = autoRouteCache.map;
+  if (Date.now() - autoRouteCache.at > 8000) {
+    map = new Map();
+    await Promise.all(
+      list.map(async (m) => {
+        map.set(m.id, await probeModel(m, 1200));
+      }),
+    );
+    autoRouteCache.at = Date.now();
+    autoRouteCache.map = map;
+  }
+  const online = list.filter((m) => map.get(m.id));
+
+  const isReasoningModel = (m) => /r1|reasoner|deepseek-r1|thinking/i.test(`${m.id} ${m.model}`);
+  const isInstructModel = (m) => /qwen|instruct|chat|glm|kimi|moonshot/i.test(`${m.id} ${m.model}`);
+
+  const pickModel = (pred) => {
+    const found = online.find(pred) || online[0] || list.find(pred) || list[0];
+    if (!found) return resolveActiveModel(s);
+    return {
+      id: found.id,
+      name: found.name || found.model,
+      type: found.type || 'local',
+      baseUrl: found.baseUrl,
+      model: found.model,
+      apiKey: found.apiKey || '',
+    };
+  };
+  return {
+    pick: pickModel(wantReasoning ? isReasoningModel : isInstructModel),
+    auto: true,
+    wanted: wantReasoning ? 'reasoning' : 'fast',
+  };
+}
+
 function modelHeaders(m) {
   return m.apiKey ? { Authorization: `Bearer ${m.apiKey}` } : {};
 }
@@ -258,7 +312,7 @@ async function modelChat(baseUrl, model, messages, maxTokens = 900, apiKey = '')
 /** 后台总结（分段要点 → 合并成完整总结，状态写回记录） */
 async function runSummarize(store, note) {
   try {
-    const api = resolveActiveModel(store.db.settings);
+    const { pick: api } = await resolveBestModel(store, '整理', false);
     const baseUrl = api.baseUrl || 'http://127.0.0.1:8080/v1';
     const model = api.model || 'deepseek-r1-7b';
     const chunks = chunkText(note.transcript || '');
@@ -361,7 +415,7 @@ function noteChatActivity(store, count = 1) {
 
 /** 和当前模型快速要一段短文（念头/反思用），20 秒超时；失败返回 null */
 async function quickModelText(store, messages, maxTokens = 100, timeoutMs = 20000) {
-  const api = resolveActiveModel(store.db.settings);
+  const { pick: api } = await resolveBestModel(store, '生成', false);
   const base = (api.baseUrl || '').replace(/\/+$/, '');
   if (!base) return null;
   try {
@@ -703,6 +757,15 @@ export function createApp(store) {
       }
       next.memoryEnabled = body.memoryEnabled;
     }
+    if ('autoMemory' in body) {
+      if (typeof body.autoMemory !== 'boolean') return res.status(400).json({ error: '自动发现开关的值不合法' });
+      next.autoMemory = body.autoMemory;
+    }
+    if ('autoRoute' in body) {
+      if (typeof body.autoRoute !== 'boolean') return res.status(400).json({ error: '自动调度开关的值不合法' });
+      next.autoRoute = body.autoRoute;
+      autoRouteCache.at = 0; // 切换调度模式，清掉路由缓存
+    }
     // 兼容镜像：modelApi 始终跟随"当前激活"的模型
     const activeNow =
       (next.models || []).find((m) => m.id === next.activeModelId) || (next.models || [])[0] || null;
@@ -733,7 +796,9 @@ export function createApp(store) {
     if (!isObject(body) || !Array.isArray(body.messages) || !body.messages.length) {
       return res.status(400).json({ error: '请求格式不对' });
     }
-    const api = resolveActiveModel(store.db.settings);
+    const lastUser = [...body.messages].reverse().find((m) => m && m.role === 'user');
+    const route = await resolveBestModel(store, lastUser ? lastUser.content : '');
+    const api = route.pick;
     const base = (api.baseUrl || '').replace(/\/+$/, '');
     if (!base) return res.status(400).json({ error: '还没有配置模型' });
     const outMessages = body.messages.slice(-12).map((m) => ({
@@ -807,7 +872,7 @@ export function createApp(store) {
       store.save();
       maybeReflect(store);
       maybeDiscoverMemory(store).catch(() => {});
-      res.json({ content, model: api.model, name: api.name });
+      res.json({ content, model: api.model, name: api.name, auto: route.auto, wanted: route.wanted });
     } catch (e) {
       res.status(502).json({ error: `连不上模型：${e && e.message}` });
     }
@@ -1276,13 +1341,15 @@ export function createApp(store) {
   });
 
   app.post('/api/chat', async (req, res) => {
-    const api = resolveActiveModel(store.db.settings);
-    const base = (api.baseUrl || '').replace(/\/+$/, '');
     const body = req.body;
-    if (!base) return res.status(400).json({ error: '还没有配置本地模型服务' });
     if (!isObject(body) || !Array.isArray(body.messages)) {
       return res.status(400).json({ error: '请求格式不对' });
     }
+    const lastUser = [...body.messages].reverse().find((m) => m && m.role === 'user');
+    const route = await resolveBestModel(store, lastUser ? lastUser.content : '');
+    const api = route.pick;
+    const base = (api.baseUrl || '').replace(/\/+$/, '');
+    if (!base) return res.status(400).json({ error: '还没有配置本地模型服务' });
     const outMessages = body.messages.slice(-20).map((m) => ({ role: m.role, content: m.content }));
     // 记忆树：开启时把记忆作为系统提示带给模型（钉住的优先，总量约 1200 字以内）
     if (store.db.settings.memoryEnabled !== false) {
@@ -1318,6 +1385,8 @@ export function createApp(store) {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Connection', 'keep-alive');
+      // 先发一条"元信息"：这次由哪个模型回答（自动调度时前端展示用）
+      res.write(`data: {"meta":{"model":"${api.model}","name":"${api.name}","auto":${route.auto ? 'true' : 'false'}}}\n\n`);
       const reader = upstream.body.getReader();
       const decoder = new TextDecoder();
       for (;;) {
@@ -1618,6 +1687,13 @@ export function createApp(store) {
         ['llama\\llama-server.exe', ['-m', 'vision\\ggml-model-q4_k_m.gguf', '--mmproj', 'vision\\mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf', '--host', '127.0.0.1', '--port', '8083', '-c', '4096', '-ngl', '0']],
       ],
     },
+    qwen: {
+      label: '💬 聊天 · 千问 7B（日常大脑）',
+      port: 8081,
+      args: () => [
+        ['llama-cuda\\llama-server.exe', ['-m', 'model\\qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf', '-a', 'qwen2.5-7b-instruct', '--host', '127.0.0.1', '--port', '8081', '-c', '4096', '-ngl', '99']],
+      ],
+    },
   };
 
   function modelNeeds(kind) {
@@ -1685,6 +1761,26 @@ export function createApp(store) {
     const def = MODEL_DEFS[kind];
     if (!def) return res.status(400).json({ error: '没有这个模型' });
     if (await probePort(def.port)) return res.json({ ok: true, already: true });
+    // 聊天模型只有一个显卡位：启动另一个前先把"自己拉起的"那个停掉；手动开的则提示
+    if (kind === 'chat' || kind === 'qwen') {
+      const otherKind = kind === 'chat' ? 'qwen' : 'chat';
+      const otherDef = MODEL_DEFS[otherKind];
+      const otherOnline = await probePort(otherDef.port);
+      if (otherOnline) {
+        const child = localChildren.get(otherKind);
+        if (child) {
+          try {
+            child.kill();
+          } catch {
+            // 已退
+          }
+          localChildren.delete(otherKind);
+          await new Promise((r) => setTimeout(r, 1500));
+        } else {
+          return res.status(409).json({ error: `${otherDef.label} 正在跑（占着显卡）——先把它的窗口关掉，再启动这个` });
+        }
+      }
+    }
     const { missing } = modelNeeds(kind);
     if (missing) return res.status(409).json({ error: `${def.label} 的文件还不全（可能还在后台下载），稍后再试` });
     const child = startLocalModel(kind);
