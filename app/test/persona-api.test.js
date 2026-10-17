@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/server.js';
@@ -116,5 +117,76 @@ test('她：wake 会把睡觉中的她叫醒', async () => {
     assert.equal(g.persona.state, 'online');
   } finally {
     await t.close();
+  }
+});
+
+test('她：自由念头/模型梦境/每日小记——模型生成真的接通（sync 模式）', async () => {
+  const dir = tmpDir();
+  const stub = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (d) => (raw += d));
+    req.on('end', () => {
+      if (req.url === '/v1/models') {
+        res.setHeader('Content-Type', 'application/json');
+        return res.end(JSON.stringify({ data: [{ id: 'stub' }] }));
+      }
+      const body = JSON.parse(raw || '{}');
+      const userMsg = (body.messages || []).filter((m) => m.role === 'user').map((m) => m.content).join(' ');
+      let content = 'STUB-念头：今天的风闻起来像橘子汽水';
+      if (userMsg.includes('做梦')) content = '梦见阳台上的花开了，花瓣排着队往外走';
+      if (userMsg.includes('小记')) content = '这些天你一直在忙方案，我记下来了。明天记得交实验报告。';
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    });
+  });
+  await new Promise((r) => stub.listen(0, '127.0.0.1', r));
+  const t = await boot(dir);
+  try {
+    await fetch(`${t.base}/api/settings`, {
+      method: 'PUT',
+      headers: J,
+      body: JSON.stringify({ modelApi: { baseUrl: `http://127.0.0.1:${stub.address().port}/v1`, model: 'stub' } }),
+    });
+    const putP = (body) => fetch(`${t.base}/api/persona`, { method: 'PUT', headers: J, body: JSON.stringify(body) });
+    const tick = (body = {}) =>
+      fetch(`${t.base}/api/persona/tick`, {
+        method: 'POST',
+        headers: J,
+        body: JSON.stringify({ activeAt: '2026-01-01T00:00:00Z', seed: 5, sync: true, ...body }),
+      }).then((r) => r.json());
+
+    // ① 自由念头：模型生成，缓存到 pendingModelThought
+    await putP({ freedom: 'active', modelOkUntil: 0, state: 'online', nextAt: Date.now() + 3600000 });
+    await tick();
+    const p1 = (await (await fetch(`${t.base}/api/persona`)).json()).persona;
+    assert.equal(p1.pendingModelThought, 'STUB-念头：今天的风闻起来像橘子汽水');
+
+    // ② 模型梦境：nap→sleep 转换时预生成；dreamAt 到期后梦用模型文本
+    await putP({ state: 'nap', nextAt: Date.now() - 1, dreamBusy: false });
+    await tick();
+    const p2 = (await (await fetch(`${t.base}/api/persona`)).json()).persona;
+    assert.ok(p2.pendingDream.includes('阳台上的花'), '入睡后应预生成模型梦境');
+    await putP({ state: 'sleep', dreamAt: Date.now() - 1, dreamCount: 0, wakeAt: Date.now() + 3600000 });
+    const d = await tick();
+    assert.ok(d.dream && d.dream.text.includes('阳台上的花'), '梦应该用模型写的内容');
+
+    // ③ 每日小记：有聊天记录时生成文档 + 心事
+    await fetch(`${t.base}/api/chatMessages`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ role: 'user', content: '今天方案改了三版' }),
+    });
+    await putP({ state: 'online', lastDigestAt: 0, nextAt: Date.now() + 3600000 });
+    await tick();
+    const docs = await (await fetch(`${t.base}/api/documents`)).json();
+    assert.equal(docs.length, 1);
+    assert.ok(docs[0].title.includes('小记'));
+    assert.ok(docs[0].content.includes('实验报告'));
+    const p3 = (await (await fetch(`${t.base}/api/persona`)).json()).persona;
+    assert.ok(p3.lastDigestAt > 0);
+    assert.ok(p3.thoughts.some((x) => x.source === 'model' && x.text.includes('写进文档')));
+  } finally {
+    await t.close();
+    await new Promise((r) => stub.close(r));
   }
 });

@@ -360,7 +360,7 @@ function noteChatActivity(store, count = 1) {
 }
 
 /** 和当前模型快速要一段短文（念头/反思用），20 秒超时；失败返回 null */
-async function quickModelText(store, messages, maxTokens = 100) {
+async function quickModelText(store, messages, maxTokens = 100, timeoutMs = 20000) {
   const api = resolveActiveModel(store.db.settings);
   const base = (api.baseUrl || '').replace(/\/+$/, '');
   if (!base) return null;
@@ -368,13 +368,14 @@ async function quickModelText(store, messages, maxTokens = 100) {
     const r = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...modelHeaders(api) },
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({ model: api.model, messages, stream: false, temperature: 0.7, max_tokens: maxTokens }),
     });
     if (!r.ok) return null;
     const j = await r.json();
     const msg = j.choices && j.choices[0] && j.choices[0].message;
     const text = (msg && String(msg.content || '').trim()) || '';
+    // content 为空 = 模型把预算全花在思考上了：直接放弃，让调用方走模板兜底
     return text || null;
   } catch {
     return null;
@@ -805,6 +806,12 @@ export function createApp(store) {
     if (typeof b.thoughtAt === 'number') p.thoughtAt = b.thoughtAt;
     if (typeof b.wakeAt === 'number') p.wakeAt = b.wakeAt;
     if (typeof b.dreamAt === 'number') p.dreamAt = b.dreamAt;
+    if (typeof b.modelOkUntil === 'number') p.modelOkUntil = b.modelOkUntil;
+    if (typeof b.lastDigestAt === 'number') p.lastDigestAt = b.lastDigestAt;
+    if (b.pendingModelThought === null) p.pendingModelThought = null;
+    if (b.pendingDream === null) p.pendingDream = null;
+    if (typeof b.modelBusy === 'boolean') p.modelBusy = b.modelBusy;
+    if (typeof b.dreamBusy === 'boolean') p.dreamBusy = b.dreamBusy;
     if (Array.isArray(b.dreams)) {
       p.dreams = b.dreams
         .filter((d) => d && typeof d.text === 'string')
@@ -821,7 +828,7 @@ export function createApp(store) {
     res.json({ persona: p });
   });
 
-  app.post('/api/persona/tick', (req, res) => {
+  app.post('/api/persona/tick', async (req, res) => {
     const b = isObject(req.body) ? req.body : {};
     const p = store.db.settings.persona;
     const nowMs = Date.now();
@@ -829,7 +836,112 @@ export function createApp(store) {
     const userActive = Number.isFinite(activeAt) && nowMs - activeAt < 90 * 1000;
     const seed = typeof b.seed === 'number' ? b.seed : (Math.random() * 2 ** 31) | 0;
     const rng = makeRng(seed);
-    const out = tickPersona(p, store.db.data, nowMs, userActive, rng, {});
+    const sync = b.sync === true; // 测试用：等待模型生成完成，便于确定性验证
+    // 生成念头/梦用小而准的人设提示：提示越短，R1 越不容易把预算全花在"思考"上
+    const miniPrompt = () => ({
+      role: 'system',
+      content: `你是「${p.name}」，${p.addressAs}的 AI 伙伴，说话自然、有性格。请直接按要求输出内容，不要思考过程。`,
+    });
+    const opts = {};
+
+    // ① 自由发挥的念头：让模型真的"想"一句（每小时最多一次；失败就回退数据/记忆模板）
+    if (p.freedom !== 'quiet' && nowMs >= (p.modelOkUntil || 0) && !p.modelBusy) {
+      p.modelBusy = true;
+      const gen = quickModelText(store, [
+        miniPrompt(),
+        {
+          role: 'user',
+          content: `请直接输出你此刻脑子里冒出来的一个念头（一两句话），不要写任何思考过程或解释：可以关于用户最近的事、今天的天气、或者一个小发现；要有你自己的性格和一点小情绪，不要客套、不要打招呼。`,
+        },
+      ], 800, 90000);
+      const apply = (text) => {
+        if (text) {
+          p.pendingModelThought = String(text).replace(/^（|^\(|）$|\)$/g, '').trim().slice(0, 100);
+          p.modelOkUntil = Date.now() + 60 * 60 * 1000;
+        }
+      };
+      if (sync) {
+        apply(await gen);
+        p.modelBusy = false;
+      } else {
+        gen.then(apply).catch(() => {}).finally(() => {
+          p.modelBusy = false;
+          try { store.save(); } catch { /* 忽略 */ }
+        });
+      }
+    }
+    opts.modelText = p.pendingModelThought;
+    opts.modelOkUntil = p.modelOkUntil;
+
+    // ② 入睡时预生成一场"她的梦"（模型写，模板兜底）
+    const prevState = p.state;
+    opts.dreamText = p.pendingDream;
+    const out = tickPersona(p, store.db.data, nowMs, userActive, rng, opts);
+    if (out.dream) p.pendingDream = null;
+    if (out.state === 'sleep' && prevState !== 'sleep' && p.freedom !== 'quiet' && !p.dreamBusy) {
+      p.dreamBusy = true;
+      const gen = quickModelText(store, [
+        miniPrompt(),
+        {
+          role: 'user',
+          content: `你刚睡着，正在做梦。请直接输出一两句梦的内容（以「梦见」开头），不要写任何思考过程或解释：可以用用户的待办、学习任务或记忆当素材，要有画面感、像真做梦那样有点跳脱。`,
+        },
+      ], 800, 90000);
+      const apply = (text) => {
+        if (text) p.pendingDream = String(text).replace(/^梦见/, '').trim().slice(0, 140);
+      };
+      if (sync) {
+        apply(await gen);
+        p.dreamBusy = false;
+      } else {
+        gen.then(apply).catch(() => {}).finally(() => {
+          p.dreamBusy = false;
+          try { store.save(); } catch { /* 忽略 */ }
+        });
+      }
+    }
+    // ③ 每日自我整理：没被打扰时，把最近的对话理成一条"小记"存进文档 + 心事本
+    if (p.freedom !== 'quiet' && !userActive && nowMs - (p.lastDigestAt || 0) > 20 * 60 * 60 * 1000) {
+      const recent = (store.db.data.chatMessages || []).slice(-10)
+        .map((m) => `${m.role === 'user' ? p.addressAs : p.name}：${String(m.content || '').slice(0, 160)}`)
+        .join('\n');
+      if (recent.trim()) {
+        const gen = (async () => {
+          const digest = await quickModelText(store, [
+            miniPrompt(),
+            {
+              role: 'user',
+              content: `请直接输出一份 3~5 句的「小记」（不要写任何思考过程或解释）：用你的口吻整理你们聊过的事、你记得的细节，以及接下来可以留意/提醒什么。要像你自己写的日记，不要列清单、不要客套。\n---\n${recent}`,
+            },
+          ], 600, 60000);
+          if (!digest) return;
+          const d = new Date();
+          const day = `${d.getMonth() + 1}月${d.getDate()}日`;
+          store.db.data.documents.push({
+            id: crypto.randomUUID(),
+            seq: store.nextSeq(),
+            createdAt: now(),
+            updatedAt: now(),
+            title: `${p.name}的小记 · ${day}`,
+            content: String(digest).trim(),
+            source: 'chat',
+          });
+          p.thoughts.push({
+            at: new Date().toISOString(),
+            text: '我把这些天我们聊的东西理了理，写进文档里啦，你可以去看看～',
+            mood: 'happy',
+            source: 'model',
+          });
+          p.thoughts = p.thoughts.slice(-50);
+          p.lastDigestAt = Date.now();
+        })();
+        if (sync) await gen;
+        else gen.catch(() => {}).finally(() => {
+          try { store.save(); } catch { /* 忽略 */ }
+        });
+      }
+    }
+
     store.save();
     res.json(out);
   });

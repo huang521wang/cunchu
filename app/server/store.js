@@ -75,6 +75,11 @@ export function defaultSettings() {
       dreamCount: 0,
       modelOkUntil: 0,
       lastReflectAt: 0,
+      pendingModelThought: null,
+      modelBusy: false,
+      dreamBusy: false,
+      pendingDream: null,
+      lastDigestAt: 0,
     },
   };
 }
@@ -123,7 +128,7 @@ export function normalizePersona(raw) {
   if (typeof raw.energy === 'number') p.energy = Math.max(0, Math.min(1, raw.energy));
   if (typeof raw.chatsSinceReflect === 'number') p.chatsSinceReflect = Math.max(0, raw.chatsSinceReflect | 0);
   // 运行时状态：随机状态机的计时器，原样保留
-  for (const k of ['state', 'nextAt', 'thoughtAt', 'thoughtCount', 'sleepStartedAt', 'wakeAt', 'dreamAt', 'dreamCount', 'modelOkUntil', 'lastReflectAt']) {
+  for (const k of ['state', 'nextAt', 'thoughtAt', 'thoughtCount', 'sleepStartedAt', 'wakeAt', 'dreamAt', 'dreamCount', 'modelOkUntil', 'lastReflectAt', 'pendingModelThought', 'modelBusy', 'dreamBusy', 'pendingDream', 'lastDigestAt']) {
     if (k in raw) p[k] = raw[k];
   }
   return p;

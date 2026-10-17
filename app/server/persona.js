@@ -66,7 +66,7 @@ export function tickPersona(p, data, nowMs, userActive, rng, opts = {}) {
   if (p.state === 'sleep') {
     // 做梦：随机时刻 + 每觉最多 3 场（约 10% 概率整觉无梦）
     if (p.dreamAt && nowMs >= p.dreamAt && p.dreamCount < 3) {
-      const dream = makeDream(p, data, rng);
+      const dream = makeDream(p, data, rng, opts);
       p.dreams.push({ at: new Date(nowMs).toISOString(), ...dream });
       p.dreams = p.dreams.slice(-20);
       p.dreamCount += 1;
@@ -213,8 +213,12 @@ const DREAM_SCENES = {
   怀旧: ['回到小时候的教室，黑板上写着「{x}」', '在旧相册里翻到一张叫「{x}」的书签', '听见很久以前喜欢的那首歌，唱的是「{x}」'],
 };
 
-export function makeDream(p, data, rng) {
+export function makeDream(p, data, rng, opts = {}) {
   const type = pick(rng, DREAM_TYPES);
+  // 有模型生成的梦就用它（服务端入睡后异步预生成）；没有才回退模板
+  if (opts.dreamText) {
+    return { type, text: `梦见${String(opts.dreamText).replace(/^梦见/, '').slice(0, 140)}` };
+  }
   const items = [];
   const good = (s) => typeof s === 'string' && s.trim().length >= 3;
   for (const arr of [data.tasks, data.studyItems, data.memories]) {
