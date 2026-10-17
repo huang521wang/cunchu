@@ -303,3 +303,57 @@ test('安全：经隧道/反代的请求不能冒充"本机"免口令；按真�
     await t.close();
   }
 });
+
+test('安全：陌生 Origin 的跨站请求被拒（防恶意网页偷偷写数据）', async () => {
+  const dir = tmpDir();
+  const t = await boot(dir);
+  try {
+    // 模拟恶意网页：带陌生 Origin 的表单式 POST 到上传接口（本机来源本会免口令）
+    const evil = await fetch(`${t.base}/api/files?name=evil.txt&mime=text/plain`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain', Origin: 'https://evil.example.com' },
+      body: '垃圾数据',
+    });
+    assert.equal(evil.status, 403);
+    const all = await (await fetch(`${t.base}/api/all`)).json();
+    assert.equal(all.data.files.length, 0, '恶意请求不应创建任何文件');
+
+    // 录音接口同样拒绝
+    const evilRec = await fetch(`${t.base}/api/recordings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/webm', Origin: 'https://evil.example.com' },
+      body: Buffer.from([1, 2, 3]),
+    });
+    assert.equal(evilRec.status, 403);
+
+    // 同源 Origin（我们的应用）放行
+    const port = new URL(t.base).port;
+    const same = await fetch(`${t.base}/api/files?name=ok.txt&mime=text/plain`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain', Origin: `http://127.0.0.1:${port}` },
+      body: '正常',
+    });
+    assert.equal(same.status, 200);
+
+    // 无 Origin（非浏览器，如 QQ 桥/curl）放行
+    const noOrigin = await fetch(`${t.base}/api/assistant-action`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ text: '备忘：测试' }),
+    });
+    assert.equal(noOrigin.status, 200);
+  } finally {
+    await t.close();
+  }
+});
+
+test('安全：Referrer-Policy 防口令经 Referer 泄漏', async () => {
+  const dir = tmpDir();
+  const t = await boot(dir);
+  try {
+    const r = await fetch(`${t.base}/api/health`);
+    assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+  } finally {
+    await t.close();
+  }
+});

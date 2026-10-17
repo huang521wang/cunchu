@@ -510,6 +510,7 @@ export function createApp(store) {
   );
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     next();
   });
 
@@ -532,6 +533,19 @@ export function createApp(store) {
       return next();
     }
     if (req.path === '/api/health') return next();
+    // 跨站防护：浏览器里的其它网站（带陌生 Origin）不能借"本机免口令"调用接口——
+    // 否则打开一个恶意网页就能偷偷往你电脑里传文件/写记录
+    const origin = req.get('origin');
+    if (origin) {
+      const o = origin.replace(/^https?:\/\//i, '');
+      const host = req.get('host') || '';
+      const ok =
+        o === host ||
+        o.startsWith('localhost') ||
+        o.startsWith('127.0.0.1') ||
+        o.endsWith('.trycloudflare.com');
+      if (!ok) return res.status(403).json({ error: '跨站请求被拒绝' });
+    }
     // 走隧道/反代的请求：真正的来源在代理头里，绝不能当"本机访问"放行
     const forwarded = `${req.get('cf-connecting-ip') || ''}`.trim() || `${req.get('x-forwarded-for') || ''}`.split(',')[0].trim();
     const ownerKey = forwarded || String((req.socket && req.socket.remoteAddress) || '?');
