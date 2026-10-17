@@ -133,3 +133,12 @@ test('提醒简报：设置页能看到"今天要干什么"的预览（给 QQ �
   await expect(preview).toContainText('交方案');
   await expect(preview).toContainText('明天截止：第三章课后习题（高等数学）');
 });
+
+test('我的模型：设置页能看到聊天/视觉/语音三件套状态', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('nav-settings').click();
+  await expect(page.getByTestId('local-models')).toBeVisible();
+  await expect(page.getByTestId('local-chat')).toContainText('聊天');
+  await expect(page.getByTestId('local-vision')).toContainText('视觉');
+  await expect(page.getByTestId('local-whisper')).toContainText('语音');
+});

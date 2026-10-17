@@ -1597,6 +1597,119 @@ export function createApp(store) {
   const VISION_URL = () => process.env.VISION_URL || 'http://127.0.0.1:8083/v1';
   const VISION_FFMPEG = () => process.env.VISION_FFMPEG || 'D:\\DeepSeek-R1-7B\\vision\\ffmpeg.exe';
 
+  /* ---- 我的模型（柳月虹的大脑）：聊天/视觉/语音三件套统一管理，自愈式拉起 ---- */
+
+  const MODEL_DIR = () => process.env.MODEL_DIR || 'D:\\DeepSeek-R1-7B';
+  const localChildren = new Map(); // kind -> child process
+
+  const MODEL_DEFS = {
+    chat: {
+      label: '💬 聊天 · DeepSeek-R1-7B',
+      port: 8080,
+      args: () => [
+        ['llama-cuda\\llama-server.exe', ['-m', 'model\\DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf', '-a', 'deepseek-r1-7b', '--host', '127.0.0.1', '--port', '8080', '-c', '4096', '-ngl', '99']],
+        ['llama\\llama-server.exe', ['-m', 'model\\DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf', '-a', 'deepseek-r1-7b', '--host', '127.0.0.1', '--port', '8080', '-c', '4096']],
+      ],
+    },
+    vision: {
+      label: '👁 视觉 · Qwen2.5-VL-3B',
+      port: 8083,
+      args: () => [
+        ['llama\\llama-server.exe', ['-m', 'vision\\ggml-model-q4_k_m.gguf', '--mmproj', 'vision\\mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf', '--host', '127.0.0.1', '--port', '8083', '-c', '4096', '-ngl', '0']],
+      ],
+    },
+  };
+
+  function modelNeeds(kind) {
+    const def = MODEL_DEFS[kind];
+    const dir = MODEL_DIR();
+    const missing = def.args().some(([, a]) => {
+      const modelArg = a.find((x, i) => a[i - 1] === '-m' || a[i - 1] === '--mmproj');
+      return modelArg && !fs.existsSync(path.join(dir, modelArg));
+    });
+    return { missing, dir };
+  }
+
+  async function probePort(port) {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 800);
+      const r = await fetch(`http://127.0.0.1:${port}/v1/models`, { signal: ctrl.signal });
+      clearTimeout(t);
+      return r.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  function startLocalModel(kind) {
+    const def = MODEL_DEFS[kind];
+    const dir = MODEL_DIR();
+    const candidates = def.args();
+    const exe = candidates.find(([rel]) => fs.existsSync(path.join(dir, rel)));
+    if (!exe) return null;
+    const [, argv] = exe;
+    const child = spawn(path.join(dir, exe[0]), argv, {
+      cwd: dir,
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+    localChildren.set(kind, child);
+    child.once('exit', () => localChildren.delete(kind));
+    return child;
+  }
+
+  app.get('/api/local/status', async (req, res) => {
+    const out = [];
+    for (const [kind, def] of Object.entries(MODEL_DEFS)) {
+      const { missing } = modelNeeds(kind);
+      const online = await probePort(def.port);
+      out.push({ kind, label: def.label, port: def.port, online, files: !missing, running: Boolean(localChildren.get(kind)) });
+    }
+    const whisper = whisperPaths();
+    out.push({
+      kind: 'whisper',
+      label: '👂 语音 · Whisper（按需调用）',
+      port: 0,
+      online: Boolean(whisper.bin && whisper.model),
+      files: Boolean(whisper.bin && whisper.model),
+      running: false,
+    });
+    res.json({ models: out });
+  });
+
+  app.post('/api/local/start', async (req, res) => {
+    const kind = String((req.body && req.body.kind) || '');
+    const def = MODEL_DEFS[kind];
+    if (!def) return res.status(400).json({ error: '没有这个模型' });
+    if (await probePort(def.port)) return res.json({ ok: true, already: true });
+    const { missing } = modelNeeds(kind);
+    if (missing) return res.status(409).json({ error: `${def.label} 的文件还不全（可能还在后台下载），稍后再试` });
+    const child = startLocalModel(kind);
+    if (!child) return res.status(409).json({ error: '找不到可用的启动程序' });
+    // 等它起来（最多 30 秒）
+    for (let i = 0; i < 15; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      if (await probePort(def.port)) return res.json({ ok: true });
+    }
+    res.json({ ok: true, warming: true });
+  });
+
+  app.post('/api/local/stop', (req, res) => {
+    const kind = String((req.body && req.body.kind) || '');
+    const child = localChildren.get(kind);
+    if (!child) return res.json({ ok: true, none: true });
+    try {
+      child.kill();
+    } catch {
+      // 已经退了
+    }
+    localChildren.delete(kind);
+    res.json({ ok: true });
+  });
+
   async function visionChat(blocks, maxTokens = 400) {
     const r = await fetch(`${VISION_URL().replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',

@@ -189,6 +189,48 @@ export default function SettingsPage() {
       .catch(() => setModelsStatus(null));
   };
 
+  interface LocalModelRow {
+    kind: string;
+    label: string;
+    port: number;
+    online: boolean;
+    files: boolean;
+    running: boolean;
+  }
+
+  const [localModels, setLocalModels] = useState<LocalModelRow[] | null>(null);
+
+  const loadLocal = () => {
+    pFetch('/api/local/status')
+      .then((r) => r.json())
+      .then((j) => setLocalModels(j.models || []))
+      .catch(() => setLocalModels(null));
+  };
+
+  const startLocal = async (kind: string) => {
+    try {
+      const r = await pFetch('/api/local/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind }),
+      });
+      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error || '启动失败');
+      setToast('✓ 已启动（稍等几秒就绪）');
+    } catch (e) {
+      setToast(`启动失败：${(e as Error).message}`);
+    }
+    loadLocal();
+  };
+
+  const stopLocal = async (kind: string) => {
+    await pFetch('/api/local/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind }),
+    });
+    loadLocal();
+  };
+
   const modelsList = settings.models ?? [];
 
   const saveModelEntry = async () => {
@@ -220,6 +262,7 @@ export default function SettingsPage() {
   useEffect(() => {
     loadBriefing();
     loadModelsStatus();
+    loadLocal();
   }, [data]);
 
   const refreshMeta = () => {
@@ -482,6 +525,56 @@ export default function SettingsPage() {
               ＋ 添加模型
             </button>
             <span className="row-sub">比如以后装第二个本地模型，就再开一个端口填进来</span>
+          </div>
+        </div>
+
+        <div className="card" data-testid="local-models">
+          <div className="card-head">
+            <span className="card-title">🧠 我的模型（柳月虹的大脑）</span>
+            <div className="grow" />
+            <button type="button" className="link-more" data-testid="local-refresh" onClick={loadLocal}>
+              刷新
+            </button>
+          </div>
+          <div className="row-sub" style={{ lineHeight: 2 }}>
+            一个她，三种感官——聊天（说话）、视觉（看图看视频）、语音（听录音）。全部本机离线；点「启动」就行，不用记端口。
+          </div>
+          <div className="list" style={{ marginTop: 8 }}>
+            {(localModels || []).map((m) => (
+              <div className="list-row" key={m.kind} data-testid={`local-${m.kind}`}>
+                <span className={`model-dot ${m.online ? 'on' : 'off'}`} />
+                <span className="text grow">
+                  {m.label}
+                  <span className="row-sub">
+                    {' '}
+                    · {m.online ? '在线' : '离线'}
+                    {m.kind === 'whisper' ? '（录音时自动调用，无需常驻）' : !m.files ? '（组件还没下载完）' : m.online ? '' : `（${m.port}）`}
+                  </span>
+                </span>
+                {m.kind !== 'whisper' &&
+                  m.files &&
+                  (m.running ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      data-testid={`local-stop-${m.kind}`}
+                      onClick={() => stopLocal(m.kind)}
+                    >
+                      停止
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-blue btn-sm"
+                      data-testid={`local-start-${m.kind}`}
+                      onClick={() => startLocal(m.kind)}
+                    >
+                      启动
+                    </button>
+                  ))}
+              </div>
+            ))}
+            {localModels === null && <div className="row-sub">状态加载中…</div>}
           </div>
         </div>
 
