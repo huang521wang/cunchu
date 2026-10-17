@@ -1592,6 +1592,119 @@ export function createApp(store) {
     return '';
   }
 
+  /* ---- 视觉：她能"看见"图片和视频（本机视觉模型 + ffmpeg 抽帧） ---- */
+
+  const VISION_URL = () => process.env.VISION_URL || 'http://127.0.0.1:8083/v1';
+  const VISION_FFMPEG = () => process.env.VISION_FFMPEG || 'D:\\DeepSeek-R1-7B\\vision\\ffmpeg.exe';
+
+  async function visionChat(blocks, maxTokens = 400) {
+    const r = await fetch(`${VISION_URL().replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'vision',
+        messages: [{ role: 'user', content: blocks }],
+        stream: false,
+        temperature: 0.2,
+        max_tokens: maxTokens,
+      }),
+      signal: AbortSignal.timeout(300000),
+    });
+    if (!r.ok) throw new Error(`视觉模型返回 ${r.status}`);
+    const j = await r.json();
+    const msg = j.choices && j.choices[0] && j.choices[0].message;
+    const text = (msg && String(msg.content || '').trim()) || '';
+    if (!text) throw new Error('视觉模型没输出内容');
+    return text;
+  }
+
+  app.get('/api/vision/status', async (req, res) => {
+    let online = false;
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 1500);
+      const r = await fetch(`${VISION_URL().replace(/\/$/, '')}/models`, { signal: ctrl.signal });
+      clearTimeout(t);
+      online = r.ok;
+    } catch {
+      online = false;
+    }
+    res.json({ online, url: VISION_URL(), ffmpeg: fs.existsSync(VISION_FFMPEG()) });
+  });
+
+  app.post('/api/vision/describe', async (req, res) => {
+    const b = req.body;
+    if (!isObject(b) || typeof b.image !== 'string' || !b.image) {
+      return res.status(400).json({ error: '缺少图片内容' });
+    }
+    try {
+      const desc = await visionChat(
+        [
+          { type: 'image_url', image_url: { url: `data:${b.mime || 'image/png'};base64,${b.image}` } },
+          { type: 'text', text: '请用中文详细描述这张图片里的内容，自然一点。' },
+        ],
+        400,
+      );
+      res.json({ description: desc });
+    } catch (e) {
+      res.status(502).json({
+        error: `视觉模型没响应：${e.message}（先双击 D 盘 DeepSeek-R1-7B 里的「启动视觉模型.bat」）`,
+      });
+    }
+  });
+
+  app.post('/api/vision/video', express.raw({ type: () => true, limit: '400mb' }), async (req, res) => {
+    const buf = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buf || !buf.length) return res.status(400).json({ error: '没有收到视频' });
+    const ff = VISION_FFMPEG();
+    if (!fs.existsSync(ff)) {
+      return res.status(409).json({ error: 'ffmpeg 还没下载好（正在后台下载中，稍后再试）' });
+    }
+    const dir = path.join(store.dataDir, '.vision-tmp');
+    fs.mkdirSync(dir, { recursive: true });
+    const id = crypto.randomUUID();
+    fs.writeFileSync(path.join(dir, `${id}.mp4`), buf);
+    try {
+      await new Promise((resolve, reject) => {
+        // 测试时 ffmpeg 可指到 .mjs 假实现（用 node 跑）；正常是 exe 直接 spawn
+        const isScript = ff.endsWith('.js') || ff.endsWith('.mjs');
+        execFile(
+          isScript ? process.execPath : ff,
+          isScript
+            ? [ff, '-y', '-i', path.join(dir, `${id}.mp4`), '-vf', 'fps=1/3,scale=768:-2', '-frames:v', '10', path.join(dir, `${id}-%02d.jpg`)]
+            : ['-y', '-i', path.join(dir, `${id}.mp4`), '-vf', 'fps=1/3,scale=768:-2', '-frames:v', '10', path.join(dir, `${id}-%02d.jpg`)],
+          { windowsHide: true, timeout: 120000 },
+          (err) => (err ? reject(err) : resolve()),
+        );
+      });
+      const frames = fs
+        .readdirSync(dir)
+        .filter((f) => f.startsWith(`${id}-`) && f.endsWith('.jpg'))
+        .sort();
+      if (!frames.length) throw new Error('没能从视频里抽出画面');
+      const blocks = frames.map((f) => ({
+        type: 'image_url',
+        image_url: { url: `data:image/jpeg;base64,${fs.readFileSync(path.join(dir, f)).toString('base64')}` },
+      }));
+      blocks.push({
+        type: 'text',
+        text: `这是从一段视频里每隔 3 秒抽出的一帧（按时间顺序，共 ${frames.length} 帧）。请用中文描述这段视频大概在讲什么，提到关键画面。`,
+      });
+      const desc = await visionChat(blocks, 400);
+      res.json({ description: desc, frames: frames.length });
+    } catch (e) {
+      res.status(502).json({ error: `视频识别失败：${e.message}` });
+    } finally {
+      for (const f of fs.readdirSync(dir)) {
+        try {
+          fs.unlinkSync(path.join(dir, f));
+        } catch {
+          // 删不掉下次清
+        }
+      }
+    }
+  });
+
   app.post('/api/screen/frame', express.raw({ type: () => true, limit: '30mb' }), (req, res) => {
     const buf = Buffer.isBuffer(req.body) ? req.body : null;
     if (!buf || !buf.length) return res.status(400).json({ error: '没有收到画面' });

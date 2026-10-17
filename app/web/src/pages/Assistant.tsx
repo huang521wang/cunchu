@@ -142,6 +142,15 @@ function impressionText(stats: {
   return `我发了一张图给你看（${stats.w}×${stats.h}）。我替你读了一下它的像素：主色调偏${stats.hue}${warm}${bright}，颜色偏${stats.vivid}。请按你的人设回应我：诚实地说你还没有真正的眼睛，再描述这张图给你的感觉。`;
 }
 
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+    fr.onerror = () => reject(new Error('读文件失败'));
+    fr.readAsDataURL(file);
+  });
+}
+
 function detectAction(text: string, day: string): PendingAction | null {  const t = text.trim();
   let m: RegExpMatchArray | null;
   if (
@@ -269,7 +278,8 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   const [clearAllArmed, setClearAllArmed] = useState(false);
   const [streaming, setStreaming] = useState<null | { content: string; reasoning: string }>(null);
   const [chatInput, setChatInput] = useState('');
-  const [pendingImage, setPendingImage] = useState<null | { file: File; impression: string }>(null);
+  const [pendingImage, setPendingImage] = useState<null | { file: File; impression: string; kind: 'image' | 'video' }>(null);
+  const [looking, setLooking] = useState(false);
   const [status, setStatus] = useState<ModelStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -320,21 +330,57 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
 
   const sendChat = async (customText?: string, skipDetect = false) => {
     let text = (customText ?? chatInput).trim();
-    // 附了图片：先存进素材柜，再把"像素印象"并进消息（她诚实回应：还没有真眼睛）
+    // 附了图/视频：先存素材柜，再让柳月虹"真的看见"（视觉模型描述）；图片没视觉时退回像素印象
     if (pendingImage && customText === undefined) {
       const img = pendingImage;
       setPendingImage(null);
+      const mime = img.file.type || (img.kind === 'video' ? 'video/mp4' : 'image/png');
       try {
-        const q = new URLSearchParams({ name: img.file.name, mime: img.file.type || 'image/png' });
+        const q = new URLSearchParams({ name: img.file.name, mime });
         await pFetch(`/api/files?${q}`, {
           method: 'POST',
-          headers: { 'Content-Type': img.file.type || 'image/png' },
+          headers: { 'Content-Type': mime },
           body: img.file,
         });
       } catch {
         // 存不进素材柜也不拦着对话
       }
-      text = text ? `${img.impression}\n\n${text}` : img.impression;
+      if (img.kind === 'video') {
+        setLooking(true);
+        try {
+          const r = await pFetch('/api/vision/video', {
+            method: 'POST',
+            headers: { 'Content-Type': mime },
+            body: img.file,
+          });
+          if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error || '视频识别失败');
+          const desc = ((await r.json()) as { description: string }).description;
+          text = text ? `我发了一段视频给你。你看到的画面是：${desc}\n\n${text}` : `我发了一段视频给你。你看到的画面是：${desc}`;
+        } catch (e) {
+          setToast({ msg: `视频识别没成功：${(e as Error).message}` });
+          return;
+        } finally {
+          setLooking(false);
+        }
+      } else {
+        let desc = '';
+        try {
+          const b64 = await fileToBase64(img.file);
+          const r = await pFetch('/api/vision/describe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image: b64, mime }),
+          });
+          if (r.ok) desc = ((await r.json()) as { description: string }).description;
+        } catch {
+          desc = '';
+        }
+        if (desc) {
+          text = text ? `我发了一张图给你看。你看到的画面是：${desc}\n\n${text}` : `我发了一张图给你看。你看到的画面是：${desc}`;
+        } else {
+          text = text ? `${img.impression}\n\n${text}` : img.impression;
+        }
+      }
     }
     if (!text || generating || !status?.online) return;
     if (customText === undefined) setChatInput('');
@@ -452,10 +498,17 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
     if (!f) return;
     try {
       const stats = await imageStats(f);
-      setPendingImage({ file: f, impression: impressionText(stats) });
+      setPendingImage({ file: f, impression: impressionText(stats), kind: 'image' });
     } catch {
       setToast({ msg: '这张图读不了，换一张试试' });
     }
+  };
+
+  const handleVideoPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    setPendingImage({ file: f, impression: '', kind: 'video' });
   };
 
   const dayLabel = (key: string) => {
@@ -1136,6 +1189,16 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                     onChange={handleImagePick}
                   />
                 </label>
+                <label className="btn" style={{ cursor: 'pointer' }} title="发一段视频给柳月虹看">
+                  🎬
+                  <input
+                    type="file"
+                    accept="video/*"
+                    style={{ display: 'none' }}
+                    data-testid="chat-video-input"
+                    onChange={handleVideoPick}
+                  />
+                </label>
                 <input
                   className="input"
                   placeholder={status?.online ? '说点什么…（回车发送）' : '先启动本地模型…'}
@@ -1165,7 +1228,13 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
               </div>
               {pendingImage && (
                 <div className="row-sub" style={{ marginTop: 6 }} data-testid="chat-image-preview">
-                  📷 已附图片（{pendingImage.file.name}）——发送后柳月虹会说她的感觉
+                  {pendingImage.kind === 'video' ? '🎬' : '📷'} 已附{pendingImage.kind === 'video' ? '视频' : '图片'}（{pendingImage.file.name}）
+                  ——发送后柳月虹会看，{pendingImage.kind === 'video' ? '视频要抽帧识别，稍慢' : '马上说她的感觉'}
+                </div>
+              )}
+              {looking && (
+                <div className="row-sub" style={{ marginTop: 6 }} data-testid="chat-looking">
+                  👁 柳月虹正在看…
                 </div>
               )}
               {memProps.length > 0 && (
