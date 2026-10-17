@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>工作台视觉升级 · 水晶玻璃设计稿</title>
+<style>
+  :root {
+    --ink: #5c4b53;
+    --ink-2: #a08e97;
+    --pink: #ff9ec4;
+    --pink-deep: #e87aa9;
+    --mint: #7edcc6;
+    --blue: #9dd3f5;
+    --rim: linear-gradient(135deg, rgba(255,158,196,.8), rgba(255,255,255,.35) 42%, rgba(166,206,247,.6));
+    --glass-bg: linear-gradient(135deg, rgba(255,255,255,.72), rgba(255,255,255,.44));
+    --glass-bg-strong: linear-gradient(135deg, rgba(255,255,255,.82), rgba(255,255,255,.55));
+    --shadow-pink: 0 24px 60px -28px rgba(255,142,190,.38);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+    color: var(--ink);
+    background:
+      radial-gradient(1200px 820px at 8% 6%, rgba(255,233,243,.95), transparent 60%),
+      radial-gradient(900px 700px at 92% 12%, rgba(232,244,255,.9), transparent 62%),
+      radial-gradient(1000px 900px at 52% 104%, rgba(230,251,244,.9), transparent 60%),
+      linear-gradient(160deg, #fff7fb, #fdf1fa 38%, #eef7ff 72%, #ecfbf5);
+    min-height: 100vh;
+    position: relative;
+    overflow-x: hidden;
+  }
+  /* 光斑 */
+  .orb { position: fixed; border-radius: 50%; filter: blur(90px); pointer-events: none; z-index: 0; }
+  .orb.a { width: 460px; height: 460px; left: -120px; top: -80px; background: rgba(255,184,214,.4); }
+  .orb.b { width: 420px; height: 420px; right: -100px; top: 140px; background: rgba(217,198,255,.36); }
+  .orb.c { width: 520px; height: 520px; left: 32%; bottom: -220px; background: rgba(189,242,227,.4); }
+  /* 极淡噪点，让玻璃有实体感 */
+  .noise {
+    position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: .035;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .shell {
+    position: relative; z-index: 2;
+    display: flex; gap: 22px;
+    padding: 22px;
+    max-width: 1400px;
+    margin: 0 auto;
+  }
+
+  /* ---------- 玻璃卡片 ---------- */
+  .glass {
+    background: var(--rim) border-box, var(--glass-bg) padding-box;
+    background-clip: border-box;
+    border: 1px solid transparent;
+    border-radius: 24px;
+    backdrop-filter: blur(22px) saturate(175%);
+    -webkit-backdrop-filter: blur(22px) saturate(175%);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.75),
+      inset 0 -1px 0 rgba(255,255,255,.20),
+      var(--shadow-pink);
+  }
+  .glass-soft {
+    background: var(--glass-bg-strong);
+    border: 1px solid rgba(255,255,255,.7);
+    border-radius: 24px;
+    backdrop-filter: blur(22px) saturate(175%);
+    -webkit-backdrop-filter: blur(22px) saturate(175%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.8), 0 18px 44px -26px rgba(255,142,190,.3);
+  }
+
+  /* ---------- 侧边栏 ---------- */
+  .sidebar {
+    width: 226px; flex: 0 0 226px;
+    padding: 18px 12px 12px;
+    display: flex; flex-direction: column; gap: 4px;
+    align-self: flex-start;
+    position: sticky; top: 22px;
+  }
+  .brand { font-size: 20px; font-weight: 700; letter-spacing: .5px; }
+  .brand-sub { font-size: 11px; color: var(--ink-2); margin: 4px 0 16px; }
+  .nav-item {
+    display: flex; align-items: center; gap: 9px;
+    padding: 9px 12px; border-radius: 999px;
+    font-size: 13.5px; color: var(--ink);
+    cursor: pointer;
+  }
+  .nav-item:hover { background: rgba(255,255,255,.5); }
+  /* 选中：水晶渐变药丸 */
+  .nav-item.active {
+    position: relative;
+    color: #fff;
+    background:
+      linear-gradient(145deg, #ffc3dd, #ff9ec4 38%, #ef93c0 68%, #e08ab8);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.65),
+      inset 0 -2px 6px rgba(180,90,130,.25),
+      0 10px 24px -10px rgba(255,132,180,.55);
+    overflow: hidden;
+  }
+  .nav-item.active::after {
+    content: ""; position: absolute; inset: 0;
+    background: radial-gradient(120px 40px at 20% 0%, rgba(255,255,255,.55), transparent 70%);
+    pointer-events: none;
+  }
+  .nav-group { font-size: 10.5px; color: var(--ink-2); padding: 12px 12px 4px; letter-spacing: 2px; }
+
+  /* ---------- 主区域 ---------- */
+  .main { flex: 1; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+  .greet { font-size: 26px; font-weight: 800; letter-spacing: .5px; display: flex; align-items: center; gap: 10px; }
+  .greet .grad-text {
+    background: linear-gradient(120deg, #e87aa9, #b18bd9 55%, #7fa8d8);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .greet .sub { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+  .row { display: flex; gap: 18px; }
+  .card { padding: 18px 20px; }
+  .card-title { font-size: 14.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .muted { color: var(--ink-2); font-size: 12px; }
+
+  /* 数据卡 */
+  .stat { font-size: 30px; font-weight: 800; letter-spacing: .5px;
+    background: linear-gradient(120deg, #e87aa9, #b18bd9 60%, #7fa8d8);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    margin: 10px 0 2px;
+  }
+  /* 进度条：渐变 + 高光 */
+  .bar { height: 8px; border-radius: 999px; background: rgba(255,255,255,.55); overflow: hidden;
+    box-shadow: inset 0 1px 3px rgba(120,80,100,.12); margin-top: 10px; }
+  .bar > i { display: block; height: 100%; width: 62%; border-radius: 999px;
+    background: linear-gradient(90deg, #ffb7d3, #ff9ec4 45%, #b9c7f2);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.7);
+    position: relative; }
+  .bar > i::after { content: ""; position: absolute; right: 3px; top: 1px; width: 5px; height: 5px;
+    border-radius: 50%; background: rgba(255,255,255,.9); }
+
+  /* 药丸/徽章 */
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 10px; border-radius: 999px; font-size: 11.5px;
+    background: rgba(255,255,255,.55);
+    border: 1px solid rgba(255,255,255,.75);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.8);
+    color: var(--ink);
+  }
+  .chip.pink { background: linear-gradient(145deg, rgba(255,195,221,.9), rgba(255,158,196,.8)); color: #fff; border-color: rgba(255,255,255,.5); }
+  .chip.mint { background: linear-gradient(145deg, rgba(220,250,242,.9), rgba(126,220,198,.55)); color: #2f8f7b; }
+  .chip.blue { background: linear-gradient(145deg, rgba(230,244,255,.95), rgba(157,211,245,.55)); color: #3f7fae; }
+
+  /* 水晶按钮 */
+  .btn {
+    border: 0; cursor: pointer; font: inherit; font-weight: 700; font-size: 13px;
+    padding: 9px 18px; border-radius: 999px;
+    background: rgba(255,255,255,.6);
+    border: 1px solid rgba(255,255,255,.8);
+    color: var(--ink);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 8px 20px -12px rgba(150,120,140,.5);
+  }
+  .btn.crystal {
+    position: relative; color: #fff; border: 1px solid rgba(255,255,255,.45);
+    background: linear-gradient(145deg, #ffc3dd, #ff9ec4 38%, #ef93c0 68%, #e08ab8);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.7),
+      inset 0 -2px 8px rgba(170,80,120,.28),
+      0 12px 26px -12px rgba(255,130,180,.6);
+    overflow: hidden;
+  }
+  .btn.crystal::after {
+    content: ""; position: absolute; inset: 0;
+    background: radial-gradient(90px 26px at 22% 0%, rgba(255,255,255,.6), transparent 72%);
+    pointer-events: none;
+  }
+  .btn:active { transform: translateY(1px); }
+
+  /* 玻璃输入框 + 聚焦渐变环 */
+  .input-wrap { flex: 1; position: relative; }
+  .input {
+    width: 100%; border: 1px solid rgba(255,255,255,.85);
+    background: rgba(255,255,255,.5);
+    box-shadow: inset 0 2px 6px rgba(93,74,86,.06), inset 0 1px 0 rgba(255,255,255,.8);
+    border-radius: 999px; padding: 10px 16px; font: inherit; font-size: 13px; color: var(--ink);
+    outline: none;
+  }
+  .input::placeholder { color: #bcaab4; }
+  .input.focus {
+    border-color: transparent;
+    background:
+      var(--rim) border-box, rgba(255,255,255,.6) padding-box;
+    box-shadow: 0 0 0 4px rgba(255,158,196,.18), inset 0 1px 0 rgba(255,255,255,.8);
+  }
+
+  /* 聊天 */
+  .chat { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .bubble { max-width: 78%; padding: 11px 15px; font-size: 13px; line-height: 1.75; border-radius: 18px; }
+  .bubble.user {
+    align-self: flex-end; color: #fff; border-bottom-right-radius: 6px;
+    background: linear-gradient(145deg, #ffb3d2, #ff9ec4 45%, #ef93c0);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 10px 22px -12px rgba(255,120,170,.55);
+    position: relative; overflow: hidden;
+  }
+  .bubble.user::after { content: ""; position: absolute; inset: 0;
+    background: radial-gradient(140px 40px at 18% 0%, rgba(255,255,255,.45), transparent 70%); }
+  .bubble.ai {
+    align-self: flex-start;
+    background: rgba(255,255,255,.55);
+    border: 1px solid rgba(255,255,255,.8);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.85), 0 10px 22px -18px rgba(120,90,110,.4);
+    border-bottom-left-radius: 6px;
+  }
+  .chat-row { display: flex; gap: 10px; align-items: center; margin-top: 2px; }
+
+  /* 快捷操作小卡 */
+  .quick { display: flex; gap: 10px; flex-wrap: wrap; }
+  .quick .q {
+    padding: 9px 14px; border-radius: 14px; font-size: 12.5px; cursor: pointer;
+    background: rgba(255,255,255,.5);
+    border: 1px solid rgba(255,255,255,.8);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.85), 0 8px 18px -16px rgba(120,90,110,.5);
+  }
+  .quick .q:hover { background: rgba(255,255,255,.68); }
+
+  /* 设计标注小徽标 */
+  .tag {
+    position: absolute; top: -9px; right: 16px;
+    font-size: 10.5px; padding: 2px 8px; border-radius: 999px;
+    background: rgba(92,75,83,.85); color: #fff; letter-spacing: .5px;
+    box-shadow: 0 6px 14px -8px rgba(0,0,0,.4);
+  }
+  .pos-rel { position: relative; }
+
+  /* ---------- 暗色示例 ---------- */
+  .dark-demo {
+    position: relative; z-index: 2; margin: 6px 22px 40px; border-radius: 24px; overflow: hidden;
+    background:
+      radial-gradient(900px 500px at 10% 0%, rgba(120,70,110,.5), transparent 60%),
+      radial-gradient(800px 500px at 90% 20%, rgba(60,90,150,.45), transparent 62%),
+      linear-gradient(160deg, #241b24, #1c2230 55%, #1b2a2a);
+    padding: 24px;
+  }
+  .dark-demo .glass {
+    background: var(--rim) border-box, linear-gradient(135deg, rgba(64,52,66,.6), rgba(40,34,46,.5)) padding-box;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 24px 60px -30px rgba(0,0,0,.6);
+  }
+  .dark-demo, .dark-demo .card-title { color: #f4ecf0; }
+  .dark-demo .muted, .dark-demo .brand-sub { color: #b6a5b0; }
+  .dark-demo .stat { background: linear-gradient(120deg, #ffb3d2, #c9a8f0 55%, #9cc7f2); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .dark-demo .chip { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.14); color: #f4ecf0; }
+  .dark-demo .input { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.14); color: #f4ecf0; }
+  .dark-demo .bubble.ai { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.14); color: #f4ecf0; }
+</style>
+</head>
+<body>
+  <div class="orb a"></div><div class="orb b"></div><div class="orb c"></div>
+  <div class="noise"></div>
+
+  <div class="shell">
+    <!-- 侧边栏 -->
+    <aside class="sidebar glass">
+      <div class="brand">我的工作台 🌸</div>
+      <div class="brand-sub">⋆｡°✩ 属于我的小天地 ✩°｡⋆</div>
+      <div class="nav-item active">🏠　首页总览</div>
+      <div class="nav-item">📋　今日计划</div>
+      <div class="nav-item">📚　学习计划</div>
+      <div class="nav-group">工 作</div>
+      <div class="nav-item">📣　自媒体</div>
+      <div class="nav-item">💻　开发工作</div>
+      <div class="nav-item">💼　咨询工作</div>
+      <div class="nav-group">生 活</div>
+      <div class="nav-item">🏋️　健身计划</div>
+      <div class="nav-item">🍚　饮食计划</div>
+      <div class="nav-item">🎮　游戏娱乐</div>
+    </aside>
+
+    <!-- 主区 -->
+    <main class="main">
+      <div class="greet">
+        <span>10月17日 周五 · <span class="grad-text">下午好</span></span>
+        <span class="sub">✨ 今天也要慢慢来呀</span>
+      </div>
+
+      <div class="row">
+        <div class="card glass pos-rel" style="flex:1.3">
+          <div class="tag">① 毛玻璃 · ② 渐变粉描边</div>
+          <div class="card-title">📋 今日待办 <span class="chip pink">2/5</span></div>
+          <div class="stat">3 件待办</div>
+          <div class="muted">最近：整理第三章笔记 · 回邮件</div>
+          <div class="bar"><i></i></div>
+        </div>
+        <div class="card glass pos-rel" style="flex:1">
+          <div class="card-title">📚 学习计划 <span class="chip mint">进行中 2</span></div>
+          <div class="stat">明天截止 1</div>
+          <div class="muted">实验报告 · 高等数学</div>
+          <div class="bar"><i style="width:34%"></i></div>
+        </div>
+        <div class="card glass pos-rel" style="flex:.9">
+          <div class="card-title">💼 本月工时</div>
+          <div class="stat">18.5h</div>
+          <div class="muted">待跟进：小林 · 方案确认</div>
+          <div class="bar"><i style="width:76%"></i></div>
+        </div>
+      </div>
+
+      <div class="card glass chat pos-rel">
+        <div class="tag">③ 水晶气泡 · ④ 玻璃输入框</div>
+        <div class="card-title" style="margin-bottom:2px">✨ 本地 AI 对话
+          <span class="chip mint">● deepseek-r1-7b</span>
+          <span class="chip">语音组件就绪</span>
+        </div>
+        <div class="bubble user">帮我把今天的待办理一下，顺便看看明天有什么作业？</div>
+        <div class="bubble ai">今天还剩 3 件：整理第三章笔记、回邮件、晚上背单词。明天截止的是「实验报告（物理）」，建议今晚先把数据整理出来。🌙</div>
+        <div class="chat-row">
+          <div class="input-wrap"><input class="input focus" value="再帮我记一下：周五交周报…" /></div>
+          <button class="btn crystal">发送</button>
+        </div>
+        <div class="quick" style="margin-top:4px">
+          <span class="q">📋 加任务</span><span class="q">📝 记备忘</span><span class="q">⚖️ 记体重</span>
+          <span class="q">🏋️ 健身打卡</span><span class="q">🍚 记饮食</span><span class="q">💡 加灵感</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 暗色示例 -->
+  <div class="dark-demo">
+    <div class="muted" style="font-size:12px; margin-bottom:12px; letter-spacing:1px">暗色模式 · 暗夜水晶（同一套材质）</div>
+    <div class="row">
+      <div class="card glass" style="flex:1">
+        <div class="card-title">📋 今日待办 <span class="chip pink">2/5</span></div>
+        <div class="stat">3 件待办</div>
+        <div class="bar"><i style="width:62%"></i></div>
+      </div>
+      <div class="card glass" style="flex:1.4">
+        <div class="bubble user" style="max-width:100%">帮我把今天的待办理一下</div>
+        <div class="bubble ai" style="max-width:100%; margin-top:10px">今天还剩 3 件……</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
