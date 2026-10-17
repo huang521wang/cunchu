@@ -5,6 +5,7 @@ import type { MealDay, PageKey } from '../types';
 import { Modal, Toast } from '../components/common';
 import MemoryTree from '../components/MemoryTree';
 import Materials from '../components/Materials';
+import PersonaCard from '../components/PersonaCard';
 import { BRANCHES } from '../lib/branches';
 import type { BranchKey } from '../lib/branches';
 import { parseStudyText } from '../lib/parseStudy';
@@ -59,8 +60,88 @@ const MEAL_SLOT_LABEL: Record<'breakfast' | 'lunch' | 'dinner' | 'snack', string
   snack: '加餐',
 };
 
-function detectAction(text: string, day: string): PendingAction | null {
-  const t = text.trim();
+/* ---- 发图给柳月虹看：本地读像素（不上传任何服务），拼一句诚实的"印象" ---- */
+
+function hueBucket(h: number): string {
+  if (h < 15 || h >= 345) return '红色系';
+  if (h < 45) return '橙色系';
+  if (h < 70) return '黄色系';
+  if (h < 160) return '绿色系';
+  if (h < 200) return '青色系';
+  if (h < 260) return '蓝色系';
+  if (h < 300) return '紫色系';
+  return '粉色系';
+}
+
+async function imageStats(file: File) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((res, rej) => {
+      img.onload = res;
+      img.onerror = () => rej(new Error('读不了这张图'));
+      img.src = url;
+    });
+    const size = 48;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('canvas 不可用');
+    ctx.drawImage(img, 0, 0, size, size);
+    const d = ctx.getImageData(0, 0, size, size).data;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    const n = d.length / 4;
+    for (let i = 0; i < d.length; i += 4) {
+      r += d[i];
+      g += d[i + 1];
+      b += d[i + 2];
+    }
+    r /= n;
+    g /= n;
+    b /= n;
+    const max = Math.max(r, g, b) / 255;
+    const min = Math.min(r, g, b) / 255;
+    const l = (max + min) / 2;
+    let s = 0;
+    let h = 0;
+    if (max !== min) {
+      const delta = max - min;
+      s = l > 0.5 ? delta / (2 - max - min) : delta / (max + min);
+      if (max === r / 255) h = 60 * (((g / 255 - b / 255) / delta) % 6);
+      else if (max === g / 255) h = 60 * ((b / 255 - r / 255) / delta + 2);
+      else h = 60 * ((r / 255 - g / 255) / delta + 4);
+      if (h < 0) h += 360;
+    }
+    return {
+      w: img.naturalWidth,
+      h: img.naturalHeight,
+      hue: s < 0.12 ? '中性色' : hueBucket(h),
+      warmth: r - b > 12 ? '暖' : b - r > 12 ? '冷' : '中性',
+      brightness: l > 0.7 ? '高' : l < 0.35 ? '低' : '中等',
+      vivid: s > 0.5 ? '鲜艳' : '柔和',
+    };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function impressionText(stats: {
+  w: number;
+  h: number;
+  hue: string;
+  warmth: string;
+  brightness: string;
+  vivid: string;
+}): string {
+  const warm = stats.warmth === '暖' ? '、暖洋洋的' : stats.warmth === '冷' ? '、清清爽爽的' : '';
+  const bright = stats.brightness === '高' ? '、亮亮的' : stats.brightness === '低' ? '、暗暗的' : '';
+  return `我发了一张图给你看（${stats.w}×${stats.h}）。我替你读了一下它的像素：主色调偏${stats.hue}${warm}${bright}，颜色偏${stats.vivid}。请按你的人设回应我：诚实地说你还没有真正的眼睛，再描述这张图给你的感觉。`;
+}
+
+function detectAction(text: string, day: string): PendingAction | null {  const t = text.trim();
   let m: RegExpMatchArray | null;
   if (
     (m = t.match(/^(?:请)?(?:帮我)?(?:加|添加|新增|新建|记)(?:一[条个])?(?:个)?任务[：:，,\s]*(.+)$/)) ||
@@ -143,6 +224,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   const [clearAllArmed, setClearAllArmed] = useState(false);
   const [streaming, setStreaming] = useState<null | { content: string; reasoning: string }>(null);
   const [chatInput, setChatInput] = useState('');
+  const [pendingImage, setPendingImage] = useState<null | { file: File; impression: string }>(null);
   const [status, setStatus] = useState<ModelStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -192,7 +274,23 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   }, [chatHistory, streaming]);
 
   const sendChat = async (customText?: string, skipDetect = false) => {
-    const text = (customText ?? chatInput).trim();
+    let text = (customText ?? chatInput).trim();
+    // 附了图片：先存进素材柜，再把"像素印象"并进消息（她诚实回应：还没有真眼睛）
+    if (pendingImage && customText === undefined) {
+      const img = pendingImage;
+      setPendingImage(null);
+      try {
+        const q = new URLSearchParams({ name: img.file.name, mime: img.file.type || 'image/png' });
+        await pFetch(`/api/files?${q}`, {
+          method: 'POST',
+          headers: { 'Content-Type': img.file.type || 'image/png' },
+          body: img.file,
+        });
+      } catch {
+        // 存不进素材柜也不拦着对话
+      }
+      text = text ? `${img.impression}\n\n${text}` : img.impression;
+    }
     if (!text || generating || !status?.online) return;
     if (customText === undefined) setChatInput('');
     setChatError('');
@@ -299,6 +397,18 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   };
 
   const stopChat = () => abortRef.current?.abort();
+
+  const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const stats = await imageStats(f);
+      setPendingImage({ file: f, impression: impressionText(stats) });
+    } catch {
+      setToast({ msg: '这张图读不了，换一张试试' });
+    }
+  };
 
   const dayLabel = (key: string) => {
     const t = today();
@@ -602,6 +712,13 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
         />
       ) : (
       <div className="stack">
+        {/* 她（柳月虹） */}
+        <PersonaCard
+          typing={generating}
+          onThoughtClick={(text) => {
+            setChatInput(text);
+          }}
+        />
         {/* 本地模型对话 */}
         <div className="card">
           <div className="card-head">
@@ -951,6 +1068,16 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                 </div>
               )}
               <div className="input-row" style={{ marginTop: 12 }}>
+                <label className="btn" style={{ cursor: 'pointer' }} title="发一张图给柳月虹看">
+                  📷
+                  <input
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    data-testid="chat-image-input"
+                    onChange={handleImagePick}
+                  />
+                </label>
                 <input
                   className="input"
                   placeholder={status?.online ? '说点什么…（回车发送）' : '先启动本地模型…'}
@@ -972,12 +1099,17 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                     className="btn btn-primary"
                     data-testid="chat-send"
                     onClick={() => sendChat()}
-                    disabled={!status?.online || !chatInput.trim()}
+                    disabled={!status?.online || (!chatInput.trim() && !pendingImage)}
                   >
                     发送
                   </button>
                 )}
               </div>
+              {pendingImage && (
+                <div className="row-sub" style={{ marginTop: 6 }} data-testid="chat-image-preview">
+                  📷 已附图片（{pendingImage.file.name}）——发送后柳月虹会说她的感觉
+                </div>
+              )}
             </>
           )}
         </div>

@@ -7,6 +7,16 @@ import crypto from 'node:crypto';
 import { exec, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store, COLLECTIONS, THEMES, normalizeModelEntry } from './store.js';
+import {
+  buildPersonaSystem,
+  tickPersona,
+  scheduleIdle,
+  makeRng,
+  wakeGreeting,
+  computeWakeLine,
+  mergeTraits,
+  reflectPrompt,
+} from './persona.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..');
@@ -258,7 +268,7 @@ async function runSummarize(store, note) {
       const r = await modelChat(baseUrl, model, [
         {
           role: 'system',
-          content: '你是课堂笔记助手。把用户给的课堂/会议录音转写整理成简洁的中文要点，保留关键概念、数字、人名，以及任何提到的作业、截止时间、待办事项。不要客套话，直接给要点列表。',
+          content: `你是${store.db.settings.persona.name}，${store.db.settings.persona.addressAs}工作台里的 AI 伙伴。把用户给的课堂/会议录音转写整理成简洁的中文要点，保留关键概念、数字、人名，以及任何提到的作业、截止时间、待办事项。不要客套话，直接给要点列表。`,
         },
         { role: 'user', content: ch },
       ], 900, api.apiKey);
@@ -271,7 +281,7 @@ async function runSummarize(store, note) {
         {
           role: 'system',
           content:
-            '你是课堂笔记助手。把用户给的分段要点合并成一份完整总结，用三个小节输出：「📌 本节要点」「🔑 重点概念」「✅ 提到的事项（作业/截止/待办）」，没有的写"无"。不要客套话。',
+            `你是${store.db.settings.persona.name}，${store.db.settings.persona.addressAs}工作台里的 AI 伙伴。把用户给的分段要点合并成一份完整总结，用三个小节输出：「📌 本节要点」「🔑 重点概念」「✅ 提到的事项（作业/截止/待办）」，没有的写"无"。不要客套话。`,
         },
         { role: 'user', content: parts.join('\n---\n') },
       ],
@@ -335,6 +345,71 @@ export function describeAction(action) {
   if (action.kind === 'meal') return `记一顿${SLOT[action.slot] || '饭'}：「${action.text}」`;
   if (action.kind === 'memory') return `记进记忆树：「${action.text}」`;
   return '';
+}
+
+/* ---- 她（柳月虹）：人设接口 + 聊天活动记录 + 性格反思 ---- */
+
+/** 记录一次聊天活动：她回到在线、能量+、反思计数+1 */
+function noteChatActivity(store, count = 1) {
+  const p = store.db.settings.persona;
+  if (!p) return;
+  p.lastActiveAt = now();
+  p.state = 'online';
+  p.energy = Math.min(1, (typeof p.energy === 'number' ? p.energy : 0.5) + 0.05);
+  p.chatsSinceReflect = (p.chatsSinceReflect || 0) + count;
+}
+
+/** 和当前模型快速要一段短文（念头/反思用），20 秒超时；失败返回 null */
+async function quickModelText(store, messages, maxTokens = 100) {
+  const api = resolveActiveModel(store.db.settings);
+  const base = (api.baseUrl || '').replace(/\/+$/, '');
+  if (!base) return null;
+  try {
+    const r = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...modelHeaders(api) },
+      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({ model: api.model, messages, stream: false, temperature: 0.7, max_tokens: maxTokens }),
+    });
+    if (!r.ok) return null;
+    const j = await r.json();
+    const msg = j.choices && j.choices[0] && j.choices[0].message;
+    const text = (msg && String(msg.content || '').trim()) || '';
+    return text || null;
+  } catch {
+    return null;
+  }
+}
+
+/** 每 6~8 轮对话反思一次性格（后台跑，不阻塞对话） */
+async function runReflect(store) {
+  const p = store.db.settings.persona;
+  if (!p) return;
+  if (Date.now() - (p.lastReflectAt || 0) < 30 * 60 * 1000) return;
+  const recent = (store.db.data.chatMessages || [])
+    .slice(-12)
+    .map((m) => `${m.role === 'user' ? `${p.addressAs || '阿珑'}` : p.name || '柳月虹'}：${String(m.content || '').slice(0, 200)}`)
+    .join('\n');
+  if (!recent.trim()) return;
+  const answer = await quickModelText(store, [{ role: 'user', content: reflectPrompt(p, recent) }], 200);
+  if (!answer) return;
+  const lines = answer
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter((l) => l && l !== '无' && l !== '没有' && !/^#/.test(l))
+    .slice(0, 2);
+  if (!lines.length) return;
+  p.traits = mergeTraits(p.traits, lines, 'reflect', now());
+  p.chatsSinceReflect = 0;
+  p.lastReflectAt = Date.now();
+  store.save();
+}
+
+/** 聊天后检查是否该反思（7 轮起） */
+function maybeReflect(store) {
+  const p = store.db.settings.persona;
+  if (!p || (p.chatsSinceReflect || 0) < 7) return;
+  runReflect(store).catch(() => {});
 }
 
 /* ---- 每日简报：本机生成一段"今天要干什么"的文字（给 QQ 机器人 / 邮箱推送用） ---- */
@@ -615,6 +690,8 @@ export function createApp(store) {
       const sys = buildMemorySystem(store.db.data.memories || []);
       if (sys) outMessages.unshift({ role: 'system', content: sys });
     }
+    // 她（柳月虹）的人设：最先注入，覆盖"我是谁/怎么说话"
+    outMessages.unshift({ role: 'system', content: buildPersonaSystem(store.db.settings.persona) });
     // 让"推理型"模型别写长篇大论：QQ 里要的是能读的短回答
     outMessages.unshift({
       role: 'system',
@@ -671,12 +748,117 @@ export function createApp(store) {
         };
         if (lastUser) push('user', lastUser.content);
         push('assistant', content);
-        store.save();
       }
+      noteChatActivity(store);
+      store.save();
+      maybeReflect(store);
       res.json({ content, model: api.model, name: api.name });
     } catch (e) {
       res.status(502).json({ error: `连不上模型：${e && e.message}` });
     }
+  });
+
+  /* ---- 她（柳月虹）的接口 ---- */
+
+  app.get('/api/persona', (req, res) => {
+    const p = store.db.settings.persona;
+    res.json({ persona: p, wakeLine: computeWakeLine(p, Date.now()) });
+  });
+
+  app.put('/api/persona', (req, res) => {
+    const b = req.body;
+    if (!isObject(b)) return res.status(400).json({ error: '请求内容必须是对象' });
+    const p = store.db.settings.persona;
+    if (typeof b.name === 'string' && b.name.trim()) p.name = b.name.trim().slice(0, 20);
+    if (typeof b.addressAs === 'string' && b.addressAs.trim()) p.addressAs = b.addressAs.trim().slice(0, 20);
+    if (['quiet', 'free', 'active'].includes(b.freedom)) p.freedom = b.freedom;
+    if (Array.isArray(b.traits)) {
+      p.traits = b.traits
+        .filter((t) => t && typeof t.text === 'string' && t.text.trim())
+        .slice(-8)
+        .map((t) => ({
+          text: String(t.text).trim().slice(0, 60),
+          weight: Math.max(1, Math.min(5, Number(t.weight) || 1)),
+          source: ['reflect', 'feedback', 'manual'].includes(t.source) ? t.source : 'manual',
+          updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : now(),
+        }));
+    }
+    if (b.clearThoughts === true) p.thoughts = [];
+    if (b.clearDreams === true) p.dreams = [];
+    // 运行时状态透传（调试/测试用；正常使用由 tick/wake 驱动）
+    if (['online', 'daze', 'nap', 'sleep'].includes(b.state)) p.state = b.state;
+    if (typeof b.nextAt === 'number') p.nextAt = b.nextAt;
+    if (typeof b.thoughtAt === 'number') p.thoughtAt = b.thoughtAt;
+    if (typeof b.wakeAt === 'number') p.wakeAt = b.wakeAt;
+    if (typeof b.dreamAt === 'number') p.dreamAt = b.dreamAt;
+    if (Array.isArray(b.dreams)) {
+      p.dreams = b.dreams
+        .filter((d) => d && typeof d.text === 'string')
+        .slice(-20)
+        .map((d) => ({ at: d.at || now(), text: String(d.text).slice(0, 160), type: ['温馨', '奇怪', '搞笑', '怀旧'].includes(d.type) ? d.type : '温馨' }));
+    }
+    if (b.reset === true) {
+      p.traits = [];
+      p.thoughts = [];
+      p.dreams = [];
+      p.chatsSinceReflect = 0;
+    }
+    store.save();
+    res.json({ persona: p });
+  });
+
+  app.post('/api/persona/tick', (req, res) => {
+    const b = isObject(req.body) ? req.body : {};
+    const p = store.db.settings.persona;
+    const nowMs = Date.now();
+    const activeAt = typeof b.activeAt === 'string' ? new Date(b.activeAt).getTime() : 0;
+    const userActive = Number.isFinite(activeAt) && nowMs - activeAt < 90 * 1000;
+    const seed = typeof b.seed === 'number' ? b.seed : (Math.random() * 2 ** 31) | 0;
+    const rng = makeRng(seed);
+    const out = tickPersona(p, store.db.data, nowMs, userActive, rng, {});
+    store.save();
+    res.json(out);
+  });
+
+  app.post('/api/persona/wake', (req, res) => {
+    const p = store.db.settings.persona;
+    const nowMs = Date.now();
+    const wasSleeping = p.state === 'sleep' || p.state === 'nap' || p.state === 'daze';
+    let greet = null;
+    if (wasSleeping) {
+      greet = p.state === 'sleep' ? wakeGreeting(p, makeRng((Math.random() * 2 ** 31) | 0)) : '（揉了揉眼睛）你回来啦～';
+    }
+    p.state = 'online';
+    p.lastActiveAt = new Date(nowMs).toISOString();
+    p.energy = Math.min(1, p.energy + 0.15);
+    p.wakeAt = null;
+    p.dreamAt = null;
+    p.nextAt = scheduleIdle(p, nowMs, makeRng((Math.random() * 2 ** 31) | 0));
+    store.save();
+    res.json({ greet });
+  });
+
+  app.post('/api/persona/reflect', async (req, res) => {
+    const p = store.db.settings.persona;
+    if (!(store.db.data.chatMessages || []).length) {
+      return res.status(409).json({ error: '还没有对话可以反思，先聊几句吧' });
+    }
+    const recent = (store.db.data.chatMessages || [])
+      .slice(-12)
+      .map((m) => `${m.role === 'user' ? p.addressAs : p.name}：${String(m.content || '').slice(0, 200)}`)
+      .join('\n');
+    const answer = await quickModelText(store, [{ role: 'user', content: reflectPrompt(p, recent) }], 200);
+    if (!answer) return res.status(502).json({ error: '模型没响应（看看模型是不是在运行）' });
+    const lines = answer
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter((l) => l && l !== '无' && l !== '没有' && !/^#/.test(l))
+      .slice(0, 2);
+    p.traits = mergeTraits(p.traits, lines, 'reflect', now());
+    p.chatsSinceReflect = 0;
+    p.lastReflectAt = Date.now();
+    store.save();
+    res.json({ traits: p.traits });
   });
 
   app.get('/api/meta', (req, res) => {
@@ -811,6 +993,10 @@ export function createApp(store) {
       const sys = buildMemorySystem(store.db.data.memories || []);
       if (sys) outMessages.unshift({ role: 'system', content: sys });
     }
+    // 她（柳月虹）的人设：最先注入
+    outMessages.unshift({ role: 'system', content: buildPersonaSystem(store.db.settings.persona) });
+    noteChatActivity(store);
+    store.save();
     const ctrl = new AbortController();
     res.on('close', () => ctrl.abort());
     try {

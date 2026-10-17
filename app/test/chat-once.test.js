@@ -69,8 +69,9 @@ test('chat-once：走当前模型返回内容；带记忆注入；record 存档�
     });
     assert.equal(r.status, 200);
     const j = await r.json();
-    // 回声内容 = 模型实际收到的 messages：应包含系统提示（记忆）和用户消息
-    assert.ok(j.content.includes('阿珑'), '应该把记忆作为系统提示注入');
+    // 回声内容 = 模型实际收到的 messages：应包含人设系统提示、记忆和用户消息
+    assert.ok(j.content.includes('柳月虹'), '应注入她的人设系统提示');
+    assert.ok(j.content.includes('我叫阿珑'), '应该把记忆作为系统提示注入');
     assert.ok(j.content.includes('我叫什么'));
     assert.equal(j.model, 'stub');
 
@@ -90,7 +91,7 @@ test('chat-once：走当前模型返回内容；带记忆注入；record 存档�
       headers: J,
       body: JSON.stringify({ messages: [{ role: 'user', content: '再度你好' }] }),
     });
-    assert.ok(!(await r2.json()).content.includes('阿珑'));
+    assert.ok(!(await r2.json()).content.includes('我叫阿珑'), '关闭记忆后不应带上记忆内容');
 
     // 模型离线 → 502 且给出原因；坏请求体 → 400
     await fetch(`${t.base}/api/settings`, {

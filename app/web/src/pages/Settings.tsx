@@ -102,6 +102,39 @@ export default function SettingsPage() {
   const [wipeText, setWipeText] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [briefing, setBriefing] = useState<string | null>(null);
+  const [pName, setPName] = useState('');
+  const [pCall, setPCall] = useState('');
+  const [pFreedom, setPFreedom] = useState<'quiet' | 'free' | 'active'>('free');
+  const [newTrait, setNewTrait] = useState('');
+  const persona = settings.persona;
+
+  useEffect(() => {
+    if (persona) {
+      setPName(persona.name || '柳月虹');
+      setPCall(persona.addressAs || '阿珑');
+      setPFreedom(persona.freedom || 'free');
+    }
+  }, [persona?.name, persona?.addressAs, persona?.freedom]);
+
+  const savePersona = async (patch: Record<string, unknown>) => {
+    await pFetch('/api/persona', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    await reload();
+  };
+
+  const reflectNow = async () => {
+    try {
+      const r = await pFetch('/api/persona/reflect', { method: 'POST' });
+      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error || '反思失败');
+      await reload();
+      setToast('✓ 她刚刚回顾了你们的对话，性格档案更新了');
+    } catch (e) {
+      setToast(`反思没成功：${(e as Error).message}`);
+    }
+  };
   const [modelsStatus, setModelsStatus] = useState<ModelStatusRow[] | null>(null);
   const [modelEdit, setModelEdit] = useState<null | { mode: 'new' | 'edit'; entry: ModelEntry }>(null);
   const [presetId, setPresetId] = useState('');
@@ -457,6 +490,157 @@ export default function SettingsPage() {
           <pre className="briefing-text" data-testid="briefing-preview">
             {briefing ?? '生成中…'}
           </pre>
+        </div>
+
+        <div className="card" data-testid="persona-settings">
+          <div className="card-head">
+            <span className="card-title">🌸 她（{persona?.name || '柳月虹'}）</span>
+            <div className="grow" />
+            <button type="button" className="btn btn-blue btn-sm" data-testid="persona-reflect" onClick={reflectNow}>
+              现在反思一次
+            </button>
+          </div>
+          <div className="row-sub" style={{ lineHeight: 2, marginBottom: 8 }}>
+            她不预设性格——每聊 6~8 轮会自己回顾一次，慢慢形成「她的性格」。你也可以手动补充一条、删掉不喜欢的，或者重新开始。
+          </div>
+          <div className="input-row">
+            <div className="field grow">
+              <label className="field-label">她的名字</label>
+              <input
+                className="input"
+                data-testid="persona-name-input"
+                value={pName}
+                onChange={(e) => setPName(e.target.value)}
+                onBlur={() => savePersona({ name: pName })}
+              />
+            </div>
+            <div className="field grow">
+              <label className="field-label">她怎么称呼你</label>
+              <input
+                className="input"
+                data-testid="persona-call-input"
+                value={pCall}
+                onChange={(e) => setPCall(e.target.value)}
+                onBlur={() => savePersona({ addressAs: pCall })}
+              />
+            </div>
+            <div className="field">
+              <label className="field-label">自由程度</label>
+              <select
+                className="input"
+                data-testid="persona-freedom"
+                value={pFreedom}
+                onChange={(e) => {
+                  const v = e.target.value as 'quiet' | 'free' | 'active';
+                  setPFreedom(v);
+                  savePersona({ freedom: v });
+                }}
+              >
+                <option value="quiet">安静（只回答）</option>
+                <option value="free">自由（会主动关心你）</option>
+                <option value="active">活泼（更爱说话）</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="field" style={{ marginTop: 10 }}>
+            <label className="field-label">性格档案（在相处中慢慢形成）</label>
+            {(persona?.traits || []).length === 0 ? (
+              <div className="row-sub" style={{ padding: '6px 0' }}>
+                还是空的——多聊几轮，或点上面的「现在反思一次」。
+              </div>
+            ) : (
+              <div className="list">
+                {(persona?.traits || []).map((t, i) => (
+                  <div className="list-row" key={i} data-testid={`persona-trait-${i}`}>
+                    <span className="text grow">{t.text}</span>
+                    <span className="chip chip-gray">强度 {t.weight}</span>
+                    <div className="hover-actions">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="删掉这条"
+                        data-testid={`persona-trait-del-${i}`}
+                        onClick={() => savePersona({ traits: persona!.traits.filter((_, j) => j !== i) })}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="input-row" style={{ marginTop: 8 }}>
+              <input
+                className="input grow"
+                placeholder="手动补充一条，比如：说话喜欢带小小的比喻"
+                data-testid="persona-trait-input"
+                value={newTrait}
+                onChange={(e) => setNewTrait(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newTrait.trim()) {
+                    savePersona({
+                      traits: [...(persona?.traits || []), { text: newTrait.trim(), weight: 1, source: 'manual' }],
+                    });
+                    setNewTrait('');
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-blue btn-sm"
+                data-testid="persona-trait-add"
+                disabled={!newTrait.trim()}
+                onClick={() => {
+                  savePersona({
+                    traits: [...(persona?.traits || []), { text: newTrait.trim(), weight: 1, source: 'manual' }],
+                  });
+                  setNewTrait('');
+                }}
+              >
+                补充
+              </button>
+            </div>
+          </div>
+
+          <div className="field" style={{ marginTop: 10 }}>
+            <label className="field-label">梦记（睡着时做的梦，最近 5 场）</label>
+            {(persona?.dreams || []).length === 0 ? (
+              <div className="row-sub" style={{ padding: '6px 0' }}>
+                还没做过梦（她睡着以后 10~50 分钟会做第一场）。
+              </div>
+            ) : (
+              <div className="list">
+                {[...(persona?.dreams || [])]
+                  .reverse()
+                  .slice(0, 5)
+                  .map((d, i) => (
+                    <div className="list-row" key={i}>
+                      <span className="text grow">💭 {d.text}</span>
+                      <span className="row-sub">{d.at.slice(0, 10)}</span>
+                    </div>
+                  ))}
+              </div>
+            )}
+            <div className="input-row" style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                data-testid="persona-dreams-clear"
+                onClick={() => savePersona({ clearDreams: true })}
+              >
+                清空梦记
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                data-testid="persona-reset"
+                onClick={() => savePersona({ reset: true })}
+              >
+                重新开始（清空性格/心事/梦）
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="card">

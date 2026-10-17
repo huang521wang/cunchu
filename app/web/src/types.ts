@@ -166,6 +166,8 @@ export interface Settings {
   /** 模型列表（可多个）+ 当前激活的那个 */
   models?: ModelEntry[];
   activeModelId?: string;
+  /** 她（柳月虹）的人设与状态 */
+  persona?: Persona;
   /** 是否让 AI 助手在对话时带上记忆树的内容 */
   memoryEnabled?: boolean;
 }
@@ -226,6 +228,43 @@ export interface Doc extends Base {
   title: string;
   content: string;
   source: 'chat' | 'manual';
+}
+
+/** 她的一条性格特点（在相处中慢慢形成） */
+export interface PersonaTrait {
+  text: string;
+  weight: number;
+  source: 'reflect' | 'feedback' | 'manual';
+  updatedAt: string;
+}
+
+/** 她的一个念头（发呆时想的，进心事本） */
+export interface PersonaThought {
+  at: string;
+  text: string;
+  mood: 'happy' | 'worry' | 'curious' | 'sleepy';
+  source: 'data' | 'memory' | 'model';
+}
+
+/** 她的一场梦 */
+export interface PersonaDream {
+  at: string;
+  text: string;
+  type: '温馨' | '奇怪' | '搞笑' | '怀旧';
+}
+
+/** 她（柳月虹）：人设 + 性格档案 + 心事本 + 梦记 */
+export interface Persona {
+  name: string;
+  addressAs: string;
+  /** quiet=安静 / free=自由 / active=活泼 */
+  freedom: 'quiet' | 'free' | 'active';
+  traits: PersonaTrait[];
+  thoughts: PersonaThought[];
+  dreams: PersonaDream[];
+  lastActiveAt: string;
+  energy: number;
+  chatsSinceReflect: number;
 }
 
 /** AI 模型条目：本机模型 /（预留）云端模型 */

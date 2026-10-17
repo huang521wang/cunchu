@@ -20,7 +20,9 @@ test('首次加载会自动创建空库，包含全部集合和默认设置', ()
     assert.ok(Array.isArray(parsed.data[c]), `集合 ${c} 应该存在且为数组`);
     assert.equal(parsed.data[c].length, 0);
   }
-  assert.deepEqual(parsed.settings, defaultSettings());
+  const expected = defaultSettings();
+  expected.persona.lastActiveAt = parsed.settings.persona.lastActiveAt; // 时间戳动态，单独对齐
+  assert.deepEqual(parsed.settings, expected);
 });
 
 test('保存后重新加载，数据完全一致（持久化）', () => {
@@ -138,7 +140,9 @@ test('reset 清空全部数据并回到默认设置', () => {
   const reloaded = new Store(dir);
   reloaded.load();
   assert.equal(reloaded.db.data.tasks.length, 0);
-  assert.deepEqual(reloaded.db.settings, defaultSettings());
+  const expected = defaultSettings();
+  expected.persona.lastActiveAt = reloaded.db.settings.persona.lastActiveAt;
+  assert.deepEqual(reloaded.db.settings, expected);
 });
 
 test('数据文件损坏时保留损坏副本并重建空库', () => {

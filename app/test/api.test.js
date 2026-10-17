@@ -303,11 +303,13 @@ test('记忆树：对话自动带上记忆（钉住优先），开关可关闭',
       source: 'chat',
     });
 
-    // 默认开启：应注入 system 提示，且钉住的排前面
+    // 默认开启：应注入"她的人设"（第一条）+ 记忆（单独一条 system），钉住的排前面
     await sendJSON(`${t.base}/api/chat`, 'POST', { messages: [{ role: 'user', content: '你好' }] });
     assert.ok(captured, '桩服务应收到请求');
-    const sys = captured.messages[0];
-    assert.equal(sys.role, 'system');
+    const sysAll = captured.messages.filter((m) => m.role === 'system');
+    assert.ok(sysAll[0].content.includes('柳月虹'), '第一条系统提示应是她的人设');
+    const sys = sysAll.find((m) => m.content.includes('【关于我】'));
+    assert.ok(sys, '应有一条带记忆的 system 提示');
     assert.ok(sys.content.includes('【关于我】叫阿珑'), '应包含关于我分支');
     assert.ok(sys.content.includes('【偏好】周末不接工作电话'), '应包含偏好分支');
     assert.ok(
@@ -315,12 +317,14 @@ test('记忆树：对话自动带上记忆（钉住优先），开关可关闭',
       '钉住的记忆应排在前面',
     );
 
-    // 关闭开关：不再注入
+    // 关闭开关：不再注入记忆；但人设还在
     const off = await sendJSON(`${t.base}/api/settings`, 'PUT', { memoryEnabled: false });
     assert.equal(off.status, 200);
     captured = null;
     await sendJSON(`${t.base}/api/chat`, 'POST', { messages: [{ role: 'user', content: '你好' }] });
-    assert.equal(captured.messages[0].role, 'user', '关闭后第一条应是用户消息');
+    const sysOff = captured.messages.filter((m) => m.role === 'system');
+    assert.equal(sysOff.length, 1, '关闭记忆后应只剩人设这一条 system');
+    assert.ok(sysOff[0].content.includes('柳月虹'));
     assert.ok(!JSON.stringify(captured.messages).includes('叫阿珑'), '关闭后不应带上记忆');
 
     // 非法开关值 → 400

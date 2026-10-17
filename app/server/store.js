@@ -53,7 +53,80 @@ export function defaultSettings() {
     modelApi: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'deepseek-r1-7b' },
     // 是否让 AI 助手在对话时带上"记忆树"的内容
     memoryEnabled: true,
+    // 她（柳月虹）：工作台里的 AI 伙伴（人设 + 性格档案 + 心事本 + 梦记）
+    persona: {
+      name: '柳月虹',
+      addressAs: '阿珑',
+      freedom: 'free',
+      traits: [],
+      thoughts: [],
+      dreams: [],
+      lastActiveAt: new Date().toISOString(),
+      energy: 0.6,
+      chatsSinceReflect: 0,
+      // 运行时状态（随机状态机用；刷新/重启后接着算）
+      state: 'online',
+      nextAt: null,
+      thoughtAt: null,
+      thoughtCount: 0,
+      sleepStartedAt: null,
+      wakeAt: null,
+      dreamAt: null,
+      dreamCount: 0,
+      modelOkUntil: 0,
+      lastReflectAt: 0,
+    },
   };
+}
+
+/** 校验并整理「她」的人设数据（限长，防脏数据） */
+export function normalizePersona(raw) {
+  const base = defaultSettings().persona;
+  if (!raw || typeof raw !== 'object') return { ...base };
+  const p = { ...base };
+  if (typeof raw.name === 'string' && raw.name.trim()) p.name = raw.name.trim().slice(0, 20);
+  if (typeof raw.addressAs === 'string' && raw.addressAs.trim()) p.addressAs = raw.addressAs.trim().slice(0, 20);
+  if (['quiet', 'free', 'active'].includes(raw.freedom)) p.freedom = raw.freedom;
+  if (Array.isArray(raw.traits)) {
+    p.traits = raw.traits
+      .filter((t) => t && typeof t.text === 'string' && t.text.trim())
+      .slice(-8)
+      .map((t) => ({
+        text: String(t.text).trim().slice(0, 60),
+        weight: Math.max(1, Math.min(5, Number(t.weight) || 1)),
+        source: ['reflect', 'feedback', 'manual'].includes(t.source) ? t.source : 'reflect',
+        updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : new Date().toISOString(),
+      }));
+  }
+  if (Array.isArray(raw.thoughts)) {
+    p.thoughts = raw.thoughts
+      .filter((t) => t && typeof t.text === 'string' && t.text.trim())
+      .slice(-50)
+      .map((t) => ({
+        at: typeof t.at === 'string' ? t.at : new Date().toISOString(),
+        text: String(t.text).trim().slice(0, 120),
+        mood: ['happy', 'worry', 'curious', 'sleepy'].includes(t.mood) ? t.mood : 'curious',
+        source: ['data', 'memory', 'model'].includes(t.source) ? t.source : 'data',
+      }));
+  }
+  if (Array.isArray(raw.dreams)) {
+    p.dreams = raw.dreams
+      .filter((d) => d && typeof d.text === 'string' && d.text.trim())
+      .slice(-20)
+      .map((d) => ({
+        at: typeof d.at === 'string' ? d.at : new Date().toISOString(),
+        text: String(d.text).trim().slice(0, 160),
+        type: ['温馨', '奇怪', '搞笑', '怀旧'].includes(d.type) ? d.type : '温馨',
+      }));
+  }
+  if (typeof raw.lastActiveAt === 'string' && raw.lastActiveAt) p.lastActiveAt = raw.lastActiveAt;
+  if (typeof raw.energy === 'number') p.energy = Math.max(0, Math.min(1, raw.energy));
+  if (typeof raw.chatsSinceReflect === 'number') p.chatsSinceReflect = Math.max(0, raw.chatsSinceReflect | 0);
+  // 运行时状态：随机状态机的计时器，原样保留
+  for (const k of ['state', 'nextAt', 'thoughtAt', 'thoughtCount', 'sleepStartedAt', 'wakeAt', 'dreamAt', 'dreamCount', 'modelOkUntil', 'lastReflectAt']) {
+    if (k in raw) p[k] = raw[k];
+  }
+  return p;
 }
 
 /** 校验并整理一份模型条目；合法就返回规范化对象，不合法返回 null */
@@ -175,6 +248,7 @@ function normalizeSettings(raw) {
     const activeModel = s.models.find((m) => m.id === s.activeModelId) || s.models[0];
     s.modelApi = { baseUrl: activeModel.baseUrl, model: activeModel.model };
     if (typeof raw.memoryEnabled === 'boolean') s.memoryEnabled = raw.memoryEnabled;
+    s.persona = normalizePersona(raw.persona);
   }
   return s;
 }

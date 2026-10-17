@@ -404,6 +404,14 @@ export async function run() {
       const key = `${e.kind}:${e.target}`;
       try {
         const data = await loadWorkbench(cfg);
+        // 她（柳月虹）：如果刚才睡着过、做过梦，先带一句"刚醒"
+        let wakeLine = null;
+        try {
+          const pr = await fetch(`${cfg.workbench.replace(/\/$/, '')}/api/persona`).then((r) => r.json());
+          wakeLine = pr && pr.wakeLine ? pr.wakeLine : null;
+        } catch {
+          wakeLine = null;
+        }
 
         // 1) 正在等"确认 / 取消"？
         const pending = pendingActions.get(key);
@@ -428,7 +436,7 @@ export async function run() {
         const cmd = commandAnswer(clean, data);
         if (cmd) {
           msgSeq += 1;
-          await sendReply(cfg, e, clip(cmd), msgSeq);
+          await sendReply(cfg, e, clip(wakeLine ? `${wakeLine}\n\n${cmd}` : cmd), msgSeq);
           return;
         }
 
@@ -449,7 +457,12 @@ export async function run() {
         remember(chatHist, key, 'user', clean);
         remember(chatHist, key, 'assistant', answer);
         msgSeq += 1;
-        await sendReply(cfg, e, clip(answer || '（模型这次没说话，再问一次试试）'), msgSeq);
+        await sendReply(
+          cfg,
+          e,
+          clip((wakeLine ? `${wakeLine}\n\n` : '') + (answer || '（模型这次没说话，再问一次试试）')),
+          msgSeq,
+        );
       } catch (err) {
         const m = String((err && err.message) || err);
         console.error('[机器人] 处理消息出错：', m);

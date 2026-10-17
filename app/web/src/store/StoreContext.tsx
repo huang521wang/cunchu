@@ -62,6 +62,17 @@ const DEFAULT_SETTINGS: Settings = {
     },
   ],
   activeModelId: 'local-r1-7b',
+  persona: {
+    name: '柳月虹',
+    addressAs: '阿珑',
+    freedom: 'free',
+    traits: [],
+    thoughts: [],
+    dreams: [],
+    lastActiveAt: new Date().toISOString(),
+    energy: 0.6,
+    chatsSinceReflect: 0,
+  },
   memoryEnabled: true,
 };
 
