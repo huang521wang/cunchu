@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { exec, spawn } from 'node:child_process';
+import { exec, spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store, COLLECTIONS, THEMES, normalizeModelEntry } from './store.js';
 import {
@@ -1533,6 +1533,152 @@ export function createApp(store) {
   if (store?.dataDir) {
     app.use('/recordings', express.static(path.join(store.dataDir, 'recordings')));
   }
+
+  /* ---- 屏幕获取：会话帧暂存 + 结束后统一 OCR 整理 ---- */
+
+  const OCR_SCRIPT = path.join(APP_ROOT, 'tools', 'win-ocr.ps1');
+  const SCREEN_DIR = () => path.join(store.dataDir, '.screen-tmp', 'session');
+
+  /** 识别一张图（本机 Windows OCR）；SCREEN_OCR_CMD 可注入假 OCR 供测试 */
+  function runOcr(imageAbs) {
+    const fake = process.env.SCREEN_OCR_CMD;
+    if (fake) {
+      return new Promise((resolve, reject) => {
+        execFile(process.execPath, [fake, imageAbs], { windowsHide: true, timeout: 60000, maxBuffer: 1 << 20 }, (err, stdout) => {
+          if (err) reject(err);
+          else resolve(String(stdout));
+        });
+      });
+    }
+    return new Promise((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', OCR_SCRIPT, '-Path', imageAbs],
+        { windowsHide: true, timeout: 60000, maxBuffer: 1 << 20 },
+        (err, stdout, stderr) => {
+          if (err) reject(new Error(String(stderr || err.message).slice(0, 300)));
+          else resolve(String(stdout));
+        },
+      );
+    });
+  }
+
+  /** 从文字里挖日期（明天/周X/下周X/2026-10-20/10月20日/10-20）——与服务端周几工具一致 */
+  function extractDueDate(text, ref) {
+    const t = String(text || '');
+    let m;
+    if ((m = t.match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?/))) {
+      const p = (n) => String(n).padStart(2, '0');
+      return `${m[1]}-${p(Number(m[2]))}-${p(Number(m[3]))}`;
+    }
+    if ((m = t.match(/(\d{1,2})[-/.月](\d{1,2})日?(?![题页])/))) {
+      const mo = Number(m[1]);
+      const d = Number(m[2]);
+      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+        const p = (n) => String(n).padStart(2, '0');
+        return `${ref.slice(0, 4)}-${p(mo)}-${p(d)}`;
+      }
+    }
+    const off = { 今天: 0, 明天: 1, 明日: 1, 后天: 2, 大后天: 3 };
+    for (const [k, v] of Object.entries(off)) {
+      if (t.includes(k)) return addDaysLocal(ref, v);
+    }
+    if ((m = t.match(/(下)?(?:周|星期|礼拜)([一二三四五六日天])/))) {
+      const W = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0 };
+      let delta = ((W[m[2]] - new Date(`${ref}T00:00:00`).getDay()) + 7) % 7;
+      if (m[1]) delta += 7;
+      return addDaysLocal(ref, delta);
+    }
+    return '';
+  }
+
+  app.post('/api/screen/frame', express.raw({ type: () => true, limit: '30mb' }), (req, res) => {
+    const buf = Buffer.isBuffer(req.body) ? req.body : null;
+    if (!buf || !buf.length) return res.status(400).json({ error: '没有收到画面' });
+    const dir = SCREEN_DIR();
+    fs.mkdirSync(dir, { recursive: true });
+    const n = fs.readdirSync(dir).filter((f) => f.endsWith('.png')).length;
+    if (n >= 600) return res.status(429).json({ error: '这场记录太长了，先结束整理再开始新的' });
+    fs.writeFileSync(path.join(dir, `frame-${Date.now()}-${n}.png`), buf);
+    res.json({ ok: true, frames: n + 1 });
+  });
+
+  app.post('/api/screen/finish', async (req, res) => {
+    const dir = SCREEN_DIR();
+    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.png')) : [];
+    if (!files.length) return res.json({ items: [], summary: '这次没有记录到画面' });
+    const texts = [];
+    const seen = new Set();
+    for (const f of files) {
+      try {
+        const raw = await runOcr(path.join(dir, f));
+        const clean = raw
+          .split(/\r?\n/)
+          .map((l) =>
+            l
+              .replace(/([\u4e00-\u9fa5])\s+(?=[\u4e00-\u9fa5])/g, '$1')
+              .replace(/\s+/g, ' ')
+              .trim(),
+          )
+          .filter(Boolean)
+          .join('\n');
+        if (clean && !seen.has(clean)) {
+          seen.add(clean);
+          texts.push(clean);
+        }
+      } catch {
+        // 单帧识别失败跳过
+      }
+    }
+    // 整理完立刻清掉临时帧（隐私：不留图）
+    for (const f of files) {
+      try {
+        fs.unlinkSync(path.join(dir, f));
+      } catch {
+        // 删不掉下次再清
+      }
+    }
+    if (!texts.length) return res.json({ items: [], summary: '画面里没认出文字（换清晰一点的页面试试）' });
+    const combined = texts.join('\n').slice(0, 2500);
+    const answer = await quickModelText(
+      store,
+      [
+        { role: 'system', content: '你是整理助手。请直接输出结果，不要思考过程、不要解释。' },
+        {
+          role: 'user',
+          content:
+            '把下面的屏幕文字整理成可行动的事项。规则：\n' +
+            '- 每行一条，格式「类型|内容」，类型只能是：任务、备忘、学习、记忆\n' +
+            '- 任务=要去做的事；学习=课程/作业/考试；备忘=要记下的零散信息（邮箱、号码、地址）；记忆=关于用户的长期信息\n' +
+            '- 内容只从屏幕文字里提取，不要编造、不要加自己的话；日期照抄原文（如"明天""下周一""10-20"）\n' +
+            '- 最多 8 条；一条都没有就只输出「无」\n' +
+            '示例：\n' +
+            '学习|第三章课后习题 截止 下周一\n' +
+            '备忘|老师邮箱 math@school.edu.cn\n' +
+            '任务|周三前交实验报告\n' +
+            '---\n' +
+            combined,
+        },
+      ],
+      500,
+      90000,
+    );
+    const items = [];
+    if (answer) {
+      for (const line of answer.split(/\n+/)) {
+        const m = line.match(/^(任务|备忘|学习|记忆)[|｜:：]\s*(.+)$/);
+        if (!m) continue;
+        const kind = m[1] === '任务' ? 'task' : m[1] === '备忘' ? 'memo' : m[1] === '学习' ? 'study' : 'memory';
+        const text = m[2].trim().slice(0, 80);
+        if (!text) continue;
+        let date = '';
+        if (kind === 'task' || kind === 'study') date = extractDueDate(text, todayLocal());
+        items.push({ kind, text, date });
+        if (items.length >= 8) break;
+      }
+    }
+    res.json({ items, summary: combined.slice(0, 600) });
+  });
 
   // 设计概念稿（本地演示页面）：从工作台里一键打开，不联网
   if (fs.existsSync(CONCEPT_DIR)) {

@@ -2736,3 +2736,55 @@ body::before {
   letter-spacing: 1px;
   cursor: default;
 }
+
+/* ---------- 屏幕助手 ---------- */
+
+.screen-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.screen-switch input {
+  width: 34px;
+  height: 20px;
+  appearance: none;
+  background: var(--line);
+  border-radius: 999px;
+  position: relative;
+  cursor: pointer;
+  transition: background 0.2s ease;
+  outline: none;
+}
+
+.screen-switch input::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: left 0.2s ease;
+}
+
+.screen-switch input:checked {
+  background: var(--crystal);
+}
+
+.screen-switch input:checked::after {
+  left: 16px;
+}
+
+.screen-result {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}

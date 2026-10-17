@@ -6,6 +6,7 @@ import { Modal, Toast } from '../components/common';
 import MemoryTree from '../components/MemoryTree';
 import Materials from '../components/Materials';
 import PersonaCard from '../components/PersonaCard';
+import ScreenTab from '../components/ScreenTab';
 import { BRANCHES } from '../lib/branches';
 import type { BranchKey } from '../lib/branches';
 import { parseStudyText } from '../lib/parseStudy';
@@ -198,7 +199,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   const { data, settings, create, update, remove, updateSettings } = useStore();
   const [current, setCurrent] = useState<ActionKey | null>(null);
   const [toast, setToast] = useState<null | { msg: string; target?: PageKey; tab?: 'memory' | 'docs' }>(null);
-  const [tab, setTab] = useState<'chat' | 'docs' | 'memory'>('chat');
+  const [tab, setTab] = useState<'chat' | 'docs' | 'memory' | 'screen'>('chat');
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [memBranch, setMemBranch] = useState<BranchKey>('about');
   const [memProps, setMemProps] = useState<{ text: string; branch: string }[]>([]);
@@ -742,11 +743,21 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
           >
             🌳 记忆树
           </button>
+          <button
+            type="button"
+            className={`tab${tab === 'screen' ? ' active' : ''}`}
+            data-testid="assistant-tab-screen"
+            onClick={() => setTab('screen')}
+          >
+            🖥 屏幕助手
+          </button>
         </div>
       </div>
 
       {tab === 'memory' ? (
         <MemoryTree />
+      ) : tab === 'screen' ? (
+        <ScreenTab />
       ) : tab === 'docs' ? (
         <Materials
           onReadText={(name, text) => {
