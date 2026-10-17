@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -422,6 +423,16 @@ function buildMemorySystem(memories) {
 export function createApp(store) {
   const app = express();
   app.use(express.json({ limit: '50mb' }));
+  // gzip 压缩：页面/JSON 传输体积小一半以上（外网更明显）；跳过 SSE 流式对话和音视频
+  app.use(
+    compression({
+      filter: (req, res) => {
+        const ct = String(res.getHeader('Content-Type') || '');
+        if (ct.includes('text/event-stream')) return false;
+        return compression.filter(req, res);
+      },
+    }),
+  );
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();
@@ -1046,9 +1057,12 @@ export function createApp(store) {
   }
 
   if (fs.existsSync(WEB_DIST)) {
-    app.use(express.static(WEB_DIST));
+    // 带内容 hash 的静态资源可以长期缓存（文件名一变就会重新下载）；页面入口不缓存，永远拿最新
+    app.use('/assets', express.static(path.join(WEB_DIST, 'assets'), { maxAge: '365d', immutable: true }));
+    app.use(express.static(WEB_DIST, { index: false, maxAge: 0 }));
     app.use((req, res, next) => {
       if (req.method !== 'GET' || req.path.startsWith('/api')) return next();
+      res.setHeader('Cache-Control', 'no-store');
       res.sendFile(path.join(WEB_DIST, 'index.html'));
     });
   }
