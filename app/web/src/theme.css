@@ -2288,3 +2288,275 @@ textarea.input::placeholder {
 .model-dot.off {
   background: #c9c2c7;
 }
+
+/* ============================================================
+   v1.26 视觉升级：水晶玻璃 × 苹果毛玻璃 × 渐变粉
+   方案：视觉升级-水晶毛玻璃-设计方案.md（全部为覆盖样式，旧样式保留可回退）
+   ============================================================ */
+
+:root {
+  --glass-bg: linear-gradient(135deg, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.46));
+  --glass-bg-strong: linear-gradient(135deg, rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.64));
+  --glass-rim: linear-gradient(135deg, rgba(255, 158, 196, 0.8), rgba(255, 255, 255, 0.35) 42%, rgba(166, 206, 247, 0.6));
+  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.75), inset 0 -1px 0 rgba(255, 255, 255, 0.2);
+  --glass-shadow: 0 24px 60px -28px rgba(255, 142, 190, 0.4);
+  --glass-blur: blur(22px) saturate(175%);
+  --crystal: linear-gradient(145deg, #ffc3dd, #ff9ec4 38%, #ef93c0 68%, #e08ab8);
+  --grad-text: linear-gradient(120deg, #e87aa9, #b18bd9 55%, #7fa8d8);
+}
+
+[data-theme='dark'] {
+  --glass-bg: linear-gradient(135deg, rgba(66, 54, 68, 0.6), rgba(44, 36, 48, 0.5));
+  --glass-bg-strong: linear-gradient(135deg, rgba(78, 64, 80, 0.72), rgba(52, 44, 56, 0.62));
+  --glass-rim: linear-gradient(135deg, rgba(255, 158, 196, 0.5), rgba(255, 255, 255, 0.12) 45%, rgba(150, 190, 240, 0.42));
+  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+  --glass-shadow: 0 24px 60px -30px rgba(0, 0, 0, 0.6);
+  --crystal: linear-gradient(145deg, #f0a8c8, #e989b6 38%, #d97fae 68%, #c474a2);
+  --grad-text: linear-gradient(120deg, #ffb3d2, #c9a8f0 55%, #9cc7f2);
+}
+
+/* ---------- 背景：多层渐变 + 樱花暗纹 + 极淡噪点 ---------- */
+body {
+  background-color: #fff7fb;
+  background-image:
+    var(--bg-deco),
+    radial-gradient(1200px 820px at 8% 6%, rgba(255, 233, 243, 0.95), transparent 60%),
+    radial-gradient(900px 700px at 92% 12%, rgba(232, 244, 255, 0.9), transparent 62%),
+    radial-gradient(1000px 900px at 52% 104%, rgba(230, 251, 244, 0.9), transparent 60%),
+    linear-gradient(160deg, #fff7fb, #fdf1fa 38%, #eef7ff 72%, #ecfbf5);
+}
+
+[data-theme='dark'] body {
+  background-color: #241b24;
+  background-image:
+    var(--bg-deco),
+    radial-gradient(900px 520px at 10% 0%, rgba(120, 70, 110, 0.5), transparent 60%),
+    radial-gradient(800px 520px at 90% 18%, rgba(60, 90, 150, 0.45), transparent 62%),
+    linear-gradient(160deg, #241b24, #1c2230 55%, #1b2a2a);
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.032;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.app-shell {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---------- 毛玻璃卡片（渐变粉描边 + 顶部高光 + 粉色柔光） ---------- */
+.card {
+  background: var(--glass-rim) border-box, var(--glass-bg) padding-box;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  box-shadow: var(--glass-inset), var(--glass-shadow);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+}
+
+/* ---------- 侧边栏：悬浮玻璃面板（仅桌面端，手机端保持底部导航） ---------- */
+@media (min-width: 821px) {
+  .app-shell {
+    padding: 18px;
+    gap: 18px;
+  }
+
+  .sidebar {
+    border-radius: 26px;
+    background: var(--glass-rim) border-box, var(--glass-bg-strong) padding-box;
+    border: 1px solid transparent;
+    box-shadow: var(--glass-inset), var(--glass-shadow);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    height: calc(100vh - 36px);
+  }
+
+  .app-main {
+    padding: 8px 14px 48px;
+  }
+}
+
+/* 选中项：水晶渐变药丸 */
+.nav-item.active {
+  position: relative;
+  color: #fff;
+  background: var(--crystal);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    inset 0 -2px 8px rgba(170, 80, 120, 0.25),
+    0 12px 26px -14px rgba(255, 130, 180, 0.6);
+  overflow: hidden;
+}
+
+.nav-item.active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120px 40px at 20% 0%, rgba(255, 255, 255, 0.5), transparent 70%);
+  pointer-events: none;
+}
+
+/* ---------- 按钮：玻璃底 + 水晶主按钮 ---------- */
+.btn {
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 20px -14px rgba(150, 120, 140, 0.5);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+}
+
+.btn-primary {
+  position: relative;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: var(--crystal);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    inset 0 -2px 8px rgba(170, 80, 120, 0.28),
+    0 12px 26px -12px rgba(255, 130, 180, 0.6);
+  overflow: hidden;
+}
+
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(90px 26px at 22% 0%, rgba(255, 255, 255, 0.55), transparent 72%);
+  pointer-events: none;
+}
+
+.btn-danger {
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: linear-gradient(145deg, #ffb3c1, #e6768e);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 22px -14px rgba(230, 118, 142, 0.6);
+}
+
+[data-theme='dark'] .btn {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* ---------- 输入框：玻璃凹槽 + 渐变粉聚焦环 ---------- */
+.input {
+  background: rgba(255, 255, 255, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: inset 0 2px 6px rgba(93, 74, 86, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(10px) saturate(150%);
+  -webkit-backdrop-filter: blur(10px) saturate(150%);
+}
+
+.input:focus {
+  outline: none;
+  border-color: transparent;
+  background: var(--glass-rim) border-box, rgba(255, 255, 255, 0.66) padding-box;
+  box-shadow: 0 0 0 4px rgba(255, 158, 196, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+[data-theme='dark'] .input {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* ---------- 徽章：玻璃底；粉色徽章用水晶渐变 ---------- */
+.chip {
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.chip-pink {
+  color: #fff;
+  background: linear-gradient(145deg, rgba(255, 195, 221, 0.95), rgba(255, 158, 196, 0.9));
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+[data-theme='dark'] .chip {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* ---------- 弹窗 / 下拉：更强的玻璃 ---------- */
+.modal,
+.model-menu {
+  background: var(--glass-rim) border-box, var(--glass-bg-strong) padding-box !important;
+  border: 1px solid transparent !important;
+  box-shadow: var(--glass-inset), 0 34px 80px -30px rgba(160, 100, 130, 0.5) !important;
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+
+/* ---------- 聊天：水晶气泡 + 玻璃气泡 ---------- */
+.chat-msg.user .chat-bubble {
+  position: relative;
+  overflow: hidden;
+  background: var(--crystal);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 10px 22px -12px rgba(255, 120, 170, 0.55);
+}
+
+.chat-msg.user .chat-bubble::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(140px 40px at 18% 0%, rgba(255, 255, 255, 0.4), transparent 70%);
+  pointer-events: none;
+}
+
+.chat-msg.assistant .chat-bubble,
+.dark-demo .bubble.ai {
+  background: rgba(255, 255, 255, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 10px 22px -18px rgba(120, 90, 110, 0.4);
+}
+
+[data-theme='dark'] .chat-msg.assistant .chat-bubble {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* ---------- 快捷操作 / 看板 / 其他块 ---------- */
+.quick-btn {
+  background: rgba(255, 255, 255, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 8px 18px -16px rgba(120, 90, 110, 0.5);
+}
+
+.kanban-col {
+  background: rgba(255, 255, 255, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+[data-theme='dark'] .kanban-col {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* ---------- 数字：高级渐变字 ---------- */
+.stat-num {
+  background: var(--grad-text);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ---------- 手机端：玻璃轻一点，保证流畅 ---------- */
+@media (max-width: 820px) {
+  :root {
+    --glass-blur: blur(14px) saturate(150%);
+  }
+}
+
+/* 滚动条：淡粉玻璃 */
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 158, 196, 0.35);
+  border-radius: 999px;
+}
