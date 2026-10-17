@@ -817,3 +817,11 @@
   - 视觉 GGUF + ffmpeg：hf-mirror/HF/GitHub 三源轮换重试中（GitHub 与 HF 当前均不通，网络恢复自动续传）
   - Ollama 安装包：ollama.com 直链（其真实文件在 GitHub，随 GitHub 恢复）+ **winget 备用通道**已并行尝试；装好后模型自动拉到 D 盘（registry.ollama.ai 实测可达）
 - 测试：后端 90 项（视觉 Ollama 兜底 +1）全绿；e2e 85 项全绿
+
+## 47. v1.36：眼睛亮了——视觉模型到位（2026-10-17）
+
+- **找到并绕开"加锁仓库"卡点**：官方 Qwen VL GGUF 仓库是 gated（镜像 401/404）；改用 **ModelScope 官方镜像（unsloth）**，两个文件（Q4_K_M 1.8G + mmproj 1.25G）官方 sha256 **验真通过**
+- 视觉模型实机启动（8083，CPU），**真图识别通过**：樱花图标 → "黄色圆心、白色花瓣、粉红背景"（11 秒，CPU 速度符合预期）
+- 双引擎状态确认：`engine: llama`；Ollama 兜底与 winget 安装仍在后台（GitHub 恢复后作为冗余）
+- 剩余：ffmpeg 仍等 GitHub（视频抽帧能力待网络恢复）；图片能力**现已可用**
+- 使用：双击 `D:\DeepSeek-R1-7B\启动视觉模型.bat` 或在设置页「我的模型」点视觉的「启动」，然后聊天里 📷 发图给柳月虹
