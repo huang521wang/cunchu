@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -7,7 +7,7 @@ test.beforeEach(async ({ request }) => {
 
 test('M3: 在"待发布"列新建 → 卡片出现在该列', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-media').click();
+  await openModule(page, 'media');
   await page.getByTestId('new-ready').fill('周报视频');
   await page.getByTestId('new-ready').press('Enter');
   await expect(page.getByTestId('col-ready')).toContainText('周报视频');
@@ -16,7 +16,7 @@ test('M3: 在"待发布"列新建 → 卡片出现在该列', async ({ page }) =
 
 test('M3: 卡片在列间移动，移到已发布后可追加数据并显示最新一次', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-media').click();
+  await openModule(page, 'media');
   await page.getByTestId('new-ready').fill('周报视频');
   await page.getByTestId('new-ready').press('Enter');
 
@@ -55,17 +55,17 @@ test('M3: 卡片在列间移动，移到已发布后可追加数据并显示最�
   await page.getByTestId('panel-close').click();
   await expect(page.getByTestId('col-published').locator('.kcard', { hasText: '周报视频' })).toContainText('❤ 260');
 
-  // 刷新后状态保持（刷新会回到首页，需要重新进入自媒体）
+  // 刷新后应用照常工作、数据不丢（工具箱会记住上次打开的模块）
   await page.reload();
-  await expect(page.getByTestId('page-home')).toBeVisible();
-  await page.getByTestId('nav-media').click();
+  await expect(page.getByTestId('page-assistant')).toBeVisible();
+  await openModule(page, 'media');
   await expect(page.getByTestId('col-published')).toContainText('周报视频');
   await expect(page.getByTestId('col-published').locator('.kcard', { hasText: '周报视频' })).toContainText('❤ 260');
 });
 
 test('M3: 编辑面板可改标题、平台、计划日期；卡片与提示同步', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-media').click();
+  await openModule(page, 'media');
   await page.getByTestId('new-writing').fill('小红书笔记');
   await page.getByTestId('new-writing').press('Enter');
   await page.getByTestId('col-writing').locator('.kcard', { hasText: '小红书笔记' }).click();
@@ -94,7 +94,7 @@ test('M3: 编辑面板可改标题、平台、计划日期；卡片与提示同�
 
 test('M3: 灵感转内容后出现在看板"想法"列', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-media').click();
+  await openModule(page, 'media');
   await page.getByTestId('media-tab-ideas').click();
   await page.getByTestId('idea-input').fill('视频选题：效率工具');
   await page.getByTestId('idea-input').press('Enter');
@@ -111,7 +111,7 @@ test('M3: 灵感转内容后出现在看板"想法"列', async ({ page }) => {
 
 test('M3: 删除内容卡需要确认；点取消不会删', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-media').click();
+  await openModule(page, 'media');
   await page.getByTestId('new-idea').fill('要删掉的选题');
   await page.getByTestId('new-idea').press('Enter');
 
@@ -130,14 +130,15 @@ test('M3: 删除内容卡需要确认；点取消不会删', async ({ page }) =>
 
 test('M3: 侧栏"待发布"徽标与看板一致，摘要卡同步更新', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-media').click();
+  await openModule(page, 'media');
   await page.getByTestId('new-ready').fill('待发内容A');
   await page.getByTestId('new-ready').press('Enter');
   await page.getByTestId('new-ready').fill('待发内容B');
   await page.getByTestId('new-ready').press('Enter');
 
-  await expect(page.getByTestId('nav-media').locator('.nav-badge')).toHaveText('2');
+  await openModule(page, 'media');
+  await expect(page.getByTestId('badge-media')).toHaveText('2');
 
-  await page.getByTestId('nav-home').click();
+  await openModule(page, 'overview');
   await expect(page.getByTestId('summary-media')).toContainText('待发布 2');
 });

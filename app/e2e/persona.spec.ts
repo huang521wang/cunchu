@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import http from 'node:http';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -14,7 +14,7 @@ const PNG_1x1 = Buffer.from(
 
 test('她：柳月虹住在助手页顶部，有名字、状态和心事本', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-assistant').click();
+  await page.getByTestId('page-assistant').waitFor();
   const card = page.getByTestId('persona-card');
   await expect(card).toBeVisible();
   await expect(card).toContainText('柳月虹');
@@ -49,7 +49,7 @@ test('发图给柳月虹：消息里带上像素印象，她照常回答', async
       data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub-r1' } },
     });
     await page.goto('/');
-    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('page-assistant').waitFor();
     await expect(page.getByTestId('model-online')).toBeVisible();
 
     await page.getByTestId('chat-image-input').setInputFiles({
@@ -65,6 +65,11 @@ test('发图给柳月虹：消息里带上像素印象，她照常回答', async
     await expect(q).toContainText('1×1');
     await expect(q).toContainText('还没有真正的眼睛');
 
+    // 图片本身显示在气泡里（缩略图 + 文件名），点开能看原图
+    await expect(q.locator('img.chat-img')).toBeVisible();
+    await expect(q.locator('img.chat-img')).toHaveAttribute('src', /\/files\/.+\.png$/);
+    await expect(q.locator('.chat-img-name')).toContainText('小图.png');
+
     await expect(page.getByTestId('chat-answer').first()).toContainText('糖纸');
 
     // 图片也进了素材柜
@@ -77,7 +82,7 @@ test('发图给柳月虹：消息里带上像素印象，她照常回答', async
 
 test('设置页「她」卡片：改名/补充性格/清空梦记/重新开始', async ({ page, request }) => {
   await page.goto('/');
-  await page.getByTestId('nav-settings').click();
+  await openModule(page, 'settings');
   await expect(page.getByTestId('persona-settings')).toBeVisible();
   await expect(page.getByTestId('persona-settings')).toContainText('柳月虹');
 
@@ -100,7 +105,7 @@ test('设置页「她」卡片：改名/补充性格/清空梦记/重新开始',
     data: { dreams: [{ at: new Date().toISOString(), text: '梦见云朵排队', type: '奇怪' }] },
   });
   await page.reload();
-  await page.getByTestId('nav-settings').click();
+  await openModule(page, 'settings');
   await expect(page.getByTestId('persona-settings')).toContainText('梦见云朵排队');
   await page.getByTestId('persona-dreams-clear').click();
   p = (await (await request.get('/api/persona')).json()).persona;

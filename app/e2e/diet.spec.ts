@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -18,7 +18,7 @@ const yesterday = (() => {
 
 test('M7: 填写早餐后自动保存、首页摘要与本周统计同步、刷新不丢', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-diet').click();
+  await openModule(page, 'diet');
 
   await page.getByTestId('meal-breakfast').fill('燕麦 + 鸡蛋');
   await page.getByTestId('meal-breakfast').blur();
@@ -32,18 +32,18 @@ test('M7: 填写早餐后自动保存、首页摘要与本周统计同步、刷�
 
   // 刷新后内容还在
   await page.reload();
-  await page.getByTestId('nav-diet').click();
+  await openModule(page, 'diet');
   await expect(page.getByTestId('meal-breakfast')).toHaveValue('燕麦 + 鸡蛋');
   await expect(page.getByTestId('meal-lunch')).toHaveValue('鸡胸肉饭');
 
   // 首页摘要同步
-  await page.getByTestId('nav-home').click();
+  await openModule(page, 'overview');
   await expect(page.getByTestId('summary-diet')).toContainText('三餐已记 2/3');
 });
 
 test('M7: 喝水点第 5 个 → 5/8；再点第 3 个 → 3/8；首页同步', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-diet').click();
+  await openModule(page, 'diet');
 
   await page.getByTestId('water-drop-5').click();
   await expect(page.getByTestId('water-count')).toHaveText('5/8 杯');
@@ -58,7 +58,7 @@ test('M7: 喝水点第 5 个 → 5/8；再点第 3 个 → 3/8；首页同步', 
   await expect(page.getByTestId('water-count')).toHaveText('8/8 杯');
   await expect(page.getByTestId('diet-history').locator('.list-row')).toHaveCount(1);
 
-  await page.getByTestId('nav-home').click();
+  await openModule(page, 'overview');
   await expect(page.getByTestId('summary-diet')).toContainText('喝水 8/8 杯');
 });
 
@@ -68,7 +68,7 @@ test('M7: 历史记录可查看并补记过去某天', async ({ page, request })
   });
 
   await page.goto('/');
-  await page.getByTestId('nav-diet').click();
+  await openModule(page, 'diet');
   const row = page.getByTestId('history-row', { hasText: '包子' });
   await expect(row).toBeVisible();
 

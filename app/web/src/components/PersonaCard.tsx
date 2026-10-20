@@ -3,16 +3,18 @@ import { useStore } from '../store/StoreContext';
 import { pFetch } from '../lib/api';
 import type { PersonaThought } from '../types';
 
-type PState = 'online' | 'daze' | 'nap' | 'sleep';
+type PState = 'online' | 'daze' | 'nap' | 'sleep' | 'chatty' | 'hungry';
 
-const MOOD_EMOJI: Record<string, string> = { happy: '😊', worry: '😟', curious: '🤔', sleepy: '😴' };
-const MOOD_LABEL: Record<string, string> = { happy: '开心', worry: '担心', curious: '好奇', sleepy: '困' };
+const MOOD_EMOJI: Record<string, string> = { happy: '😊', worry: '😟', curious: '🤔', sleepy: '😴', hungry: '🤤', excited: '🥳' };
+const MOOD_LABEL: Record<string, string> = { happy: '开心', worry: '担心', curious: '好奇', sleepy: '困', hungry: '馋了', excited: '兴奋' };
 const SOURCE_LABEL: Record<string, string> = { data: '看到的事', memory: '回忆', model: '自由发挥' };
 const STATE_LABEL: Record<string, string> = {
   online: '在呢',
   daze: '发呆中…',
   nap: '打盹中…',
   sleep: '睡着了',
+  chatty: '攒了好多话想说✨',
+  hungry: '肚子咕咕了🍚',
   input: '正在输入…',
   think: '想着呢…',
 };

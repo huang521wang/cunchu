@@ -33,7 +33,8 @@ test('ensureLanPin：生成 6 位数字口令并落盘；再读还是同一个',
 
 test('局域网访问需要口令；本机访问不需要；健康检查放行', async (t) => {
   const dir = tmpDir();
-  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+    const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   const pin = JSON.parse(fs.readFileSync(path.join(dir, 'lan-access.json'), 'utf8')).pin;
   try {
     // 本机访问：不带口令也能拿到数据
@@ -74,7 +75,8 @@ test('局域网访问需要口令；本机访问不需要；健康检查放行',
 
 test('局域网口令：同一来源连错 5 次会被暂时锁定（防暴力猜），本机不受影响', async (t) => {
   const dir = tmpDir();
-  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+    const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   const pin = JSON.parse(fs.readFileSync(path.join(dir, 'lan-access.json'), 'utf8')).pin;
   try {
     const ip = lanIPv4();

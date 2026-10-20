@@ -8,7 +8,16 @@ import { exec, spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store, COLLECTIONS, THEMES, normalizeModelEntry } from './store.js';
 import {
+  buildDraftPrompt,
+  looksLikeXxt,
+  noticeToLine,
+  parseXxtNotice,
+  redact,
+} from './xuexitong.js';
+import { pollMailbox, makeImapFetcher } from './mailwatch.js';
+import {
   buildPersonaSystem,
+  PERSONA_OUTLINE,
   tickPersona,
   scheduleIdle,
   makeRng,
@@ -111,20 +120,48 @@ export function resolveActiveModel(settings) {
 export function isReasoningTask(text) {
   const t = String(text || '');
   if (t.length > 300) return false;
-  return /深度思考|深思|数学|方程|积分|微积分|导数|概率|证明|推导|求解|算一下|计算结果|算法|复杂度|写代码|编程|代码|bug|调试|逻辑题|推理题|脑筋急转弯/.test(t);
+  return /深度思考|深思|数学|方程|积分|微积分|导数|概率|证明|推导|求解|算一下|计算结果|算法|复杂度|逻辑题|推理题|脑筋急转弯/.test(t);
+}
+
+/** 是不是"编程任务"：优先给专门的代码模型（Coder） */
+export function isCodeTask(text) {
+  const t = String(text || '');
+  if (t.length > 500) return false;
+  return /写代码|代码|编程|写个?函数|函数|bug|debug|报错|异常|接口|python|java|sql|html|css|正则|前端|后端|数据库/.test(t);
 }
 
 /** 模型协同：自动调度。
- *  - 推理型任务 → 优先 R1/推理模型；日常 → 优先 千问/指令模型
+ *  - 编程任务 → 优先 Coder 代码模型；推理型任务 → 优先 R1；日常 → 优先 千问/指令模型
  *  - 目标离线 → 自动降级到其它在线模型；都不在线 → 用当前激活（保持原报错行为）
  *  - 在线状态有 8 秒缓存，避免每次聊天都探测 */
 const autoRouteCache = { at: 0, map: new Map() };
 export async function resolveBestModel(store, lastUserText, preferReasoning = null) {
   const s = store.db.settings;
-  if (s.autoRoute === false) return { pick: resolveActiveModel(s), auto: false };
-  const wantReasoning = preferReasoning !== null ? preferReasoning : isReasoningTask(lastUserText);
-  const list = Array.isArray(s.models) ? s.models : [];
-  if (!list.length) return { pick: resolveActiveModel(s), auto: false };
+  if (s.autoRoute === false) {
+    const manual = resolveActiveModel(s);
+    // 手动模式：激活模型连不上时，依次试其它本地模型（不会卡在"没启动"）
+    const others = (Array.isArray(s.models) ? s.models : [])
+      .filter((m) => m.id !== manual.id && (m.type === 'local' || !m.type))
+      .map((m) => ({
+        id: m.id,
+        name: m.name || m.model,
+        type: m.type || 'local',
+        baseUrl: m.baseUrl,
+        model: m.model,
+        apiKey: m.apiKey || '',
+      }));
+    return { pick: manual, candidates: [manual, ...others], auto: false, anyOnline: false };
+  }
+  const codeTask = preferReasoning === null && isCodeTask(lastUserText);
+  const wantReasoning = preferReasoning !== null ? preferReasoning : !codeTask && isReasoningTask(lastUserText);
+  const all = Array.isArray(s.models) ? s.models : [];
+  // 多选模型池：只在用户勾选的模型里调度（空 = 全部可用）
+  const poolIds = Array.isArray(s.selectedModels) && s.selectedModels.length ? s.selectedModels : null;
+  const list = poolIds ? all.filter((m) => poolIds.includes(m.id)) : all;
+  if (!list.length) {
+    const active = resolveActiveModel(s);
+    return { pick: active, candidates: [active], auto: false, anyOnline: false };
+  }
 
   let map = autoRouteCache.map;
   if (Date.now() - autoRouteCache.at > 8000) {
@@ -136,14 +173,24 @@ export async function resolveBestModel(store, lastUserText, preferReasoning = nu
     );
     autoRouteCache.at = Date.now();
     autoRouteCache.map = map;
+  } else {
+    // 缓存里没有的新模型（刚加的），单独探测补上
+    const missing = list.filter((m) => !map.has(m.id));
+    if (missing.length) {
+      await Promise.all(
+        missing.map(async (m) => {
+          map.set(m.id, await probeModel(m, 1200));
+        }),
+      );
+    }
   }
   const online = list.filter((m) => map.get(m.id));
 
+  const isCodeModel = (m) => /coder|code/i.test(`${m.id} ${m.model}`);
   const isReasoningModel = (m) => /r1|reasoner|deepseek-r1|thinking/i.test(`${m.id} ${m.model}`);
   const isInstructModel = (m) => /qwen|instruct|chat|glm|kimi|moonshot/i.test(`${m.id} ${m.model}`);
 
-  const pickModel = (pred) => {
-    const found = online.find(pred) || online[0] || list.find(pred) || list[0];
+  const toPick = (found) => {
     if (!found) return resolveActiveModel(s);
     return {
       id: found.id,
@@ -154,15 +201,46 @@ export async function resolveBestModel(store, lastUserText, preferReasoning = nu
       apiKey: found.apiKey || '',
     };
   };
+  // 候选列表（按优先级）：选中的挂了，调用方可以依次试下一个
+  let ordered;
+  if (codeTask) {
+    ordered = [
+      ...online.filter(isCodeModel),
+      ...online.filter((m) => !isCodeModel(m) && isReasoningModel(m)),
+      ...online.filter((m) => !isCodeModel(m) && !isReasoningModel(m)),
+      ...list.filter((m) => !online.includes(m)),
+    ];
+  } else {
+    const pred = wantReasoning ? isReasoningModel : isInstructModel;
+    ordered = [
+      ...online.filter(pred),
+      ...online.filter((m) => !pred(m)),
+      ...list.filter((m) => !online.includes(m)),
+    ];
+  }
   return {
-    pick: pickModel(wantReasoning ? isReasoningModel : isInstructModel),
+    pick: toPick(ordered[0]),
+    candidates: ordered.map(toPick),
     auto: true,
-    wanted: wantReasoning ? 'reasoning' : 'fast',
+    wanted: codeTask ? 'code' : wantReasoning ? 'reasoning' : 'fast',
+    anyOnline: online.length > 0,
   };
 }
 
 function modelHeaders(m) {
   return m.apiKey ? { Authorization: `Bearer ${m.apiKey}` } : {};
+}
+
+/** 合并多条 system 消息为开头一条（新模型如 Qwen3.5 只允许一条 system） */
+function mergeSystemMessages(messages) {
+  const systems = [];
+  const rest = [];
+  for (const m of messages) {
+    if (m && m.role === 'system') systems.push(String(m.content || ''));
+    else rest.push(m);
+  }
+  if (!systems.length) return messages;
+  return [{ role: 'system', content: systems.join('\n\n') }, ...rest];
 }
 
 async function probeModel(m, timeoutMs = 1500) {
@@ -672,7 +750,7 @@ export function createApp(store) {
   });
 
   app.get('/api/health', (req, res) => {
-    res.json({ ok: true, name: '我的工作台' });
+    res.json({ ok: true, name: 'AI 助手' });
   });
 
   app.get('/api/all', (req, res) => {
@@ -761,10 +839,28 @@ export function createApp(store) {
       if (typeof body.autoMemory !== 'boolean') return res.status(400).json({ error: '自动发现开关的值不合法' });
       next.autoMemory = body.autoMemory;
     }
+    if ('memoryMode' in body) {
+      if (body.memoryMode !== 'auto' && body.memoryMode !== 'ask') {
+        return res.status(400).json({ error: '记忆模式的值不合法' });
+      }
+      next.memoryMode = body.memoryMode;
+    }
     if ('autoRoute' in body) {
       if (typeof body.autoRoute !== 'boolean') return res.status(400).json({ error: '自动调度开关的值不合法' });
       next.autoRoute = body.autoRoute;
       autoRouteCache.at = 0; // 切换调度模式，清掉路由缓存
+    }
+    if ('autoManage' in body) {
+      if (typeof body.autoManage !== 'boolean') return res.status(400).json({ error: '模型管家开关的值不合法' });
+      next.autoManage = body.autoManage;
+    }
+    if ('selectedModels' in body) {
+      if (!Array.isArray(body.selectedModels) || body.selectedModels.some((x) => typeof x !== 'string')) {
+        return res.status(400).json({ error: '多选模型列表不合法' });
+      }
+      const ids = new Set((next.models || []).map((m) => m.id));
+      next.selectedModels = body.selectedModels.filter((x) => ids.has(x)).slice(0, 20);
+      autoRouteCache.at = 0; // 模型池变了，清掉路由缓存
     }
     // 兼容镜像：modelApi 始终跟随"当前激活"的模型
     const activeNow =
@@ -797,10 +893,7 @@ export function createApp(store) {
       return res.status(400).json({ error: '请求格式不对' });
     }
     const lastUser = [...body.messages].reverse().find((m) => m && m.role === 'user');
-    const route = await resolveBestModel(store, lastUser ? lastUser.content : '');
-    const api = route.pick;
-    const base = (api.baseUrl || '').replace(/\/+$/, '');
-    if (!base) return res.status(400).json({ error: '还没有配置模型' });
+    const route = await autoSwitchRoute(await resolveBestModel(store, lastUser ? lastUser.content : ''));
     const outMessages = body.messages.slice(-12).map((m) => ({
       role: m && m.role === 'assistant' ? 'assistant' : 'user',
       content: String((m && m.content) || '').slice(0, 4000),
@@ -816,66 +909,100 @@ export function createApp(store) {
       role: 'system',
       content: '请给出简洁的中文最终回答（尽量几句话内说完），不要罗列推理过程。',
     });
-    try {
-      const r = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...modelHeaders(api) },
-        signal: AbortSignal.timeout(180000),
-        body: JSON.stringify({
-          model: api.model,
-          messages: outMessages,
-          stream: false,
-          temperature: 0.6,
-          max_tokens: Math.min(Number(body.maxTokens) || 4096, 4096),
-        }),
-      });
-      if (!r.ok) {
-        const text = await r.text().catch(() => '');
-        const hint =
-          r.status === 402 ? '（这个模型的余额不足）' : r.status === 401 ? '（密钥不对或没权限）' : '';
-        return res.status(502).json({ error: `模型服务返回异常（${r.status}）${hint}${text.slice(0, 100)}` });
-      }
-      const j = await r.json();
-      const msg = j.choices && j.choices[0] && j.choices[0].message;
-      let content = (msg && String(msg.content || '').trim()) || '';
-      // 推理型模型（如 R1）有时把预算全花在"思考"上、正式回答为空：
-      // 兜底取思考的结尾部分当回答（通常就是结论），避免 QQ 里收到一条空消息
-      if (!content && msg && msg.reasoning_content) {
-        const tail = String(msg.reasoning_content)
-          .trim()
-          .split(/\n+/)
-          .map((l) => l.trim())
-          .filter(Boolean)
-          .slice(-6)
-          .join('\n')
-          .trim();
-        if (tail) content = tail;
-      }
-      // 可选：把这一问一答存进工作台对话记录（QQ 里聊的，电脑上"AI 助手-对话"里也能翻到）
-      if (body.record && content) {
-        const lastUser = outMessages.filter((m) => m.role === 'user').pop();
-        const push = (role, text) => {
-          store.db.data.chatMessages.push({
-            id: crypto.randomUUID(),
-            seq: store.nextSeq(),
-            createdAt: now(),
-            updatedAt: now(),
-            role,
-            content: text,
-            source: 'qq',
+    // 候选模型依次尝试：选中的挂了自动试下一个（真正的"自动降级"）
+    let content = '';
+    let usedApi = null;
+    let lastErr = null;
+    const reasoningTailOf = (msg) => {
+      if (!msg || !msg.reasoning_content) return '';
+      return String(msg.reasoning_content)
+        .trim()
+        .split(/\n+/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(-6)
+        .join('\n')
+        .trim();
+    };
+    for (const cand of route.candidates) {
+      const base = (cand.baseUrl || '').replace(/\/+$/, '');
+      if (!base) continue;
+      const isLocal = /127\.0\.0\.1|localhost|\[::1\]/i.test(base);
+      try {
+        const call = async (noThinking) => {
+          const r = await fetch(`${base}/chat/completions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...modelHeaders(cand) },
+            signal: AbortSignal.timeout(180000),
+            body: JSON.stringify({
+              model: cand.model,
+              messages: mergeSystemMessages(outMessages),
+              stream: false,
+              temperature: 0.6,
+              max_tokens: Math.min(Number(body.maxTokens) || 4096, 4096),
+              ...(noThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+            }),
           });
+          if (!r.ok) {
+            const errText = await r.text().catch(() => '');
+            if (r.status === 401 || r.status === 402 || r.status === 403) {
+              const hint = r.status === 402 ? '（这个模型的余额不足）' : '（密钥不对或没权限）';
+              const e = new Error(`模型服务返回异常（${r.status}）${hint}${errText.slice(0, 100)}`);
+              e.authError = true;
+              throw e;
+            }
+            throw new Error(`HTTP ${r.status} ${errText.slice(0, 80)}`);
+          }
+          const j = await r.json();
+          const msg = j.choices && j.choices[0] && j.choices[0].message;
+          return { content: (msg && String(msg.content || '').trim()) || '', tail: reasoningTailOf(msg) };
         };
-        if (lastUser) push('user', lastUser.content);
-        push('assistant', content);
+        let got = await call(!isLocal);
+        if (!got.content) {
+          // 第一次的结果是"思考吃光预算、正式回答空"：
+          // 云端→改回开思考再试；本机→试一次关思考（多数 llama.cpp 会忽略参数，随后走思考尾兜底）
+          try {
+            const retry = await call(isLocal);
+            if (retry.content) got = retry;
+          } catch {
+            // 重试失败用第一次的结果
+          }
+        }
+        // 推理型模型兜底：取思考的结尾部分当回答（本机 R1 等），避免收到空消息
+        content = got.content || got.tail;
+        if (!content) throw new Error('模型没输出内容');
+        usedApi = cand;
+        break;
+      } catch (e) {
+        if (e && e.authError) return res.status(502).json({ error: e.message });
+        lastErr = e;
       }
-      noteChatActivity(store);
-      store.save();
-      maybeReflect(store);
-      maybeDiscoverMemory(store).catch(() => {});
-      res.json({ content, model: api.model, name: api.name, auto: route.auto, wanted: route.wanted });
-    } catch (e) {
-      res.status(502).json({ error: `连不上模型：${e && e.message}` });
     }
+    if (!usedApi) {
+      return res.status(502).json({ error: `模型服务返回异常：${lastErr ? lastErr.message : '没有可用模型'}` });
+    }
+    // 可选：把这一问一答存进工作台对话记录（QQ 里聊的，电脑上"AI 助手-对话"里也能翻到）
+    if (body.record && content) {
+      const lastUserMsg = outMessages.filter((m) => m.role === 'user').pop();
+      const push = (role, text) => {
+        store.db.data.chatMessages.push({
+          id: crypto.randomUUID(),
+          seq: store.nextSeq(),
+          createdAt: now(),
+          updatedAt: now(),
+          role,
+          content: text,
+          source: 'qq',
+        });
+      };
+      if (lastUserMsg) push('user', lastUserMsg.content);
+      push('assistant', content);
+    }
+    noteChatActivity(store);
+    store.save();
+    maybeReflect(store);
+    maybeDiscoverMemory(store).catch(() => {});
+      res.json({ content, model: usedApi.model, name: usedApi.name, auto: route.auto, wanted: route.wanted, switched: route.switched || '' });
   });
 
   /* ---- 她（柳月虹）的接口 ---- */
@@ -906,7 +1033,8 @@ export function createApp(store) {
     if (b.clearThoughts === true) p.thoughts = [];
     if (b.clearDreams === true) p.dreams = [];
     // 运行时状态透传（调试/测试用；正常使用由 tick/wake 驱动）
-    if (['online', 'daze', 'nap', 'sleep'].includes(b.state)) p.state = b.state;
+    if (['online', 'daze', 'nap', 'sleep', 'chatty', 'hungry'].includes(b.state)) p.state = b.state;
+    if (typeof b.lastActiveAt === 'string' && !Number.isNaN(Date.parse(b.lastActiveAt))) p.lastActiveAt = b.lastActiveAt;
     if (typeof b.nextAt === 'number') p.nextAt = b.nextAt;
     if (typeof b.thoughtAt === 'number') p.thoughtAt = b.thoughtAt;
     if (typeof b.wakeAt === 'number') p.wakeAt = b.wakeAt;
@@ -933,36 +1061,39 @@ export function createApp(store) {
     res.json({ persona: p });
   });
 
-  app.post('/api/persona/tick', async (req, res) => {
-    const b = isObject(req.body) ? req.body : {};
+  /* ---- 拟人化状态机：服务端自治（不依赖页面开着），主动消息落进聊天流 ---- */
+
+  let personaTickBusy = false;
+  let lastModelOnline = null;
+
+  async function personaTickCore({ activeAt = 0, sync = false } = {}) {
     const p = store.db.settings.persona;
     const nowMs = Date.now();
-    const activeAt = typeof b.activeAt === 'string' ? new Date(b.activeAt).getTime() : 0;
-    const userActive = Number.isFinite(activeAt) && nowMs - activeAt < 90 * 1000;
-    const seed = typeof b.seed === 'number' ? b.seed : (Math.random() * 2 ** 31) | 0;
-    const rng = makeRng(seed);
-    const sync = b.sync === true; // 测试用：等待模型生成完成，便于确定性验证
-    // 生成念头/梦用小而准的人设提示：提示越短，R1 越不容易把预算全花在"思考"上
+    const lastActiveMs = new Date(p.lastActiveAt || 0).getTime() || 0;
+    const seenAt = Math.max(lastActiveMs, Number(activeAt) || 0);
+    const userActive = nowMs - seenAt < 90 * 1000;
+    const rng = makeRng((Math.random() * 2 ** 31) | 0);
+    // 生成念头/梦用小提示：提示越短，思考型模型越不容易把预算全花在"思考"上
     const miniPrompt = () => ({
       role: 'system',
-      content: `你是「${p.name}」，${p.addressAs}的 AI 伙伴，说话自然、有性格。请直接按要求输出内容，不要思考过程。`,
+      content: `你是「${p.name}」。${PERSONA_OUTLINE}\n请直接按要求输出内容，不要思考过程、不要解释。`,
     });
     const opts = {};
 
-    // ① 自由发挥的念头：让模型真的"想"一句（每小时最多一次；失败就回退数据/记忆模板）
+    // ① 自由发挥的念头：让模型真的"想"一句（每小时最多一次；失败回退模板）
     if (p.freedom !== 'quiet' && nowMs >= (p.modelOkUntil || 0) && !p.modelBusy) {
       p.modelBusy = true;
       const gen = quickModelText(store, [
         miniPrompt(),
         {
           role: 'user',
-          content: `请直接输出你此刻脑子里冒出来的一个念头（一两句话），不要写任何思考过程或解释：可以关于用户最近的事、今天的天气、或者一个小发现；要有你自己的性格和一点小情绪，不要客套、不要打招呼。`,
+          content: '请直接输出你此刻脑子里冒出来的一个念头（一两句话），可以关于用户最近的事、今天吃什么、一个小发现或小问题（想问用户的）；要完全符合你的性格，带一点小表情。',
         },
       ], 800, 90000);
       const apply = (text) => {
         if (text) {
-          p.pendingModelThought = String(text).replace(/^（|^\(|）$|\)$/g, '').trim().slice(0, 100);
-          p.modelOkUntil = Date.now() + 60 * 60 * 1000;
+          p.pendingModelThought = String(text).replace(/^（|^\(|）$|\)$/g, '').trim().slice(0, 120);
+          p.modelOkUntil = Date.now() + 45 * 60 * 1000;
         }
       };
       if (sync) {
@@ -978,22 +1109,24 @@ export function createApp(store) {
     opts.modelText = p.pendingModelThought;
     opts.modelOkUntil = p.modelOkUntil;
 
-    // ② 入睡时预生成一场"她的梦"（模型写，模板兜底）
+    // ② 状态推进（发呆/话多/嘴馋/打盹/睡觉/做梦/醒）
     const prevState = p.state;
     opts.dreamText = p.pendingDream;
     const out = tickPersona(p, store.db.data, nowMs, userActive, rng, opts);
     if (out.dream) p.pendingDream = null;
+
+    // ③ 入睡时预生成一场梦（模型写、模板兜底；做梦内容自由）
     if (out.state === 'sleep' && prevState !== 'sleep' && p.freedom !== 'quiet' && !p.dreamBusy) {
       p.dreamBusy = true;
       const gen = quickModelText(store, [
         miniPrompt(),
         {
           role: 'user',
-          content: `你刚睡着，正在做梦。请直接输出一两句梦的内容（以「梦见」开头），不要写任何思考过程或解释：可以用用户的待办、学习任务或记忆当素材，要有画面感、像真做梦那样有点跳脱。`,
+          content: '你刚睡着，正在做梦。请直接输出一到三句梦的内容（以「梦见」开头）：可以用用户的待办、学习任务或记忆当素材，也可以完全天马行空；像真做梦一样跳脱、没有禁忌，醒了要讲给用户听的。',
         },
-      ], 800, 90000);
+      ], 900, 90000);
       const apply = (text) => {
-        if (text) p.pendingDream = String(text).replace(/^梦见/, '').trim().slice(0, 140);
+        if (text) p.pendingDream = String(text).replace(/^梦见/, '').trim().slice(0, 260);
       };
       if (sync) {
         apply(await gen);
@@ -1005,20 +1138,22 @@ export function createApp(store) {
         });
       }
     }
-    // ③ 每日自我整理：没被打扰时，把最近的对话理成一条"小记"存进文档 + 心事本
+
+    // ④ 每日自我整理：没被打扰时把最近的对话理成一条"小记"（只整理有用户参与的对话）
     if (p.freedom !== 'quiet' && !userActive && nowMs - (p.lastDigestAt || 0) > 20 * 60 * 60 * 1000) {
-      const recent = (store.db.data.chatMessages || []).slice(-10)
+      const recentMsgs = (store.db.data.chatMessages || []).slice(-10);
+      const recent = recentMsgs
         .map((m) => `${m.role === 'user' ? p.addressAs : p.name}：${String(m.content || '').slice(0, 160)}`)
         .join('\n');
-      if (recent.trim()) {
+      if (recent.trim() && recentMsgs.some((m) => m.role === 'user')) {
         const gen = (async () => {
           const digest = await quickModelText(store, [
             miniPrompt(),
             {
               role: 'user',
-              content: `请直接输出一份 3~5 句的「小记」（不要写任何思考过程或解释）：用你的口吻整理你们聊过的事、你记得的细节，以及接下来可以留意/提醒什么。要像你自己写的日记，不要列清单、不要客套。\n---\n${recent}`,
+              content: `请直接输出一份 3~5 句的「小记」：用你的口吻整理你们聊过的事、你记得的细节、接下来可以留意什么。要像你写的日记，带一两个小表情，不要列清单。\n---\n${recent}`,
             },
-          ], 600, 60000);
+          ], 700, 60000);
           if (!digest) return;
           const d = new Date();
           const day = `${d.getMonth() + 1}月${d.getDate()}日`;
@@ -1033,7 +1168,7 @@ export function createApp(store) {
           });
           p.thoughts.push({
             at: new Date().toISOString(),
-            text: '我把这些天我们聊的东西理了理，写进文档里啦，你可以去看看～',
+            text: '我把这些天我们聊的东西理了理，写进文档里啦，你去看看嘛～✨',
             mood: 'happy',
             source: 'model',
           });
@@ -1047,9 +1182,82 @@ export function createApp(store) {
       }
     }
 
+    // ⑤ 主动发言落进聊天流（你回来就能看到她干了啥）；限频防刷屏
+    if (out.announce && p.freedom !== 'quiet') {
+      const gap = nowMs - (p.lastAnnounceAt || 0);
+      const kind = out.announce.kind;
+      const isWake = kind === 'wake';
+      const isThought = kind === 'thought';
+      // 睡醒必发；其余 ≥5 分钟一条，发呆念头再抽 35%（避免念头刷屏）
+      const allow = isWake || (gap > 5 * 60 * 1000 && (!isThought || makeRng(nowMs & 0x7fffffff)() < 0.35));
+      if (allow) {
+        store.db.data.chatMessages.push({
+          id: crypto.randomUUID(),
+          seq: store.nextSeq(),
+          createdAt: now(),
+          updatedAt: now(),
+          role: 'assistant',
+          content: out.announce.text,
+          source: 'persona',
+          personaKind: kind,
+        });
+        p.lastAnnounceAt = nowMs;
+        out.announceSaved = true;
+      }
+    }
+
     store.save();
-    res.json(out);
+    return out;
+  }
+
+  app.post('/api/persona/tick', async (req, res) => {
+    if (personaTickBusy) return res.json({ state: store.db.settings.persona.state, skipped: true });
+    personaTickBusy = true;
+    try {
+      const b = isObject(req.body) ? req.body : {};
+      const activeAt = typeof b.activeAt === 'string' ? new Date(b.activeAt).getTime() : 0;
+      const out = await personaTickCore({ activeAt, sync: b.sync === true });
+      res.json(out);
+    } catch (e) {
+      res.json({ state: (store.db.settings.persona || {}).state || 'online', error: '内部出错（已自愈，循环继续）' });
+    } finally {
+      personaTickBusy = false;
+    }
   });
+
+  // 自驱循环：每 20 秒 tick（页面不开她也是活的）；每 60 秒探测模型，刚连上就"来精神"补一轮活动
+  let loopTick = 0;
+  const personaTimer = setInterval(() => {
+    (async () => {
+      if (personaTickBusy) return;
+      loopTick += 1;
+      try {
+        if (loopTick % 3 === 0) {
+          const m = resolveActiveModel(store.db.settings);
+          const online = m.baseUrl ? await probeModel(m, 1500) : false;
+          if (lastModelOnline === false && online) {
+            // 模型上线沿：她把攒的念想一次做掉——重置额度、来点精神、反思一轮
+            const pp = store.db.settings.persona;
+            if (pp) {
+              pp.modelOkUntil = 0;
+              pp.energy = Math.min(1, (typeof pp.energy === 'number' ? pp.energy : 0.5) + 0.15);
+            }
+            runReflect(store).catch(() => {});
+          }
+          lastModelOnline = online;
+        }
+        personaTickBusy = true;
+        try {
+          await personaTickCore({});
+        } finally {
+          personaTickBusy = false;
+        }
+      } catch {
+        // 循环永不中断：单次出错自愈
+      }
+    })();
+  }, 20000);
+  if (personaTimer.unref) personaTimer.unref();
 
   app.post('/api/persona/wake', (req, res) => {
     const p = store.db.settings.persona;
@@ -1068,6 +1276,234 @@ export function createApp(store) {
     store.save();
     res.json({ greet });
   });
+
+  /* ---- 学习通邮箱桥：官方通知 → 作业 → 大专生语料草稿 → QQ 确认闭环（全程免费合法） ---- */
+
+  const xxtLog = (msg) => console.log('[学习通] ' + redact(msg, [store.db.settings.mailWatch.authCode]));
+
+  function xxtPushQQ(text, tag) {
+    const s = store.db.settings;
+    s.qqPushQueue = [...(s.qqPushQueue || []), { id: crypto.randomUUID(), text, tag: String(tag || ''), at: Date.now() }].slice(-10);
+  }
+
+  // 用模型按"大专生语料规范"生成作业草稿（严格按老师要求；可带修改方向重做）
+  async function xxtMakeDraft(h, extraNote) {
+    const msgs = [{ role: 'system', content: buildDraftPrompt(store.db.settings.persona, h) }];
+    if (extraNote) {
+      msgs.push({ role: 'user', content: `上一版要按这个方向修改，务必遵守后重新完整输出：${String(extraNote).slice(0, 200)}` });
+    }
+    const draft = await quickModelText(store, msgs, 2200, 150000);
+    const item = (store.db.settings.xxtHomeworks || []).find((x) => x.id === h.id);
+    if (!item) return;
+    item.updatedAt = Date.now();
+    if (draft && draft.length >= 12) {
+      item.status = 'drafted';
+      item.draft = draft.slice(0, 4000);
+      xxtPushQQ(`✍️ 作业做好了：「${item.title}」草稿已经放进工作台（学习页 → 学习通），复制粘贴就能交。要改就说「重做 ${item.id.slice(0, 8)}+方向」。`, 'homework');
+    } else {
+      item.status = 'failed';
+      xxtPushQQ(`😖 「${item.title}」这次没做出来（模型刚才没理我）。你回工作台点"重做"，或先自己来。`, 'homework');
+    }
+    store.save();
+  }
+
+  // 一条解析过的通知进系统：去重 → 通知流水 → 作业入计划+排草稿 / 其余走提醒
+  async function xxtHandleNotice(n) {
+    const s = store.db.settings;
+    const dup = (s.xxtNotices || []).some(
+      (x) => x.title === n.title && x.due === n.due && x.kind === n.kind && Date.now() - x.at < 24 * 3600000,
+    );
+    if (dup) return;
+    s.xxtNotices = [...(s.xxtNotices || []), {
+      id: crypto.randomUUID(), kind: n.kind, course: n.course, title: n.title, due: n.due, at: Date.now(),
+    }].slice(-60);
+
+    if (n.kind === 'homework') {
+      store.db.data.studyItems.push({
+        id: crypto.randomUUID(),
+        seq: store.nextSeq(),
+        createdAt: now(),
+        updatedAt: now(),
+        title: String(n.title).slice(0, 60),
+        course: n.course,
+        kind: '作业',
+        due: n.due,
+        done: false,
+        doneAt: null,
+      });
+      const h = {
+        id: crypto.randomUUID(),
+        status: 'new',
+        course: n.course,
+        title: n.title,
+        due: n.due,
+        requirement: n.requirement,
+        note: '',
+        draft: '',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      s.xxtHomeworks = [...(s.xxtHomeworks || []), h].slice(-20);
+      xxtPushQQ(
+        `📕 学习通来作业了：《${n.course || '课程'}》${n.title}${n.due ? '，截止 ' + n.due : ''}。草稿交给我，做好说一声～（QQ 回「作业」随时看进度）`,
+        'notice',
+      );
+      store.save();
+      xxtMakeDraft(h, '').catch((e) => xxtLog('草稿生成异常：' + (e && e.message)));
+      return;
+    }
+    if (n.kind === 'checkin') {
+      xxtPushQQ(`⏰ 学习通签到通知（《${n.course || '课'}》）！快回 App 点一下，错过麻烦`, 'checkin');
+    } else if (n.kind === 'exam') {
+      xxtPushQQ(`📝 学习通考试通知：${n.title}${n.due ? ' · 相关时间 ' + n.due : ''}`, 'notice');
+    } else {
+      xxtPushQQ(`🔔 学习通通知：${noticeToLine(n)}`, 'notice');
+    }
+    store.save();
+  }
+
+  const xxtFetchMail = makeImapFetcher(xxtLog);
+  let xxtPollBusy = false;
+
+  async function xxtPollNow() {
+    if (xxtPollBusy) return { ok: true, skipped: 'busy', count: 0 };
+    xxtPollBusy = true;
+    try {
+      const mw = store.db.settings.mailWatch;
+      const r = await pollMailbox(mw, { fetchMail: xxtFetchMail, onNotice: xxtHandleNotice, log: xxtLog });
+      if (r.ok) {
+        mw.lastError = '';
+        if (typeof r.lastUid === 'number') mw.lastUid = Math.max(mw.lastUid || 0, r.lastUid);
+      } else {
+        mw.lastError = redact(String(r.error || '失败'), [mw.authCode]).slice(0, 200);
+      }
+      mw.lastPollAt = Date.now();
+      store.save();
+      return r;
+    } catch (e) {
+      const mw = store.db.settings.mailWatch;
+      mw.lastError = redact(String((e && e.message) || '轮询异常'), [mw.authCode]).slice(0, 200);
+      store.save();
+      return { ok: false, error: '轮询异常', count: 0 };
+    } finally {
+      xxtPollBusy = false;
+    }
+  }
+
+  app.get('/api/mailwatch', (req, res) => {
+    const mw = store.db.settings.mailWatch;
+    res.json({
+      config: {
+        enabled: !!mw.enabled,
+        host: mw.host,
+        user: mw.user,
+        authCodeSet: !!mw.authCode,
+        lastUid: mw.lastUid || 0,
+        lastError: mw.lastError || '',
+        lastPollAt: mw.lastPollAt || 0,
+      },
+      notices: (store.db.settings.xxtNotices || []).slice().reverse(),
+      homeworks: (store.db.settings.xxtHomeworks || []).slice().reverse(),
+    });
+  });
+
+  app.put('/api/mailwatch', async (req, res) => {
+    const b = req.body;
+    if (!isObject(b)) return res.status(400).json({ error: '请求内容必须是对象' });
+    const mw = store.db.settings.mailWatch;
+    if ('enabled' in b) {
+      if (typeof b.enabled !== 'boolean') return res.status(400).json({ error: '开关的值不合法' });
+      mw.enabled = b.enabled;
+    }
+    if (typeof b.host === 'string' && /^[\w.-]+$/.test(b.host)) mw.host = b.host.slice(0, 60);
+    if (typeof b.user === 'string') mw.user = b.user.trim().slice(0, 80);
+    if (typeof b.authCode === 'string' && b.authCode.trim()) mw.authCode = b.authCode.trim().slice(0, 64);
+    store.save();
+    let test = null;
+    if (b.pollNow === true && mw.enabled && mw.user && mw.authCode) test = await xxtPollNow();
+    const pub = () => ({
+      enabled: mw.enabled,
+      host: mw.host,
+      user: mw.user,
+      authCodeSet: !!mw.authCode,
+      lastUid: mw.lastUid,
+      lastError: mw.lastError,
+      lastPollAt: mw.lastPollAt,
+    });
+    res.json({ ok: true, config: pub(), test });
+  });
+
+  // 自测通道：把一段邮件原文走一遍真实管道（和轮询同规则：先过"是不是学习通"，不开邮箱也能验证）
+  app.post('/api/mailwatch/simulate', async (req, res) => {
+    const b = req.body;
+    if (!isObject(b) || (typeof b.text !== 'string' && typeof b.subject !== 'string')) {
+      return res.status(400).json({ error: '请提供邮件主题/正文' });
+    }
+    const mail = {
+      from: String(b.from || '').slice(0, 80),
+      subject: String(b.subject || ''),
+      text: String(b.text || '').slice(0, 4000),
+    };
+    const before = (store.db.settings.xxtNotices || []).length;
+    if (looksLikeXxt(mail.from, mail.subject, mail.text)) {
+      await xxtHandleNotice(parseXxtNotice(mail));
+    }
+    const after = (store.db.settings.xxtNotices || []).length;
+    res.json({ ok: true, added: after - before, filtered: after === before, notices: (store.db.settings.xxtNotices || []).slice(-3).reverse() });
+  });
+
+  app.post('/api/xxt/confirm', (req, res) => {
+    const b = req.body;
+    const id = String((b && b.id) || '');
+    const h = (store.db.settings.xxtHomeworks || []).find((x) => x.id === id || x.id.startsWith(id));
+    if (!h) return res.status(404).json({ error: '找不到这份作业' });
+    if (!h.draft) return res.status(409).json({ error: '还没有草稿，先点"重做"生成一份' });
+    h.status = 'confirmed';
+    h.updatedAt = Date.now();
+    xxtPushQQ(`✅ 「${h.title}」你确认啦，全文在这，复制去交：\n${h.draft}`, 'homework');
+    store.save();
+    res.json({ ok: true, draft: h.draft });
+  });
+
+  app.post('/api/xxt/redo', (req, res) => {
+    const b = req.body;
+    const id = String((b && b.id) || '');
+    const note = String((b && b.note) || '').slice(0, 200);
+    const h = (store.db.settings.xxtHomeworks || []).find((x) => x.id === id || x.id.startsWith(id));
+    if (!h) return res.status(404).json({ error: '找不到这份作业' });
+    h.note = note;
+    h.status = 'new';
+    h.updatedAt = Date.now();
+    store.save();
+    xxtMakeDraft(h, note).catch((e) => xxtLog('重做异常：' + (e && e.message)));
+    res.json({ ok: true, status: 'generating' });
+  });
+
+  // QQ 桥的主动推送队列（轮询取走、送达销号）
+  app.get('/api/qq/pending', (req, res) => {
+    res.json({ queue: (store.db.settings.qqPushQueue || []).slice(-10) });
+  });
+
+  app.post('/api/qq/notified', (req, res) => {
+    const b = req.body;
+    const ids = Array.isArray(b && b.ids) ? b.ids.map(String) : [];
+    store.db.settings.qqPushQueue = (store.db.settings.qqPushQueue || []).filter((q) => !ids.includes(q.id));
+    store.save();
+    res.json({ ok: true });
+  });
+
+  // 自轮询：每 5 分钟一轮；启动后 10 秒先来一轮（接住关机期间到的通知）。测试环境不自动跑。
+  if (process.env.NO_AUTOSTART !== '1') {
+    const xxtTimer = setInterval(() => {
+      if (!store.db.settings.mailWatch.enabled) return;
+      xxtPollNow().catch(() => {});
+    }, 5 * 60 * 1000);
+    if (xxtTimer.unref) xxtTimer.unref();
+    const xxtBoot = setTimeout(() => {
+      if (store.db.settings.mailWatch.enabled) xxtPollNow().catch(() => {});
+    }, 10000);
+    if (xxtBoot.unref) xxtBoot.unref();
+  }
 
   app.post('/api/persona/reflect', async (req, res) => {
     const p = store.db.settings.persona;
@@ -1092,20 +1528,164 @@ export function createApp(store) {
     res.json({ traits: p.traits });
   });
 
-  /* ---- 记忆机制：自动发现（确认后才记）+ 加强 ---- */
+  /* ---- 记忆树 2.0：静默自动记忆（疑似冲突才问）+ D 盘文件化 ---- */
+
+  const MEMORY_DIR = () => process.env.MEMORY_DIR || 'D:\\AI助手记忆';
+  const MEMORY_BRANCH_DIRS = {
+    about: '🌸 关于我',
+    work: '💼 工作',
+    life: '🍚 生活',
+    preference: '💕 偏好',
+    idea: '💡 灵感',
+    rules: '⚠️ 永久注释',
+  };
+  const MEMORY_BRANCH_KEYS = Object.keys(MEMORY_BRANCH_DIRS);
 
   function memQuotaLeft() {
     const q = store.db.settings.memoryQuota || { hour: 0, count: 0 };
     const h = Math.floor(Date.now() / 3600000);
-    return q.hour === h ? Math.max(0, 2 - q.count) : 2;
+    return q.hour === h ? Math.max(0, 3 - q.count) : 3;
   }
 
-  /** 聊天/屏幕内容里自动发现"值得记住的话"（只产生待确认提议，绝不静默写入） */
+  /** 质量过滤：碎片/空壳/半截话不记 */
+  function memoryQualityOk(text) {
+    const t = String(text || '').trim();
+    if (t.length < 4 || t.length > 80) return false;
+    if (/[：:，,。…]$/.test(t)) return false;
+    if (/^(值得记住|记住了)[：:]/.test(t)) return false;
+    // 模型把提示词/JSON 回吐出来的情况，一律不记
+    if (/^\[\{/.test(t) || /role.*system|记忆整理助手|已有记忆/i.test(t)) return false;
+    return true;
+  }
+
+  /** 归一化指纹（去标点空格），用于全量去重 */
+  function memoryFingerprint(text) {
+    return String(text || '').replace(/[\s，。！？!?、：:；;'"“”‘’（）()【】\[\]·,.…~～]/g, '');
+  }
+
+  function memoryFilePath(m) {
+    const dir = MEMORY_BRANCH_DIRS[m.branch] || MEMORY_BRANCH_DIRS.about;
+    const title =
+      String(m.text || '记忆')
+        .replace(/[\\/:*?"<>|]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 24) || '记忆';
+    const date = String(m.createdAt || now()).slice(0, 10);
+    const name = `${date}-${title}-${String(m.id).slice(0, 8)}.md`;
+    return { abs: path.join(MEMORY_DIR(), dir, name), rel: path.join(dir, name) };
+  }
+
+  function writeMemoryFile(m) {
+    const { abs, rel } = memoryFilePath(m);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(
+      abs,
+      [
+        `# ${m.text}`,
+        `分支：${MEMORY_BRANCH_DIRS[m.branch] || MEMORY_BRANCH_DIRS.about}`,
+        `创建：${m.createdAt}`,
+        `更新：${m.updatedAt}`,
+        '',
+        m.text,
+      ].join('\n'),
+      'utf8',
+    );
+    return rel;
+  }
+
+  function deleteMemoryFile(m) {
+    try {
+      if (m && m.file) fs.rmSync(path.join(MEMORY_DIR(), m.file), { force: true });
+    } catch {
+      // 已不存在
+    }
+  }
+
+  function parseMemoryFile(abs) {
+    try {
+      const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
+      let text = '';
+      let createdAt = null;
+      for (const l of lines) {
+        const t = l.trim();
+        if (t.startsWith('# ')) text = t.slice(2).trim();
+        else if (t.startsWith('创建：')) createdAt = t.replace('创建：', '').trim();
+        else if (t && !t.startsWith('分支：') && !t.startsWith('更新：') && !t.startsWith('---') && !text) text = t;
+      }
+      return { text: String(text).trim(), createdAt };
+    } catch {
+      return null;
+    }
+  }
+
+  /** 双向同步：外部增删改 D 盘文件 ↔ 应用内记忆树（启动与读取时各跑一次） */
+  function syncMemoryFiles() {
+    try {
+      const root = MEMORY_DIR();
+      fs.mkdirSync(root, { recursive: true });
+      const memories = store.db.data.memories;
+      let changed = false;
+      // ① 文件被外部删掉 → 记忆跟着删
+      for (const m of [...memories]) {
+        if (!m.file) continue;
+        if (!fs.existsSync(path.join(root, m.file))) {
+          const i = memories.indexOf(m);
+          if (i >= 0) {
+            memories.splice(i, 1);
+            changed = true;
+          }
+        }
+      }
+      // ② 文件内容被外部改 → 更新记忆文本
+      for (const m of memories) {
+        if (!m.file) continue;
+        const abs = path.join(root, m.file);
+        if (!fs.existsSync(abs)) continue;
+        const parsed = parseMemoryFile(abs);
+        if (parsed && parsed.text && parsed.text !== m.text) {
+          m.text = parsed.text;
+          m.updatedAt = new Date().toISOString();
+          changed = true;
+        }
+      }
+      // ③ 文件夹里有、应用里没有 → 导入
+      const known = new Set(memories.map((m) => (m.file ? path.normalize(m.file) : '')));
+      for (const [key, dir] of Object.entries(MEMORY_BRANCH_DIRS)) {
+        const absDir = path.join(root, dir);
+        if (!fs.existsSync(absDir)) continue;
+        for (const f of fs.readdirSync(absDir)) {
+          if (!f.endsWith('.md')) continue;
+          const rel = path.normalize(path.join(dir, f));
+          if (known.has(rel)) continue;
+          const parsed = parseMemoryFile(path.join(absDir, f));
+          if (!parsed || !memoryQualityOk(parsed.text)) continue;
+          memories.push({
+            id: crypto.randomUUID(),
+            seq: store.nextSeq(),
+            createdAt: parsed.createdAt || new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            branch: key,
+            text: parsed.text,
+            pinned: false,
+            source: 'file',
+            weight: 1,
+            file: rel,
+          });
+          changed = true;
+        }
+      }
+      if (changed) store.save();
+    } catch {
+      // 同步失败不拦业务
+    }
+  }
+
+  /** 聊天/屏幕内容里自动发现值得记住的话（静默自动记忆；疑似冲突才进待确认） */
   async function maybeDiscoverMemory(store, textSource) {
     const s = store.db.settings;
     if (s.autoMemory === false) return;
     if (s.persona && s.persona.freedom === 'quiet') return;
-    if (memQuotaLeft() <= 0) return;
     try {
       const memories = store.db.data.memories || [];
       // ① 自动加强：最近用户消息与旧记忆印证 → 强度+1（确定性，无需模型）
@@ -1122,7 +1702,7 @@ export function createApp(store) {
           }
         }
       }
-      // ② 自动发现：模型从最近对话/屏幕文字里找新记忆
+      // ② 模型发现：只找稳定事实/偏好/决定；疑似与旧记忆矛盾的行以「冲突：」开头
       const recent = (store.db.data.chatMessages || [])
         .slice(-4)
         .map(
@@ -1132,44 +1712,103 @@ export function createApp(store) {
         .join('\n');
       const src = (textSource ? `屏幕内容：${String(textSource).slice(0, 800)}\n` : '') + (recent || '');
       if (!src.trim()) return;
-      const existing = memories.slice(0, 15).map((m) => `· ${m.text}`).join('\n');
+      const existing = memories.map((m) => `· ${m.text}`).join('\n');
       const answer = await quickModelText(store, [
         { role: 'system', content: '你是记忆整理助手。请直接输出结果，不要思考过程。' },
         {
           role: 'user',
-          content: `已有记忆：\n${existing || '（空）'}\n\n从下面的内容里找出"值得记住的、关于用户的新事实/偏好/决定"，最多 2 条，每条一行，直接写内容本身（不要编号、不要解释）；没有就只输出「无」。别重复已有记忆。\n---\n${src}`,
+          content: `已有记忆：\n${existing || '（空）'}\n\n从下面的内容里找出"关于用户的稳定事实/偏好/决定"，最多 2 条，每条一行，直接写内容本身（不要编号、不要解释）；没有就只输出「无」。绝不重复已有记忆里的信息；如果一条新信息和已有某条意思相反（例如以前说"不爱吃辣"现在说"爱吃辣"），这一行要以「冲突：」开头输出。\n---\n${src}`,
         },
-      ], 200, 60000);
+      ], 600, 60000);
       if (!answer) return;
       const lines = answer
         .split(/\n+/)
         .map((l) => l.replace(/^[-\d.、\s]+/, '').trim())
-        .filter((l) => l && l !== '无' && l !== '没有' && !/^#/.test(l))
-        .slice(0, 2);
-      const proposals = [];
-      for (const line of lines) {
-        const text = line.slice(0, 80);
+        .filter(Boolean)
+        .slice(0, 4);
+      let savedCount = 0;
+      for (const raw of lines) {
+        if (raw === '无' || raw === '没有' || /^#/.test(raw)) continue;
+        const isConflict = raw.startsWith('冲突：');
+        const text = raw.replace(/^冲突：/, '').trim().slice(0, 80);
+        if (!memoryQualityOk(text)) continue;
+        // 模型明确标了「冲突：」→ 唯一会打扰用户的情况：进待确认（优先级最高）
+        if (isConflict) {
+          const pending = s.memoryPending || [];
+          if (!pending.some((p) => p.text === text)) {
+            pending.push({ text, branch: guessMemoryBranch(text), at: Date.now(), conflictWith: '' });
+          }
+          s.memoryPending = pending.slice(-4);
+          continue;
+        }
+        // ① 指纹去重：和全部历史记忆比对
+        const fp = memoryFingerprint(text);
         if ((s.memorySeen || []).includes(text)) continue;
-        if (memories.some((m) => similarity(m.text, text) >= 0.55)) continue; // 已存在的只加强不重提
-        proposals.push(text);
+        if (memories.some((m) => memoryFingerprint(m.text) === fp)) continue;
+        // ② 语义去重：同类只加强不新增
+        const same = memories.find(
+          (m) => similarity(m.text, text) >= 0.7 || m.text.includes(text) || text.includes(m.text),
+        );
+        if (same) {
+          same.weight = Math.min(5, (Number(same.weight) || 1) + 1);
+          same.updatedAt = now();
+          continue;
+        }
+        // 相似但措辞不同 → 疑似矛盾，进待确认
+        const softDup = memories.find((m) => {
+          const sim = similarity(m.text, text);
+          return sim >= 0.55 && sim < 0.7;
+        });
+        if (softDup && s.memoryMode !== 'ask') {
+          const pending = s.memoryPending || [];
+          if (!pending.some((p) => p.text === text)) {
+            pending.push({ text, branch: guessMemoryBranch(text), at: Date.now(), conflictWith: softDup.text });
+          }
+          s.memoryPending = pending.slice(-4);
+          continue;
+        }
+        if (s.memoryMode === 'ask') {
+          const pending = s.memoryPending || [];
+          if (!pending.some((p) => p.text === text)) {
+            pending.push({ text, branch: guessMemoryBranch(text), at: Date.now() });
+          }
+          s.memoryPending = pending.slice(-4);
+          continue;
+        }
+        // 静默自动保存：写 D 盘文件 + 索引
+        if (memQuotaLeft() <= 0) break;
+        const m = {
+          id: crypto.randomUUID(),
+          seq: store.nextSeq(),
+          createdAt: now(),
+          updatedAt: now(),
+          branch: guessMemoryBranch(text),
+          text,
+          pinned: false,
+          source: 'discover',
+          weight: 1,
+          file: '',
+        };
+        m.file = writeMemoryFile(m);
+        memories.push(m);
+        savedCount += 1;
+        s.memorySeen = [...(s.memorySeen || []), text].slice(-200);
+        const h = Math.floor(Date.now() / 3600000);
+        const q = s.memoryQuota || { hour: 0, count: 0 };
+        s.memoryQuota = q.hour === h ? { hour: h, count: q.count + 1 } : { hour: h, count: 1 };
       }
-      if (!proposals.length) return;
-      s.memorySeen = [...(s.memorySeen || []), ...proposals].slice(-20);
-      const h = Math.floor(Date.now() / 3600000);
-      const q = s.memoryQuota || { hour: 0, count: 0 };
-      s.memoryQuota = q.hour === h ? { hour: h, count: q.count + proposals.length } : { hour: h, count: proposals.length };
-      s.memoryPending = [
-        ...(s.memoryPending || []),
-        ...proposals.map((text) => ({ text, branch: guessMemoryBranch(text), at: Date.now() })),
-      ].slice(-4);
-      store.save();
+      if (savedCount) store.save();
     } catch {
       // 发现失败静默，不影响聊天
     }
   }
 
   app.get('/api/memory/pending', (req, res) => {
-    res.json({ pending: store.db.settings.memoryPending || [], quotaLeft: memQuotaLeft() });
+    res.json({
+      pending: store.db.settings.memoryPending || [],
+      quotaLeft: memQuotaLeft(),
+      mode: store.db.settings.memoryMode || 'auto',
+    });
   });
 
   app.post('/api/memory/discover', async (req, res) => {
@@ -1191,9 +1830,7 @@ export function createApp(store) {
     const boosted = boostMemoryIfMatched(memories, text);
     let saved = null;
     if (!boosted) {
-      const branch = ['about', 'work', 'life', 'preference', 'idea'].includes(b && b.branch)
-        ? b.branch
-        : guessMemoryBranch(text);
+      const branch = MEMORY_BRANCH_KEYS.includes(b && b.branch) ? b.branch : guessMemoryBranch(text);
       saved = {
         id: crypto.randomUUID(),
         seq: store.nextSeq(),
@@ -1204,7 +1841,9 @@ export function createApp(store) {
         pinned: false,
         source: (b && b.source) || 'discover',
         weight: 1,
+        file: '',
       };
+      saved.file = writeMemoryFile(saved); // 落 D 盘文件
       memories.push(saved);
     }
     s.memoryPending = (s.memoryPending || []).filter((p) => p.text !== text);
@@ -1216,8 +1855,29 @@ export function createApp(store) {
     const b = req.body;
     const s = store.db.settings;
     const text = String((b && b.text) || '').trim();
-    if (text) s.memorySeen = [...(s.memorySeen || []), text].slice(-20);
+    if (text) s.memorySeen = [...(s.memorySeen || []), text].slice(-200);
     s.memoryPending = (s.memoryPending || []).filter((p) => p.text !== text);
+    store.save();
+    res.json({ ok: true });
+  });
+
+  // 最近自动记住的（前端静默提示 + 撤销用）
+  app.get('/api/memory/recent', (req, res) => {
+    const since = Date.now() - 10 * 60 * 1000;
+    const list = (store.db.data.memories || [])
+      .filter((m) => m.source !== 'file' && new Date(m.createdAt).getTime() > since)
+      .slice(-3);
+    res.json({ recent: list });
+  });
+
+  // 撤销一条自动记忆（删索引 + 删 D 盘文件）
+  app.post('/api/memory/undo', (req, res) => {
+    const id = String((req.body && req.body.id) || '');
+    const memories = store.db.data.memories;
+    const i = memories.findIndex((m) => m.id === id);
+    if (i === -1) return res.status(404).json({ error: '找不到这条记忆' });
+    const [removed] = memories.splice(i, 1);
+    deleteMemoryFile(removed);
     store.save();
     res.json({ ok: true });
   });
@@ -1237,7 +1897,7 @@ export function createApp(store) {
 
   app.get('/api/export', (req, res) => {
     res.json({
-      app: '我的工作台',
+      app: 'AI 助手',
       version: 1,
       exportedAt: now(),
       settings: store.db.settings,
@@ -1262,6 +1922,14 @@ export function createApp(store) {
     }
     store.backupNow('wipe');
     store.reset();
+    // 记忆树文件一起清空（数据与 D 盘文件夹保持一致）
+    try {
+      for (const dir of Object.values(MEMORY_BRANCH_DIRS)) {
+        fs.rmSync(path.join(MEMORY_DIR(), dir), { recursive: true, force: true });
+      }
+    } catch {
+      // 清不掉不影响清空主数据
+    }
     res.json({ ok: true });
   });
 
@@ -1324,6 +1992,7 @@ export function createApp(store) {
     }
     const s = store.db.settings;
     const list = Array.isArray(s.models) ? s.models : [];
+    const chatPorts = ['chat', 'qwen', 'coder'].map((k) => MODEL_DEFS[k] && MODEL_DEFS[k].port).filter(Boolean);
     const data = await Promise.all(
       list.map(async (m) => ({
         id: m.id,
@@ -1334,6 +2003,8 @@ export function createApp(store) {
         note: m.note || '',
         active: m.id === s.activeModelId,
         online: await probeModel(m),
+        // 聊天模型共用一个显卡位：一起勾选时前端提示"不能同时运行，会自动切换"
+        slot: chatPorts.some((p) => String(m.baseUrl || '').includes(`:${p}/`)) ? 'chat' : 'other',
       })),
     );
     modelsStatusCache = { at: Date.now(), data };
@@ -1346,10 +2017,7 @@ export function createApp(store) {
       return res.status(400).json({ error: '请求格式不对' });
     }
     const lastUser = [...body.messages].reverse().find((m) => m && m.role === 'user');
-    const route = await resolveBestModel(store, lastUser ? lastUser.content : '');
-    const api = route.pick;
-    const base = (api.baseUrl || '').replace(/\/+$/, '');
-    if (!base) return res.status(400).json({ error: '还没有配置本地模型服务' });
+    const route = await autoSwitchRoute(await resolveBestModel(store, lastUser ? lastUser.content : ''));
     const outMessages = body.messages.slice(-20).map((m) => ({ role: m.role, content: m.content }));
     // 记忆树：开启时把记忆作为系统提示带给模型（钉住的优先，总量约 1200 字以内）
     if (store.db.settings.memoryEnabled !== false) {
@@ -1362,45 +2030,65 @@ export function createApp(store) {
     store.save();
     maybeDiscoverMemory(store).catch(() => {});
     const ctrl = new AbortController();
-    res.on('close', () => ctrl.abort());
-    try {
-      const upstream = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...modelHeaders(api) },
-        signal: ctrl.signal,
-        body: JSON.stringify({
-          model: api.model || 'local-model',
-          messages: outMessages,
-          stream: true,
-          temperature: 0.6,
-          max_tokens: 2048,
-        }),
-      });
-      if (!upstream.ok || !upstream.body) {
-        const text = await upstream.text().catch(() => '');
-        const hint =
-          upstream.status === 402 ? '（这个模型的余额不足）' : upstream.status === 401 ? '（密钥不对或没权限）' : '';
-        return res.status(502).json({ error: `模型服务返回异常（${upstream.status}）${hint}${text.slice(0, 120)}` });
+    let closed = false;
+    res.on('close', () => {
+      closed = true;
+      ctrl.abort();
+    });
+    // 自动调度：按优先级逐个尝试候选模型，选中的挂了就换下一个（真正的自动回退）
+    let lastErr = null;
+    let hasBase = false;
+    for (const cand of route.candidates) {
+      if (closed) return;
+      const base = (cand.baseUrl || '').replace(/\/+$/, '');
+      if (!base) continue;
+      hasBase = true;
+      try {
+        const upstream = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...modelHeaders(cand) },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            model: cand.model || 'local-model',
+            messages: mergeSystemMessages(outMessages),
+            stream: true,
+            temperature: 0.6,
+            max_tokens: 2048,
+          }),
+        });
+        if (!upstream.ok || !upstream.body) {
+          const text = await upstream.text().catch(() => '');
+          const hint =
+            upstream.status === 402 ? '（这个模型的余额不足）' : upstream.status === 401 ? '（密钥不对或没权限）' : '';
+          // 认证/权限问题：不换模型兜底，直接如实报错
+          if (upstream.status === 401 || upstream.status === 402 || upstream.status === 403) {
+            return res.status(502).json({ error: `模型服务返回异常（${upstream.status}）${hint}${text.slice(0, 120)}` });
+          }
+          lastErr = `模型服务返回异常（${upstream.status}）${hint}${text.slice(0, 120)}`;
+          continue;
+        }
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        // 先发一条"元信息"：这次由哪个模型回答（自动调度时前端展示用）
+        res.write(`data: {"meta":{"model":"${cand.model}","name":"${cand.name}","auto":${route.auto ? 'true' : 'false'},"wanted":"${route.wanted || ''}","switched":"${route.switched || ''}","switchedLabel":"${(route.switchedLabel || '').replace(/"/g, '')}"}}\n\n`);
+        const reader = upstream.body.getReader();
+        const decoder = new TextDecoder();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(decoder.decode(value, { stream: true }));
+        }
+        res.end();
+        return;
+      } catch (e) {
+        if (closed || res.headersSent) return;
+        lastErr = `连不上模型：${e && e.message}`;
       }
-      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
-      // 先发一条"元信息"：这次由哪个模型回答（自动调度时前端展示用）
-      res.write(`data: {"meta":{"model":"${api.model}","name":"${api.name}","auto":${route.auto ? 'true' : 'false'}}}\n\n`);
-      const reader = upstream.body.getReader();
-      const decoder = new TextDecoder();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        res.write(decoder.decode(value, { stream: true }));
-      }
-      res.end();
-    } catch (e) {
-      if (!res.headersSent) {
-        return res.status(502).json({ error: '连不上本地模型服务：请先双击 D 盘 DeepSeek-R1-7B 里的「启动模型.bat」' });
-      }
-      res.end();
     }
+    if (!hasBase) return res.status(400).json({ error: '还没有配置本地模型服务' });
+    const hint = '请先双击 D 盘 DeepSeek-R1-7B 里的「启动模型.bat」';
+    res.status(502).json({ error: `${lastErr ? `${lastErr}；` : ''}${hint}` });
   });
 
   app.post('/api/reveal-data-folder', (req, res) => {
@@ -1418,6 +2106,7 @@ export function createApp(store) {
   app.get('/api/:collection', (req, res) => {
     const c = req.params.collection;
     if (!isCollection(c)) return res.status(404).json({ error: '未知的数据集合' });
+    if (c === 'memories') syncMemoryFiles(); // 读取前先和 D 盘文件夹对账
     res.json(store.db.data[c]);
   });
 
@@ -1465,6 +2154,10 @@ export function createApp(store) {
     const idx = list.findIndex((x) => x.id === id);
     if (idx === -1) return res.status(404).json({ error: '找不到这条记录' });
     const [removed] = list.splice(idx, 1);
+    // 记忆：顺手把 D 盘上的记忆文件也删掉
+    if (c === 'memories' && removed && removed.file) {
+      deleteMemoryFile(removed);
+    }
     // 录音笔记 / 素材文件：顺手把磁盘上的文件也删掉（路径必须落在数据目录里）
     if ((c === 'lessonNotes' || c === 'files') && removed && (removed.audioFile || removed.file)) {
       const abs = safeDataPath(store.dataDir, removed.audioFile || removed.file);
@@ -1670,11 +2363,15 @@ export function createApp(store) {
 
   const MODEL_DIR = () => process.env.MODEL_DIR || 'D:\\DeepSeek-R1-7B';
   const localChildren = new Map(); // kind -> child process
+  // 测试隔离：MODEL_PORT_BASE=9000 时端口整体挪到 9080-9083，绝不碰真机端口
+  const MODEL_PORT_BASE = process.env.MODEL_PORT_BASE ? Number(process.env.MODEL_PORT_BASE) : null;
+  const effPort = (p) => (MODEL_PORT_BASE ? MODEL_PORT_BASE + (p % 1000) : p);
 
   const MODEL_DEFS = {
     chat: {
       label: '💬 聊天 · DeepSeek-R1-7B',
-      port: 8080,
+      note: '深度思考 · 数学/逻辑/推理题（慢，想得深）',
+      port: effPort(8080),
       args: () => [
         ['llama-cuda\\llama-server.exe', ['-m', 'model\\DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf', '-a', 'deepseek-r1-7b', '--host', '127.0.0.1', '--port', '8080', '-c', '4096', '-ngl', '99']],
         ['llama\\llama-server.exe', ['-m', 'model\\DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf', '-a', 'deepseek-r1-7b', '--host', '127.0.0.1', '--port', '8080', '-c', '4096']],
@@ -1682,16 +2379,35 @@ export function createApp(store) {
     },
     vision: {
       label: '👁 视觉 · Qwen2.5-VL-3B',
-      port: 8083,
+      note: '看图/看视频 · 柳月虹的眼睛',
+      port: effPort(8083),
       args: () => [
         ['llama\\llama-server.exe', ['-m', 'vision\\ggml-model-q4_k_m.gguf', '--mmproj', 'vision\\mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf', '--host', '127.0.0.1', '--port', '8083', '-c', '4096', '-ngl', '0']],
       ],
     },
     qwen: {
       label: '💬 聊天 · 千问 7B（日常大脑）',
-      port: 8081,
+      note: '日常聊天 · 快（默认大脑）',
+      port: effPort(8081),
       args: () => [
         ['llama-cuda\\llama-server.exe', ['-m', 'model\\qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf', '-a', 'qwen2.5-7b-instruct', '--host', '127.0.0.1', '--port', '8081', '-c', '4096', '-ngl', '99']],
+      ],
+    },
+    coder: {
+      label: '💻 编程 · Coder 7B',
+      note: '编程 · 写代码/找 bug',
+      port: effPort(8082),
+      args: () => [
+        ['llama-cuda\\llama-server.exe', ['-m', 'model\\qwen2.5-coder-7b-instruct-q4_0.gguf', '-a', 'qwen2.5-coder-7b', '--host', '127.0.0.1', '--port', '8082', '-c', '4096', '-ngl', '99']],
+      ],
+    },
+    qwen4: {
+      label: '💬 聊天 · Qwen3.5-4B',
+      note: '轻量全才 · 快（新模型）',
+      port: effPort(8084),
+      args: () => [
+        ['llama-cuda\\llama-server.exe', ['-m', 'model\\Qwen3.5-4B-Q4_K_M.gguf', '-a', 'qwen3.5-4b', '--host', '127.0.0.1', '--port', '8084', '-c', '4096', '-ngl', '99']],
+        ['llama\\llama-server.exe', ['-m', 'model\\Qwen3.5-4B-Q4_K_M.gguf', '-a', 'qwen3.5-4b', '--host', '127.0.0.1', '--port', '8084', '-c', '4096']],
       ],
     },
   };
@@ -1718,12 +2434,31 @@ export function createApp(store) {
     }
   }
 
+  /** 找可用的启动程序（只找不 spawn），给 ensure 先确认"能启动"再动冲突模型 */
+  function modelLauncher(kind) {
+    const def = MODEL_DEFS[kind];
+    const dir = MODEL_DIR();
+    const exe = def.args().find(([rel]) => fs.existsSync(path.join(dir, rel)));
+    return exe || null;
+  }
+
   function startLocalModel(kind) {
     const def = MODEL_DEFS[kind];
     const dir = MODEL_DIR();
-    const candidates = def.args();
-    const exe = candidates.find(([rel]) => fs.existsSync(path.join(dir, rel)));
-    if (!exe) return null;
+    // 测试环境：用假模型服务代替真实 llama-server（命令 + 端口参数）
+    if (process.env.FAKE_MODEL_CMD) {
+      const [cmd, ...rest] = process.env.FAKE_MODEL_CMD.split(' ');
+      const child = spawn(cmd, [...rest, String(def.port)], {
+        detached: true,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+      localChildren.set(kind, child);
+      child.once('exit', () => localChildren.delete(kind));
+      return child;
+    }
+    const exe = modelLauncher(kind);
     const [, argv] = exe;
     const child = spawn(path.join(dir, exe[0]), argv, {
       cwd: dir,
@@ -1742,12 +2477,13 @@ export function createApp(store) {
     for (const [kind, def] of Object.entries(MODEL_DEFS)) {
       const { missing } = modelNeeds(kind);
       const online = await probePort(def.port);
-      out.push({ kind, label: def.label, port: def.port, online, files: !missing, running: Boolean(localChildren.get(kind)) });
+      out.push({ kind, label: def.label, note: def.note || '', port: def.port, online, files: !missing, running: Boolean(localChildren.get(kind)) });
     }
     const whisper = whisperPaths();
     out.push({
       kind: 'whisper',
       label: '👂 语音 · Whisper（按需调用）',
+      note: '语音转文字 · 录音总结',
       port: 0,
       online: Boolean(whisper.bin && whisper.model),
       files: Boolean(whisper.bin && whisper.model),
@@ -1756,54 +2492,255 @@ export function createApp(store) {
     res.json({ models: out });
   });
 
+  const CHAT_KINDS = ['chat', 'qwen', 'coder', 'qwen4'];
+
+  /** 模型管家是否被关掉（开关关 / 测试环境禁自动启动） */
+  function autoManageDisabled() {
+    if (process.env.NO_AUTOSTART === '1') return 'env';
+    if (store.db.settings.autoManage === false) return 'off';
+    return null;
+  }
+
+  /** 按端口找到 llama-server 进程并结束它（关掉"手动打开"的冲突模型；只杀模型进程） */
+  async function killByPort(port) {
+    if (process.platform !== 'win32') return false;
+    const net = await new Promise((resolve) => {
+      exec('netstat -ano -p tcp', { windowsHide: true }, (err, stdout) => resolve(err ? '' : String(stdout)));
+    });
+    const line = String(net)
+      .split(/\r?\n/)
+      .find((l) => l.includes(`127.0.0.1:${port}`) && /\sLISTENING\s/.test(l));
+    const pid = line && line.trim().split(/\s+/).pop();
+    if (!pid || !/^\d+$/.test(pid)) return false;
+    const info = await new Promise((resolve) => {
+      exec(`tasklist /FI "PID eq ${pid}"`, { windowsHide: true }, (err, stdout) => resolve(err ? '' : String(stdout)));
+    });
+    if (!/llama-server\.exe/i.test(info)) return false; // 不是模型进程，绝不误杀
+    await new Promise((resolve) => {
+      exec(`taskkill /PID ${pid} /F`, { windowsHide: true }, () => resolve());
+    });
+    return true;
+  }
+
+  /** 停掉一个模型：自己拉起的孩子直接杀；手动开的按端口找 llama-server 杀 */
+  async function stopLocalKind(kind) {
+    const def = MODEL_DEFS[kind];
+    if (!def) return { kind, stopped: false, how: 'none' };
+    const child = localChildren.get(kind);
+    if (child) {
+      try {
+        child.kill();
+      } catch {
+        // 已退
+      }
+      localChildren.delete(kind);
+      return { kind, stopped: true, how: 'child' };
+    }
+    const killed = await killByPort(def.port);
+    return { kind, stopped: killed, how: killed ? 'manual' : 'none' };
+  }
+
+  /**
+   * 确保某个模型在跑（模型管家核心）：
+   * - 已在跑 → already
+   * - 聊天模型共用一个显卡位 → 自动关掉正在跑的其它聊天模型（包括手动开的）
+   * - 文件不全 / 没有启动程序 → 返回原因，不硬来
+   * - 并发去重：同一个模型已在启动中时，等待同一个结果，绝不重复拉起（防内存被双份占用）
+   */
+  const startingKinds = new Map(); // kind -> Promise
+
+  async function ensureLocalModel(kind, waitMs = 30000) {
+    const def = MODEL_DEFS[kind];
+    if (!def) return { ok: false, reason: 'bad-kind' };
+    if (await probePort(def.port)) return { ok: true, already: true, kind };
+    const inflight = startingKinds.get(kind);
+    if (inflight) return inflight;
+    const p = doEnsureLocalModel(kind, waitMs).finally(() => startingKinds.delete(kind));
+    startingKinds.set(kind, p);
+    return p;
+  }
+
+  async function doEnsureLocalModel(kind, waitMs) {
+    const def = MODEL_DEFS[kind];
+    // 先确认能启动（文件/启动程序都在），再动"关冲突"——绝不为启动失败白杀正在跑的模型
+    const { missing } = modelNeeds(kind);
+    if (missing) return { ok: false, reason: 'files', error: `${def.label} 的文件还不全（可能还在后台下载）` };
+    if (!process.env.FAKE_MODEL_CMD && !modelLauncher(kind)) {
+      return { ok: false, reason: 'launcher', error: '找不到可用的启动程序' };
+    }
+    const stopped = [];
+    if (CHAT_KINDS.includes(kind)) {
+      for (const other of CHAT_KINDS) {
+        if (other === kind) continue;
+        if (await probePort(MODEL_DEFS[other].port)) {
+          const r = await stopLocalKind(other);
+          if (r.stopped) stopped.push(other);
+        }
+      }
+      if (stopped.length) await new Promise((r) => setTimeout(r, 1500)); // 等端口释放
+    }
+    const child = startLocalModel(kind);
+    if (!child) return { ok: false, reason: 'launcher', error: '找不到可用的启动程序' };
+    const ticks = Math.max(1, Math.ceil(waitMs / 2000));
+    for (let i = 0; i < ticks; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      if (await probePort(def.port)) return { ok: true, kind, started: true, stopped, warming: false };
+    }
+    return { ok: true, kind, started: true, stopped, warming: true };
+  }
+
+  /** 设置里某个 kind 对应的模型条目（按端口认） */
+  function entryForKind(kind) {
+    const def = MODEL_DEFS[kind];
+    if (!def) return null;
+    const list = Array.isArray(store.db.settings.models) ? store.db.settings.models : [];
+    return list.find((m) => String(m.baseUrl || '').includes(`:${def.port}/`)) || null;
+  }
+
+  /**
+   * 自动调度 + 模型管家：任务想要的模型没在跑时，自动启动它（自动关掉冲突模型），
+   * 并把它放到候选列表最前面；起不来则维持原候选链（仍然能自动降级）。
+   */
+  async function autoSwitchRoute(route) {
+    if (!route || autoManageDisabled()) return route;
+    if (route.auto !== true) {
+      // 手动模式自愈：激活的模型没在跑就自动拉起（切换模型后、重启后照常能聊），自动关掉冲突模型
+      const entry = (store.db.settings.models || []).find((m) => m.id === store.db.settings.activeModelId);
+      if (!entry) return route;
+      const kind =
+        Object.keys(MODEL_DEFS).find(
+          (k) =>
+            MODEL_DEFS[k].port &&
+            CHAT_KINDS.includes(k) &&
+            String(entry.baseUrl || '').includes(`:${MODEL_DEFS[k].port}/`),
+        ) || '';
+      if (!kind) return route;
+      await ensureLocalModel(kind, 40000); // ensureLocalModel 内部做并发去重
+      return route;
+    }
+    const kind = route.wanted === 'code' ? 'coder' : route.wanted === 'reasoning' ? 'chat' : 'qwen';
+    if (!MODEL_DEFS[kind]) return route;
+    const entry = entryForKind(kind);
+    if (!entry) return route; // 设置里没有这个本机模型条目 → 路由表不认识，不动模型管家
+    const poolIds =
+      Array.isArray(store.db.settings.selectedModels) && store.db.settings.selectedModels.length
+        ? store.db.settings.selectedModels
+        : null;
+    if (poolIds && !poolIds.includes(entry.id)) return route; // 不在用户多选的池里 → 不自动启动它
+    const r = await ensureLocalModel(kind, 40000); // ensureLocalModel 内部做并发去重
+    const use = (k, res) => {
+      const e = entryForKind(k);
+      if (!e || !res || !res.ok) return null;
+      const ensuredPick = {
+        id: e.id,
+        name: e.name || e.model,
+        type: e.type || 'local',
+        baseUrl: e.baseUrl,
+        model: e.model,
+        apiKey: e.apiKey || '',
+      };
+      const others = (route.candidates || []).filter((c) => c.baseUrl !== ensuredPick.baseUrl);
+      return { ...route, pick: ensuredPick, candidates: [ensuredPick, ...others], switched: k, switchedLabel: MODEL_DEFS[k].label };
+    };
+    const direct = use(kind, r);
+    if (direct) return direct;
+    // 目标模型起不来：如果现在一个聊天模型都没有，按顺序试试拉起别的（打开助手/发消息时自愈）
+    if (!route.anyOnline) {
+      for (const k of CHAT_KINDS) {
+        if (k === kind) continue;
+        const { missing } = modelNeeds(k);
+        if (missing) continue;
+        const rr = await ensureLocalModel(k, 40000);
+        const alt = use(k, rr);
+        if (alt) return alt;
+      }
+    }
+    return route;
+  }
+
   app.post('/api/local/start', async (req, res) => {
     const kind = String((req.body && req.body.kind) || '');
     const def = MODEL_DEFS[kind];
     if (!def) return res.status(400).json({ error: '没有这个模型' });
-    if (await probePort(def.port)) return res.json({ ok: true, already: true });
-    // 聊天模型只有一个显卡位：启动另一个前先把"自己拉起的"那个停掉；手动开的则提示
-    if (kind === 'chat' || kind === 'qwen') {
-      const otherKind = kind === 'chat' ? 'qwen' : 'chat';
-      const otherDef = MODEL_DEFS[otherKind];
-      const otherOnline = await probePort(otherDef.port);
-      if (otherOnline) {
-        const child = localChildren.get(otherKind);
-        if (child) {
-          try {
-            child.kill();
-          } catch {
-            // 已退
-          }
-          localChildren.delete(otherKind);
-          await new Promise((r) => setTimeout(r, 1500));
-        } else {
-          return res.status(409).json({ error: `${otherDef.label} 正在跑（占着显卡）——先把它的窗口关掉，再启动这个` });
-        }
-      }
-    }
-    const { missing } = modelNeeds(kind);
-    if (missing) return res.status(409).json({ error: `${def.label} 的文件还不全（可能还在后台下载），稍后再试` });
-    const child = startLocalModel(kind);
-    if (!child) return res.status(409).json({ error: '找不到可用的启动程序' });
-    // 等它起来（最多 30 秒）
-    for (let i = 0; i < 15; i++) {
-      await new Promise((r) => setTimeout(r, 2000));
-      if (await probePort(def.port)) return res.json({ ok: true });
-    }
-    res.json({ ok: true, warming: true });
+    const r = await ensureLocalModel(kind);
+    if (!r.ok) return res.status(409).json({ error: r.error || '启动失败' });
+    res.json({ ok: true, already: r.already, stopped: r.stopped || [], warming: r.warming });
   });
 
-  app.post('/api/local/stop', (req, res) => {
+  app.post('/api/local/stop', async (req, res) => {
     const kind = String((req.body && req.body.kind) || '');
-    const child = localChildren.get(kind);
-    if (!child) return res.json({ ok: true, none: true });
-    try {
-      child.kill();
-    } catch {
-      // 已经退了
+    const r = await stopLocalKind(kind);
+    res.json({ ok: true, none: !r.stopped, how: r.how });
+  });
+
+  // 一键全部关闭：把所有在跑的模型都停掉（包括手动开的），返回被停的列表
+  app.post('/api/local/stop-all', async (req, res) => {
+    const stopped = [];
+    for (const kind of Object.keys(MODEL_DEFS)) {
+      const r = await stopLocalKind(kind);
+      if (r.stopped) stopped.push(kind);
     }
-    localChildren.delete(kind);
-    res.json({ ok: true });
+    res.json({ ok: true, stopped });
+  });
+
+  // 模型管家：打开 AI 助手时调用——自动启动需要的模型（聊天 + 视觉，全部能力就位）
+  app.post('/api/local/ensure', async (req, res) => {
+    const guard = autoManageDisabled();
+    if (guard) return res.json({ ok: false, reason: guard });
+    let kind = String((req.body && req.body.kind) || '');
+    // 也支持按模型 id 启动：切换模型时前端传 modelId，按条目端口认 kind
+    const modelId = String((req.body && req.body.modelId) || '');
+    if (!kind && modelId) {
+      const entry = (store.db.settings.models || []).find((m) => m.id === modelId);
+      if (!entry) return res.status(404).json({ error: '没有这个模型' });
+      kind =
+        Object.keys(MODEL_DEFS).find(
+          (k) => MODEL_DEFS[k].port && String(entry.baseUrl || '').includes(`:${MODEL_DEFS[k].port}/`),
+        ) || '';
+      if (!kind) return res.json({ ok: false, reason: 'not-local', error: '这个不是本机模型，不需要启动' });
+    }
+    if (kind) {
+      if (!MODEL_DEFS[kind]) return res.status(400).json({ error: '没有这个模型' });
+      const r = await ensureLocalModel(kind, 45000);
+      return res.json({
+        ok: r.ok,
+        reason: r.reason || '',
+        started: r.started ? [MODEL_DEFS[kind].label] : [],
+        stopped: r.stopped || [],
+        already: Boolean(r.already),
+        warming: Boolean(r.warming),
+      });
+    }
+    // 默认组合：聊天（哪个在跑就保持哪个；都没跑就按优先级开）+ 视觉（CPU 运行，和聊天不冲突）
+    const started = [];
+    const errors = [];
+    const anyChat = (await Promise.all(CHAT_KINDS.map((k) => probePort(MODEL_DEFS[k].port)))).some(Boolean);
+    if (!anyChat) {
+      let prefer = ['qwen', 'chat', 'coder'];
+      if (store.db.settings.autoRoute === false) {
+        const active = (store.db.settings.models || []).find((m) => m.id === store.db.settings.activeModelId);
+        const k = active && CHAT_KINDS.find((x) => String(active.baseUrl || '').includes(`:${MODEL_DEFS[x].port}/`));
+        if (k) prefer = [k, ...CHAT_KINDS.filter((x) => x !== k)];
+      }
+      for (const k of prefer) {
+        const { missing } = modelNeeds(k);
+        if (missing) continue;
+        const r = await ensureLocalModel(k, 45000);
+        if (r.ok) {
+          started.push(MODEL_DEFS[k].label);
+          break;
+        }
+        if (r.reason) errors.push(`${MODEL_DEFS[k].label}: ${r.reason}`);
+      }
+    }
+    if (!(await probePort(MODEL_DEFS.vision.port))) {
+      const { missing } = modelNeeds('vision');
+      if (!missing) {
+        const r = await ensureLocalModel('vision', 45000);
+        if (r.ok) started.push(MODEL_DEFS.vision.label);
+      }
+    }
+    res.json({ ok: true, started, errors });
   });
 
   const OLLAMA_URL = () => process.env.OLLAMA_URL || 'http://127.0.0.1:11434/v1';
@@ -2049,6 +2986,8 @@ export function createApp(store) {
     });
   }
 
+  syncMemoryFiles(); // 启动时与 D 盘记忆文件夹对账（外部增删改都认）
+
   return app;
 }
 
@@ -2137,7 +3076,7 @@ if (isCli) {
     const pin = app?.locals?.lanPin || '';
     const lan = lanAddresses();
     console.log('');
-    console.log(`🌸 我的工作台已启动： http://localhost:${port}`);
+    console.log(`🌸 AI 助手已启动： http://localhost:${port}`);
     console.log('   数据已实时保存。关闭这个窗口即退出，不影响数据。');
     if (lan.length) {
       console.log('');

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -7,7 +7,7 @@ test.beforeEach(async ({ request }) => {
 
 test('设计稿页：展示四张概念稿卡片和总览入口', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-design').click();
+  await openModule(page, 'design');
   await expect(page.getByTestId('page-design')).toBeVisible();
   for (const key of ['wechat', 'qq', 'cxx', 'fs']) {
     await expect(page.getByTestId(`draft-${key}`)).toBeVisible();
@@ -18,7 +18,7 @@ test('设计稿页：展示四张概念稿卡片和总览入口', async ({ page 
 
 test('设计稿页：点卡片新开标签页，概念稿能打开并且可以交互', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-design').click();
+  await openModule(page, 'design');
 
   const [draft] = await Promise.all([
     page.context().waitForEvent('page'),
@@ -53,7 +53,7 @@ test('设计稿页：点卡片新开标签页，概念稿能打开并且可以�
 
 test('设计稿页：微信桌面版（三栏布局）可用', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-design').click();
+  await openModule(page, 'design');
   const [desk] = await Promise.all([
     page.context().waitForEvent('page'),
     page.getByTestId('draft-wxdesk').click(),
@@ -72,7 +72,7 @@ test('设计稿页：微信桌面版（三栏布局）可用', async ({ page }) 
 
 test('设计稿页：学习通桌面版（粉蓝三栏布局）可用', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-design').click();
+  await openModule(page, 'design');
   const [desk] = await Promise.all([
     page.context().waitForEvent('page'),
     page.getByTestId('draft-cxxdesk').click(),
@@ -99,7 +99,7 @@ test('设计稿页：学习通桌面版（粉蓝三栏布局）可用', async ({
 
 test('设计稿页：总览入口打开总览页', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-design').click();
+  await openModule(page, 'design');
   const [indexPage] = await Promise.all([
     page.context().waitForEvent('page'),
     page.getByTestId('open-concept-index').click(),

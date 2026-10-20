@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import http from 'node:http';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -8,8 +8,8 @@ test.beforeEach(async ({ request }) => {
 
 async function openMemoryTab(page: import('@playwright/test').Page) {
   await page.goto('/');
-  await page.getByTestId('nav-assistant').click();
-  await page.getByTestId('assistant-tab-memory').click();
+  await page.getByTestId('page-assistant').waitFor();
+  await openModule(page, 'memory');
   await expect(page.getByTestId('memory-tree')).toBeVisible();
 }
 
@@ -88,7 +88,7 @@ test('记忆树：对话里说"记住"→ 确认卡 → 入树（用桩模型）
       data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub-r1' } },
     });
     await page.goto('/');
-    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('page-assistant').waitFor();
     await expect(page.getByTestId('model-online')).toBeVisible();
 
     await page.getByTestId('chat-input').fill('记住：我周末不接工作电话');
@@ -139,7 +139,7 @@ test('对话里让它记录：加任务 / 记体重 / 备忘 → 确认执行后
       data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub-r1' } },
     });
     await page.goto('/');
-    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('page-assistant').waitFor();
 
     // ① 加任务 → 确认 → 真的进今日计划
     await page.getByTestId('chat-input').fill('加任务：明天交方案');
@@ -202,7 +202,7 @@ test('记忆树：🍃 按钮把回答收藏进树；设置里可关闭记忆', 
       data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub-r1' } },
     });
     await page.goto('/');
-    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('page-assistant').waitFor();
     await page.getByTestId('chat-input').fill('怎么提高专注力');
     await page.getByTestId('chat-input').press('Enter');
     await expect(page.getByTestId('chat-answer').first()).toContainText('番茄钟');
@@ -214,7 +214,7 @@ test('记忆树：🍃 按钮把回答收藏进树；设置里可关闭记忆', 
     expect(memories.some((m: any) => m.source === 'chat' && m.text.includes('番茄钟'))).toBeTruthy();
 
     // 设置页开关存在且可关
-    await page.getByTestId('nav-settings').click();
+    await openModule(page, 'settings');
     await expect(page.getByTestId('memory-toggle')).toBeChecked();
     await page.getByTestId('memory-toggle').uncheck();
     const settings = await (await request.get('/api/settings')).json();
@@ -246,7 +246,7 @@ test('对话记录：刷新（相当于关机重开）后还在，可一键清�
       data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub-r1' } },
     });
     await page.goto('/');
-    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('page-assistant').waitFor();
     await page.getByTestId('chat-input').fill('你好呀');
     await page.getByTestId('chat-input').press('Enter');
     await expect(page.getByTestId('chat-answer').first()).toContainText('我在的');
@@ -261,15 +261,15 @@ test('对话记录：刷新（相当于关机重开）后还在，可一键清�
 
     // 刷新（相当于关掉窗口重新打开）后，对话还在
     await page.reload();
-    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('page-assistant').waitFor();
     await expect(page.getByTestId('chat-question')).toHaveCount(1);
     await expect(page.getByTestId('chat-answer')).toHaveCount(1);
     await expect(page.getByTestId('chat-question').first()).toContainText('你好呀');
     await expect(page.getByTestId('chat-answer').first()).toContainText('我在的');
 
     // 去别的页面转一圈再回来，也还在
-    await page.getByTestId('nav-home').click();
-    await page.getByTestId('nav-assistant').click();
+    await openModule(page, 'overview');
+    await page.getByTestId('page-assistant').waitFor();
     await expect(page.getByTestId('chat-question')).toHaveCount(1);
 
     // 清空全部对话（两步确认）→ 屏幕清空，数据文件里也没了
@@ -307,7 +307,7 @@ test('对话记录按天分组：可以只清掉某一天，其它天的还在',
       data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub-r1' } },
     });
     await page.goto('/');
-    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('page-assistant').waitFor();
     await page.getByTestId('chat-input').fill('今天的消息');
     await page.getByTestId('chat-input').press('Enter');
     await expect(page.getByTestId('chat-answer').first()).toContainText('好的呀');
@@ -323,7 +323,7 @@ test('对话记录按天分组：可以只清掉某一天，其它天的还在',
     expect((await request.post('/api/import', { data: exported })).ok()).toBeTruthy();
 
     await page.reload();
-    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('page-assistant').waitFor();
     // 两段：昨天在前、今天在后，各自带条数
     await expect(page.getByTestId('chat-day-label-0')).toContainText('昨天');
     await expect(page.getByTestId('chat-day-label-0')).toContainText('2 条');
@@ -360,7 +360,7 @@ test('对话记录按天分组：可以只清掉某一天，其它天的还在',
   }
 });
 
-test('记忆机制：聊完她自动发现值得记住的话 → 确认卡 → 入树（加强不重复）', async ({ page, request }) => {
+test('记忆机制：聊完她静默自动记住 → 轻提示可撤销 → 重复只加强', async ({ page, request }) => {
   const stub = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (d) => (raw += d));
@@ -392,28 +392,32 @@ test('记忆机制：聊完她自动发现值得记住的话 → 确认卡 → �
       data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub-r1' } },
     });
     await page.goto('/');
-    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('page-assistant').waitFor();
     await page.getByTestId('chat-input').fill('我下周三要答辩');
     await page.getByTestId('chat-input').press('Enter');
     await expect(page.getByTestId('chat-answer').first()).toContainText('好的呀');
 
-    // 过几秒她发现"值得记住的" → 确认卡
-    await expect(page.getByTestId('mem-propose')).toBeVisible({ timeout: 20000 });
-    await expect(page.getByTestId('mem-propose-text')).toContainText('我下周三要答辩');
-
-    // 确认 → 入记忆树
-    await page.getByTestId('mem-propose-ok').click();
-    await expect(page.getByTestId('assistant-toast')).toContainText('已记进记忆树');
+    // 静默自动记住：弹轻提示（不再弹确认卡）
+    await expect(page.getByTestId('assistant-toast')).toContainText('已记住', { timeout: 20000 });
+    await expect(page.getByTestId('mem-propose')).toHaveCount(0, { timeout: 15000 });
     const memories = await (await request.get('/api/memories')).json();
     const m = memories.find((x: any) => x.text === '我下周三要答辩');
     expect(m).toBeTruthy();
     expect(m.weight).toBe(1);
     expect(m.source).toBe('discover');
+    expect(m.file).toBeTruthy();
 
-    // 再来一条相似的 → 只加强不新增
-    const r2 = await request.post('/api/memory/save', { data: { text: '下周三我答辩' } });
-    const saved = await r2.json();
-    expect(saved.boosted).toBe(true);
+    // 撤销：点轻提示上的「撤销」→ 记忆和文件一起删掉
+    await page.getByTestId('assistant-toast').getByRole('button', { name: '撤销' }).click();
+    await expect(page.getByTestId('assistant-toast')).toHaveCount(0, { timeout: 8000 }); // 撤销处理完成
+    const afterUndo = await (await request.get('/api/memories')).json();
+    expect(afterUndo.length).toBe(0);
+
+    // 再记一条，然后相似内容 → 只加强不新增
+    const saved1 = await (await request.post('/api/memory/save', { data: { text: '我下周三要答辩' } })).json();
+    expect(saved1.saved).toBeTruthy();
+    const saved2 = await (await request.post('/api/memory/save', { data: { text: '下周三我答辩' } })).json();
+    expect(saved2.boosted).toBe(true);
     const memories2 = await (await request.get('/api/memories')).json();
     expect(memories2.length).toBe(1);
     expect(memories2[0].weight).toBe(2);

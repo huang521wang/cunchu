@@ -13,7 +13,8 @@ function tmpDir() {
 }
 
 async function boot(dir) {
-  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+    const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   return { base: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(r)) };
 }
 
@@ -54,9 +55,10 @@ test('记忆保存：与旧记忆相似 → 只加强不新增；新内容 → �
   }
 });
 
-test('自动发现：模型提议只进待确认；确认才写入；每小时限 2 次；可关', async () => {
+test('记忆 2.0：静默自动保存 + 全量去重 + 冲突才待确认 + 文件落盘 + 撤销 + 配额 + 可关', async () => {
   const dir = tmpDir();
-  // 桩模型：发现提示 → 输出两条候选；其它请求无所谓
+  const memDir = path.join(dir, 'memory-files');
+  let nextAnswer = ['我下周三要答辩', '我喜欢蓝色'];
   const stub = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (d) => (raw += d));
@@ -68,83 +70,82 @@ test('自动发现：模型提议只进待确认；确认才写入；每小时�
       const body = JSON.parse(raw || '{}');
       const sys = ((body.messages || []).find((m) => m.role === 'system') || {}).content || '';
       let content = '无';
-      if (sys.includes('记忆整理助手')) content = '我下周三要答辩\n我喜欢蓝色';
+      if (sys.includes('记忆整理助手')) content = nextAnswer.join('\n');
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ choices: [{ message: { content } }] }));
     });
   });
   await new Promise((r) => stub.listen(0, '127.0.0.1', r));
   const t = await boot(dir);
+  const discover = (text) =>
+    fetch(`${t.base}/api/memory/discover`, { method: 'POST', headers: J, body: JSON.stringify({ text }) }).then((r) => r.json());
+  const memories = () => fetch(`${t.base}/api/memories`).then((r) => r.json());
   try {
     await fetch(`${t.base}/api/settings`, {
       method: 'PUT',
       headers: J,
       body: JSON.stringify({ modelApi: { baseUrl: `http://127.0.0.1:${stub.address().port}/v1`, model: 'stub' } }),
     });
-    // 有聊天内容才触发发现
-    await fetch(`${t.base}/api/chatMessages`, {
-      method: 'POST',
-      headers: J,
-      body: JSON.stringify({ role: 'user', content: '我下周三要答辩，记得提醒我' }),
-    });
 
-    const d1 = await fetch(`${t.base}/api/memory/discover`, {
-      method: 'POST',
-      headers: J,
-      body: JSON.stringify({ text: '我下周三要答辩，记得提醒我' }),
-    }).then((r) => r.json());
-    assert.equal(d1.pending.length, 2, '模型找到的两条都进待确认');
-    assert.ok(d1.pending.some((p) => p.text === '我下周三要答辩'));
+    // ① 静默自动保存：不再进待确认
+    const d1 = await discover('我下周三要答辩，我喜欢蓝色');
+    assert.equal(d1.pending.length, 0, '正常内容不打扰（不进待确认）');
+    const m1 = await memories();
+    assert.equal(m1.length, 2, '两条都自动记下');
+    assert.ok(m1.every((m) => m.file && fs.existsSync(path.join(memDir, m.file))), '每条都落成记忆文件');
+    assert.equal(d1.quotaLeft, 1, '每小时 3 次配额，已用 2');
 
-    // 还没确认：memories 里什么都没有
-    const memories = await (await fetch(`${t.base}/api/memories`)).json();
-    assert.equal(memories.length, 0);
+    // ② 去重：同内容再发现 → 不新增
+    await discover('我下周三要答辩，我喜欢蓝色');
+    const m2 = await memories();
+    assert.equal(m2.length, 2, '重复内容绝不新增');
 
-    // 确认一条 → 写入
-    const saved = await fetch(`${t.base}/api/memory/save`, {
-      method: 'POST',
-      headers: J,
-      body: JSON.stringify({ text: '我下周三要答辩', branch: 'work' }),
-    }).then((r) => r.json());
-    assert.equal(saved.saved.branch, 'work');
-    const memories2 = await (await fetch(`${t.base}/api/memories`)).json();
-    assert.equal(memories2.length, 1);
+    // ③ 质量过滤：碎片不记
+    nextAnswer = ['值得记住：', '我住在北京'];
+    await discover('闲聊');
+    const m3 = await memories();
+    assert.equal(m3.length, 3, '碎片被过滤，只记了「我住在北京」');
+    assert.ok(!m3.some((m) => m.text.includes('值得记住')));
 
-    // 忽略另一条
-    await fetch(`${t.base}/api/memory/ignore`, { method: 'POST', headers: J, body: JSON.stringify({ text: '我喜欢蓝色' }) });
+    // ④ 冲突才打扰：模型明确标「冲突：」→ 进待确认（即使文字相似）
+    nextAnswer = ['冲突：我喜欢红色'];
+    const d3 = await discover('其实我喜欢红色');
+    assert.equal(d3.pending.length, 1, '疑似冲突进待确认');
+    assert.equal(d3.pending[0].text, '我喜欢红色');
 
-    // 配额：本次小时已用 1 次，还能再发现；同内容不重复提议
-    const d2 = await fetch(`${t.base}/api/memory/discover`, {
-      method: 'POST',
-      headers: J,
-      body: JSON.stringify({ text: '我下周三要答辩' }),
-    }).then((r) => r.json());
-    assert.equal(d2.pending.length, 0, '已有/已忽略的内容不再提议');
+    // ⑤ ask 模式：全部进待确认，不自动写
+    await fetch(`${t.base}/api/settings`, { method: 'PUT', headers: J, body: JSON.stringify({ memoryMode: 'ask' }) });
+    nextAnswer = ['我养了一只猫'];
+    const d4 = await discover('我养了一只猫');
+    assert.equal(d4.pending.length, 2, 'ask 模式两条都待确认');
+    const m4 = await memories();
+    assert.equal(m4.length, 3, 'ask 模式下不自动写入');
 
-    // 关掉自动发现 → 不再产生
+    // ⑥ 撤销：删索引 + 删文件
+    const target = m3.find((m) => m.text === '我住在北京');
+    const targetFile = path.join(memDir, target.file);
+    assert.ok(fs.existsSync(targetFile));
+    await fetch(`${t.base}/api/memory/undo`, { method: 'POST', headers: J, body: JSON.stringify({ id: target.id }) });
+    const m5 = await memories();
+    assert.equal(m5.length, 2);
+    assert.ok(!fs.existsSync(targetFile), '撤销同时删掉文件');
+
+    // ⑦ 关掉自动发现 → 不产生
     await fetch(`${t.base}/api/settings`, {
       method: 'PUT',
       headers: J,
-      body: JSON.stringify({ autoMemory: false }),
+      body: JSON.stringify({ autoMemory: false, memoryMode: 'auto' }),
     });
-    await fetch(`${t.base}/api/chatMessages`, {
-      method: 'POST',
-      headers: J,
-      body: JSON.stringify({ role: 'user', content: '我明天要交周报' }),
-    });
-    const d3 = await fetch(`${t.base}/api/memory/discover`, {
-      method: 'POST',
-      headers: J,
-      body: JSON.stringify({ text: '我明天要交周报' }),
-    }).then((r) => r.json());
-    assert.equal(d3.pending.length, 0);
+    nextAnswer = ['我明天要交周报'];
+    const d5 = await discover('我明天要交周报');
+    assert.equal(d5.pending.length, 2, '关掉后不再新增待确认（旧的 2 条还在队列里）');
+    const m6 = await memories();
+    assert.equal(m6.length, 2, '关掉后也不再自动写入');
   } finally {
     await t.close();
     await new Promise((r) => stub.close(r));
   }
-});
-
-test('注入排序：强度高的记忆排在前面', async () => {
+});test('注入排序：强度高的记忆排在前面', async () => {
   const dir = tmpDir();
   const captured = { messages: null };
   const stub = http.createServer((req, res) => {

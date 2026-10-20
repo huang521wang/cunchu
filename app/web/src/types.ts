@@ -43,6 +43,10 @@ export interface ChatMessage extends Base {
   role: 'user' | 'assistant';
   content: string;
   reasoning?: string;
+  /** 消息带的图片等附件（发图时会把图片显示在气泡里，柳月虹照常能"看见"） */
+  attachments?: { kind: 'image' | 'video'; name: string; mime: string; file: string }[];
+  source?: string;
+  personaKind?: string;
 }
 
 export interface Memory extends Base {
@@ -174,8 +178,14 @@ export interface Settings {
   memoryEnabled?: boolean;
   /** 自动发现值得记住的话（确认后才记） */
   autoMemory?: boolean;
+  /** 记忆模式：auto 静默自动记忆（只撤销）；ask 每条都要确认 */
+  memoryMode?: 'auto' | 'ask';
   /** 模型协同：自动调度（日常快模型、数学逻辑推理模型、离线降级） */
   autoRoute?: boolean;
+  /** 多选模型池：用户在助手页勾选的模型 id（空 = 全部可用） */
+  selectedModels?: string[];
+  /** 模型管家：自动启动/自动切换/自动关冲突模型 */
+  autoManage?: boolean;
 }
 
 export interface AllData {

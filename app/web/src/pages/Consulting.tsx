@@ -46,12 +46,12 @@ export default function Consulting() {
   }, [timerStart]);
 
   useEffect(() => {
-    document.title = timerStart !== null ? `⏱ ${fmtDur(nowTick - timerStart)} · 我的工作台` : '我的工作台';
+    document.title = timerStart !== null ? `⏱ ${fmtDur(nowTick - timerStart)} · AI 助手` : 'AI 助手';
   }, [timerStart, nowTick]);
 
   useEffect(
     () => () => {
-      document.title = '我的工作台';
+      document.title = 'AI 助手';
     },
     [],
   );

@@ -12,7 +12,8 @@ function tmpDir() {
 }
 
 async function boot(dir = tmpDir()) {
-  const { server, store, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+    const { server, store, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   const base = `http://127.0.0.1:${port}`;
   return {
     dir,
@@ -424,17 +425,31 @@ test('清空数据需要口令，且清空前自动备份', async () => {
 
 test('端口被占用时自动换到下一个端口', async () => {
   const dir = tmpDir();
-  const blocker = net.createServer();
-  await new Promise((resolve) => blocker.listen(0, resolve));
-  const busy = blocker.address().port;
-  try {
-    const { server, port } = await startServer({ dataDir: dir, port: busy, openBrowser: false });
+  // 严格标准：占住 busy 后，服务必须正好顺延到 busy+1。
+  // 并行跑其它测试文件时 busy+1 可能被随机占用，这种碰撞重试即可（不放松断言）。
+  let lastErr = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const blocker = net.createServer();
+    await new Promise((resolve) => blocker.listen(0, resolve));
+    const busy = blocker.address().port;
+    let server = null;
     try {
-      assert.equal(port, busy + 1);
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+            const started = await startServer({ dataDir: dir, port: busy, openBrowser: false });
+      server = started.server;
+      try {
+        assert.equal(started.port, busy + 1, `被占端口应顺延一位：${busy} → ${busy + 1}`);
+        const h = await fetch(`http://127.0.0.1:${started.port}/api/health`);
+        assert.equal(h.status, 200);
+        lastErr = null;
+        break;
+      } catch (e) {
+        lastErr = e; // 碰撞偶发，重试
+      }
     } finally {
-      await new Promise((resolve) => server.close(resolve));
+      if (server) await new Promise((resolve) => server.close(resolve));
+      await new Promise((resolve) => blocker.close(resolve));
     }
-  } finally {
-    await new Promise((resolve) => blocker.close(resolve));
   }
+  if (lastErr) throw lastErr;
 });

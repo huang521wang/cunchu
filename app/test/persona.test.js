@@ -33,41 +33,66 @@ function basePersona(over = {}) {
   };
 }
 
-test('人设提示词：名字/称呼/性格/底线都在', () => {
+test('人设提示词：名字/称呼/性格大纲/底线都在', () => {
   const s = buildPersonaSystem(basePersona());
   assert.ok(s.includes('柳月虹'));
   assert.ok(s.includes('阿珑'));
   assert.ok(s.includes('不装真人'));
   assert.ok(s.includes('想改必须先问'));
+  // 用户钦定的性格大纲必须逐条注入
+  assert.ok(s.includes('俏皮可爱'));
+  assert.ok(s.includes('话多'));
+  assert.ok(s.includes('喜欢吃'));
+  assert.ok(s.includes('爱睡觉'));
+  assert.ok(s.includes('做梦'));
+  assert.ok(s.includes('发呆'));
+  assert.ok(s.includes('主动问用户'));
+  assert.ok(s.includes('详细明了'));
+  assert.ok(s.includes('小表情'));
   const withTraits = buildPersonaSystem(basePersona({ traits: [{ text: '喜欢用比喻', weight: 2 }] }));
   assert.ok(withTraits.includes('喜欢用比喻'));
 });
 
-test('状态机：在线→发呆→打盹→睡觉（随机窗口内推进）', () => {
+test('状态机 v2：闲下来随机滑进小状态（发呆/话多/嘴馋/滑睡），小状态都带主动发言', () => {
+  // 确定性链路：发呆→打盹→睡觉（手动置 daze 测转场）
   const rng = makeRng(42);
-  const p = basePersona({ state: 'online', nextAt: now - 1 });
-  const r1 = tickPersona(p, {}, now, false, rng);
-  assert.equal(r1.state, 'daze');
-  assert.ok(p.state === 'daze');
-  assert.ok(p.nextAt > now && p.nextAt <= now + 6 * 60 * 1000, '打盹窗口 1.5~6 分钟内');
-
-  // 推进到 nextAt 之后 → nap
-  const r2 = tickPersona(p, {}, p.nextAt + 1, false, rng);
+  const p = basePersona({ state: 'daze', nextAt: now - 1 });
+  const r2 = tickPersona(p, {}, now, false, rng);
   assert.equal(r2.state, 'nap');
-  // 推进 → sleep
   const r3 = tickPersona(p, {}, p.nextAt + 1, false, rng);
   assert.equal(r3.state, 'sleep');
   assert.ok(p.wakeAt > p.sleepStartedAt);
+
+  // online 到点必进小状态之一；40 个种子覆盖全部滑入分支，每个都带 announce
+  const seen = new Set();
+  for (let seed = 1; seed <= 40; seed++) {
+    const r = makeRng(seed);
+    const pp = basePersona({ state: 'online', nextAt: now - 1 });
+    const out = tickPersona(pp, {}, now, false, r);
+    seen.add(out.state);
+    assert.ok(['daze', 'chatty', 'hungry', 'sleep'].includes(out.state), `未预期的滑入状态 ${out.state}`);
+    assert.ok(out.announce && out.announce.text.length > 4, `${out.state} 应带主动发言`);
+  }
+  assert.ok(seen.has('daze'), '40 个种子内应出现发呆');
+  assert.ok(seen.has('chatty'), '40 个种子内应出现话多');
+  assert.ok(seen.has('hungry'), '40 个种子内应出现嘴馋');
+
+  // 话多/嘴馋到点回在线；未到点保持
+  const pc = basePersona({ state: 'chatty', nextAt: now - 1 });
+  assert.equal(tickPersona(pc, {}, now, false, makeRng(5)).state, 'online');
+  const ph = basePersona({ state: 'hungry', nextAt: now + 9999 });
+  assert.equal(tickPersona(ph, {}, now, false, makeRng(5)).state, 'hungry');
 });
 
-test('活跃时永远回到在线', () => {
+test('活跃时永远回到在线（睡中也立刻醒并带 greet）', () => {
   const rng = makeRng(7);
-  const p = basePersona({ state: 'sleep', nextAt: 0 });
+  const p = basePersona({ state: 'sleep', nextAt: 0, wakeAt: now + 60 * 60 * 1000, dreamAt: now + 60 * 60 * 1000 });
   const r = tickPersona(p, {}, now, true, rng);
   assert.equal(r.state, 'online');
+  assert.equal(p.state, 'online', '状态要被真实复位（重启/切页面自愈）');
 });
 
-test('做梦：睡够 dreamAt 出梦、每觉最多 3 场、醒来有问候', () => {
+test('做梦 v2：睡够 dreamAt 出梦、做梦自由不限场数、醒来有问候', () => {
   const rng = makeRng(1234);
   const p = basePersona({
     state: 'sleep',
@@ -79,21 +104,23 @@ test('做梦：睡够 dreamAt 出梦、每觉最多 3 场、醒来有问候', ()
   const r = tickPersona(p, {}, now, false, rng);
   assert.equal(r.state, 'sleep');
   assert.ok(r.dream, '该做梦了');
-  assert.ok(['温馨', '奇怪', '搞笑', '怀旧'].includes(r.dream.type));
+  assert.ok(['温馨', '奇怪', '搞笑', '怀旧', '馋嘴', '天马行空'].includes(r.dream.type), '六种梦型池');
   assert.equal(p.dreams.length, 1);
   assert.ok(r.dream.text.startsWith('梦见'));
 
-  // 梦满 3 场后不再生成
-  const p2 = basePersona({ state: 'sleep', dreamAt: now - 1, dreamCount: 3, wakeAt: now + 60 * 60 * 1000 });
-  const r2 = tickPersona(p2, {}, now, false, rng);
-  assert.equal(r2.dream, undefined);
+  // 做梦自由：已经做了 5 场的觉，到点照样继续做（不再限 3 场）
+  let p2 = basePersona({ state: 'sleep', dreamAt: now - 1, dreamCount: 5, wakeAt: now + 60 * 60 * 1000 });
+  const r2 = tickPersona(p2, {}, now, false, makeRng(99));
+  assert.ok(r2.dream, '做梦不设上限');
+  assert.equal(p2.dreams.length, 1);
 
-  // 到点自然醒 → 问候里带最近一场梦
+  // 到点自然醒 → 醒来消息带最近梦、announce 同步
   const p3 = basePersona({ state: 'sleep', dreamAt: null, wakeAt: now - 1 });
   p3.dreams = [{ at: iso(now - 1000), text: '梦见云朵排队', type: '奇怪' }];
   const r3 = tickPersona(p3, {}, now, false, rng);
   assert.equal(r3.state, 'online');
   assert.ok(r3.greet.includes('云朵排队'));
+  assert.ok(r3.announce && r3.announce.kind === 'wake', '醒来应主动告诉用户');
 });
 
 test('发呆念头：0~3 个、按来源出、2% 哼歌（种子下可复现）', () => {

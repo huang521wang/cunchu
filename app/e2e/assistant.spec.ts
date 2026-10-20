@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import http from 'node:http';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -12,7 +12,7 @@ test('M9: 模型未启动时给出引导，输入禁用；重新检测可用', a
     data: { modelApi: { baseUrl: 'http://127.0.0.1:59986/v1', model: 'x' } },
   });
   await page.goto('/');
-  await page.getByTestId('nav-assistant').click();
+  await page.getByTestId('page-assistant').waitFor();
   await expect(page.getByTestId('model-offline')).toBeVisible();
   await expect(page.getByTestId('chat-offline')).toContainText('启动模型');
   // 离线时不出现输入框，只给引导
@@ -46,8 +46,8 @@ test('M9: 连上模型服务后可以对话（用桩服务模拟流式回复）'
       data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub-r1' } },
     });
     await page.goto('/');
-    await page.getByTestId('nav-assistant').click();
-    await expect(page.getByTestId('model-online')).toContainText('stub-r1');
+    await page.getByTestId('page-assistant').waitFor();
+    await expect(page.getByTestId('model-online')).toContainText('DeepSeek-R1-7B');
 
     await page.getByTestId('chat-input').fill('你好');
     await page.getByTestId('chat-input').press('Enter');
@@ -68,7 +68,7 @@ test('M9: 8 个快捷操作都能一步记入对应模块', async ({ page, reque
   });
 
   await page.goto('/');
-  await page.getByTestId('nav-assistant').click();
+  await page.getByTestId('page-assistant').waitFor();
   const toast = page.getByTestId('assistant-toast');
 
   // 1. 加任务（带优先级），并用"去看看"跳转验证
@@ -82,7 +82,7 @@ test('M9: 8 个快捷操作都能一步记入对应模块', async ({ page, reque
   await expect(page.getByTestId('today-task-list')).toContainText('快捷加的任务');
 
   // 2. 记备忘
-  await page.getByTestId('nav-assistant').click();
+  await page.getByTestId('page-assistant').waitFor();
   await page.getByTestId('quick-memo').click();
   await page.getByTestId('q-memo-text').fill('快捷记的备忘');
   await page.getByTestId('q-save').click();
@@ -169,10 +169,10 @@ test('文档与素材：上传图片/文本文件、文本发给 AI 读、回答
       data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub-r1' } },
     });
     await page.goto('/');
-    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('page-assistant').waitFor();
 
     // ① 上传一张图片（1x1 PNG）和一个文本文件
-    await page.getByTestId('assistant-tab-docs').click();
+    await openModule(page, 'materials');
     await expect(page.getByTestId('asset-box')).toBeVisible();
     await page.getByTestId('asset-upload').setInputFiles({
       name: '截图.png',
@@ -226,4 +226,45 @@ test('文档与素材：上传图片/文本文件、文本发给 AI 读、回答
   } finally {
     await new Promise((r) => stub.close(r));
   }
+});
+
+test('多选模型：开启多选模式勾两个聊天模型 → 提示共用显卡位；可重新选择或确定继续', async ({ page, request }) => {
+  // 两个聊天模型（8080/8081 端口 => slot=chat，共用一个显卡位）；默认单模型模式
+  await request.put('/api/settings', {
+    data: {
+      models: [
+        { id: 'local-r1-7b', name: 'DeepSeek-R1-7B', type: 'local', baseUrl: 'http://127.0.0.1:8080/v1', model: 'r1', note: '深度思考 · 数学/逻辑/推理题' },
+        { id: 'qwen-7b', name: '千问 7B', type: 'local', baseUrl: 'http://127.0.0.1:8081/v1', model: 'qwen', note: '日常聊天 · 快' },
+      ],
+      selectedModels: [],
+      autoRoute: false,
+    },
+  });
+  await page.goto('/');
+  await page.getByTestId('page-assistant').waitFor();
+  // 芯片可能在线也可能离线（取决于真机是否恰好跑着 8080 的模型）——用任意状态打开菜单
+  await page.locator('[data-testid="model-online"], [data-testid="model-offline"], [data-testid="model-warming"]').first().click();
+  await expect(page.getByTestId('model-menu')).toBeVisible();
+  await expect(page.getByTestId('model-check-local-r1-7b')).toBeVisible();
+  // 作用备注显示在菜单里
+  await expect(page.getByTestId('model-check-local-r1-7b').locator('.model-note')).toContainText('数学');
+  await expect(page.getByTestId('model-check-qwen-7b').locator('.model-note')).toContainText('日常聊天');
+  await expect(page.getByTestId('model-check-qwen-7b')).toBeVisible();
+  // 打开「多选模式」开关 → 变成勾选列表（默认全勾）+ 确定按钮
+  await page.getByTestId('model-multi-toggle').click();
+  await expect(page.getByTestId('model-confirm')).toBeVisible();
+  // 两个聊天模型都勾着 → 确定 → 弹"共用显卡位"提示
+  await page.getByTestId('model-confirm').click();
+  await expect(page.getByTestId('model-conflict')).toBeVisible();
+  await expect(page.getByTestId('model-conflict')).toContainText('显卡');
+  // 重新选择 → 提示消失，还能改
+  await page.getByTestId('model-reselect').click();
+  await expect(page.getByTestId('model-conflict')).toHaveCount(0);
+  // 再确定并"确定继续" → 保存两个模型的多选池
+  await page.getByTestId('model-confirm').click();
+  await page.getByTestId('model-confirm-ok').click();
+  await expect(page.getByTestId('model-menu')).toHaveCount(0);
+  const s = await (await request.get('/api/settings')).json();
+  expect(s.autoRoute).toBe(true);
+  expect(s.selectedModels.sort()).toEqual(['local-r1-7b', 'qwen-7b']);
 });

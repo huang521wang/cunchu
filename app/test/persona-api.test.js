@@ -13,7 +13,8 @@ function tmpDir() {
 }
 
 async function boot(dir) {
-  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+    const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   return { base: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(r)) };
 }
 
@@ -147,7 +148,8 @@ test('她：自由念头/模型梦境/每日小记——模型生成真的接通
       headers: J,
       body: JSON.stringify({ modelApi: { baseUrl: `http://127.0.0.1:${stub.address().port}/v1`, model: 'stub' } }),
     });
-    const putP = (body) => fetch(`${t.base}/api/persona`, { method: 'PUT', headers: J, body: JSON.stringify(body) });
+    // 统一把 lastActiveAt 设到很久以前：这些测试要的是'她一个人待着'的场景
+    const putP = (body) => fetch(`${t.base}/api/persona`, { method: 'PUT', headers: J, body: JSON.stringify({ lastActiveAt: '2026-01-01T00:00:00Z', ...body }) });
     const tick = (body = {}) =>
       fetch(`${t.base}/api/persona/tick`, {
         method: 'POST',

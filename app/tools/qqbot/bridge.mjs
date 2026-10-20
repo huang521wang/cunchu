@@ -223,6 +223,62 @@ async function wbJSON(cfg, path, method, body) {
   return r.json();
 }
 
+/** 学习通 QQ 命令：作业 / 确认 <编号> / 重做 <编号> <方向> */
+async function xxtCommand(cfg, clean) {
+  try {
+    if (/^(作业|作业列表|我的作业)$/.test(clean)) {
+      const j = await wbJSON(cfg, '/api/mailwatch', 'GET');
+      const hs = j.homeworks || [];
+      if (!hs.length) return '还没有学习通作业。老师一发作业，我就在这儿留言你👌';
+      const label = { new: '制作中…', drafted: '草稿好了✅', confirmed: '已确认', failed: '没做成' };
+      return (
+        '📕 学习通作业：\n' +
+        hs
+          .slice(0, 8)
+          .map((h) => `${h.id.slice(0, 8)}｜${h.title}（${label[h.status] || h.status}${h.due ? '，截止 ' + h.due : ''}）`)
+          .join('\n') +
+        '\n回「确认 编号」拿全文 ·「重做 编号 方向」重新做'
+      );
+    }
+    let m = clean.match(/^确认\s*([0-9a-f-]{4,36})/i);
+    if (m) {
+      const j = await wbJSON(cfg, '/api/xxt/confirm', 'POST', { id: m[1] });
+      return `✅「这版的全文」：\n${String(j.draft).slice(0, 1500)}\n（复制进学习通交之前，自己再顺一遍哈）`;
+    }
+    m = clean.match(/^重做\s*([0-9a-f-]{4,36})\s*([\s\S]*)/i);
+    if (m) {
+      await wbJSON(cfg, '/api/xxt/redo', 'POST', { id: m[1], note: (m[2] || '').trim() });
+      return '🔁 收到，按这个方向重做，好了我留言你（想提前看就回「作业」）';
+    }
+  } catch {
+    // 命令处理不了当普通消息继续
+  }
+  return null;
+}
+
+/** 送达工作台攒下的主动推送（每次对话捎带最多 2 条，保住本轮回复额度）；发成功才销号 */
+async function deliverPushQueue(cfg, e, nextSeq) {
+  const q = await wbJSON(cfg, '/api/qq/pending', 'GET');
+  const items = (q.queue || []).slice(0, 2);
+  const sent = [];
+  for (const it of items) {
+    try {
+      const seq = nextSeq();
+      await sendReply(cfg, e, clip(it.text), seq);
+      sent.push(it.id);
+    } catch {
+      break; // 送失败留着队列，下轮再试
+    }
+  }
+  if (sent.length) {
+    try {
+      await wbJSON(cfg, '/api/qq/notified', 'POST', { ids: sent });
+    } catch {
+      /* 销号失败下次重发，顶多重复一条 */
+    }
+  }
+}
+
 /** 让工作台的 AI 回答（走"设置里当前选中的模型"+记忆树；顺便把这段聊天存进工作台记录） */
 export async function chatOnce(cfg, messages, record = true) {
   const r = await fetch(`${cfg.workbench.replace(/\/$/, '')}/api/chat-once`, {
@@ -340,13 +396,12 @@ export async function run() {
     process.exit(1);
   }
 
-  // 先确认工作台在跑
+  // 先确认工作台在跑（防呆：暂时连不上就抛错等重试，不退出——工作台重启后桥接自愈）
   try {
     await loadWorkbench(cfg);
     log(`工作台连接正常：${cfg.workbench}`);
   } catch {
-    console.error(`连不上工作台（${cfg.workbench}）——先把「启动工作台.bat」打开再启动我。`);
-    process.exit(1);
+    throw new Error(`连不上工作台（${cfg.workbench}）——先把「启动工作台.bat」打开`);
   }
 
   const intents =
@@ -356,20 +411,32 @@ export async function run() {
   const auth = await authValue(cfg);
   const gwRes = await fetch(`${apiBase(cfg)}/gateway`, { headers: { Authorization: auth } });
   if (!gwRes.ok) {
-    console.error(`拿不到网关地址 HTTP ${gwRes.status}：${(await gwRes.text()).slice(0, 200)}`);
-    console.error('检查 AppID/Secret 是否正确、机器人是否已在后台「发布/上线」。');
-    process.exit(1);
+    const detail = (await gwRes.text()).slice(0, 200);
+    throw new Error(`拿不到网关地址 HTTP ${gwRes.status}：${detail}（检查 AppID/Secret、机器人是否已上线）`);
   }
   const { url } = await gwRes.json();
   log(`连上官方网关：${url.slice(0, 60)}…（按 Ctrl+C 退出）`);
 
   let seq = null;
   let hbTimer = null;
+  // 看门狗：90 秒没收到任何包（心跳 ACK 都没有）= 连接假死，主动断开触发重连
+  let lastAlive = Date.now();
+  const watchdog = setInterval(() => {
+    if (Date.now() - lastAlive > 90000) {
+      log('连接 90 秒没有响应（假死）——主动断开重连…');
+      try {
+        ws.close();
+      } catch {
+        // 已断
+      }
+    }
+  }, 15000);
   const ws = new WebSocket(url);
   let msgSeq = 0;
 
   ws.addEventListener('open', () => log('WebSocket 已连接，等待消息'));
   ws.addEventListener('message', async (ev) => {
+    lastAlive = Date.now();
     let pkt;
     try {
       pkt = JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data));
@@ -391,6 +458,7 @@ export async function run() {
       return;
     }
     if (pkt.op === 0 && pkt.t === 'READY') {
+      backoff = 10000; // 成功连上：重试间隔回到最快
       log('机器人已就绪 ✓ 在 QQ 里 @我 试试「今天」');
       return;
     }
@@ -402,6 +470,18 @@ export async function run() {
         .trim();
       log(`收到消息（${e.kind}）：${clean.slice(0, 40) || '(空)'}`);
       const key = `${e.kind}:${e.target}`;
+      // 记下这个对话窗口（供推送/以后订阅消息用），重启不丢
+      try {
+        fs.writeFileSync(path.join(__dirname, 'bridge-state.json'), JSON.stringify({ lastKind: e.kind, lastTarget: e.target, at: Date.now() }));
+      } catch {
+        /* 记不上就算了 */
+      }
+      // 先把工作台攒的主动消息捎带送达（作业做好等），发成功才销号
+      try {
+        await deliverPushQueue(cfg, e, () => (msgSeq += 1));
+      } catch {
+        /* 投递失败不影响正常聊天 */
+      }
       try {
         const data = await loadWorkbench(cfg);
         // 她（柳月虹）：如果刚才睡着过、做过梦，先带一句"刚醒"
@@ -437,6 +517,14 @@ export async function run() {
         if (cmd) {
           msgSeq += 1;
           await sendReply(cfg, e, clip(wakeLine ? `${wakeLine}\n\n${cmd}` : cmd), msgSeq);
+          return;
+        }
+
+        // 2b) 学习通命令：作业 / 确认 xxx / 重做 xxx 方向
+        const xcmd = await xxtCommand(cfg, clean);
+        if (xcmd) {
+          msgSeq += 1;
+          await sendReply(cfg, e, clip(xcmd), msgSeq);
           return;
         }
 
@@ -484,10 +572,27 @@ export async function run() {
   });
   ws.addEventListener('close', () => {
     if (hbTimer) clearInterval(hbTimer);
+    clearInterval(watchdog);
     log('连接断开了（可能是网络波动或 Token 失效）。稍后自动重连…');
-    setTimeout(() => run().catch(() => process.exit(1)), 5000);
+    setTimeout(runWithRetry, 5000);
   });
   ws.addEventListener('error', () => {});
+}
+
+/** 防呆：run 失败（工作台没开/网关抖动）不退出，指数退避重试直到连上（10s→20s→40s→最多 60s） */
+let backoff = 10000;
+
+async function runWithRetry() {
+  for (;;) {
+    try {
+      await run();
+      return;
+    } catch (e) {
+      log(`暂时连不上：${e?.message || e}（${Math.round(backoff / 1000)} 秒后自动重试，不用管我）`);
+      await new Promise((r) => setTimeout(r, backoff));
+      backoff = Math.min(backoff * 2, 60000);
+    }
+  }
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -509,7 +614,7 @@ if (isMain) {
     }
     process.exit(problems.length ? 1 : 0);
   } else {
-    run().catch((e) => {
+    runWithRetry().catch((e) => {
       console.error('启动失败：', e?.message || e);
       process.exit(1);
     });

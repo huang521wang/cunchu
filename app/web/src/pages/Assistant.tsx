@@ -7,12 +7,40 @@ import MemoryTree from '../components/MemoryTree';
 import Materials from '../components/Materials';
 import PersonaCard from '../components/PersonaCard';
 import ScreenTab from '../components/ScreenTab';
+import Today from './Today';
+import Study from './Study';
+import Fitness from './Fitness';
+import Diet from './Diet';
+import Games from './Games';
+import Media from './Media';
+import Dev from './Dev';
+import Consulting from './Consulting';
+import Design from './Design';
+import Home from './Home';
+import SettingsPage from './Settings';
 import { BRANCHES } from '../lib/branches';
 import type { BranchKey } from '../lib/branches';
 import { parseStudyText } from '../lib/parseStudy';
 import { pFetch } from '../lib/api';
 
 type ActionKey = 'task' | 'study' | 'memo' | 'workout' | 'weight' | 'hours' | 'idea' | 'meal' | 'playtime';
+
+/** 工具箱标签：全部功能都收纳在这里（v3：没有左侧导航了） */
+type ToolKey =
+  | 'overview'
+  | 'today'
+  | 'study'
+  | 'fitness'
+  | 'diet'
+  | 'games'
+  | 'media'
+  | 'dev'
+  | 'consulting'
+  | 'design'
+  | 'materials'
+  | 'memory'
+  | 'screen'
+  | 'settings';
 
 const ACTIONS: { key: ActionKey; icon: string; label: string; target: PageKey; targetName: string }[] = [
   { key: 'task', icon: '📋', label: '加任务', target: 'today', targetName: '今日计划' },
@@ -42,6 +70,7 @@ interface ModelStatus {
   online: boolean;
   baseUrl: string;
   model: string;
+  name?: string;
 }
 
 /** 对话里识别出来的"要执行的动作"（前端规则识别，稳定可靠，不依赖模型能力） */
@@ -204,19 +233,92 @@ function detectAction(text: string, day: string): PendingAction | null {  const 
   return null;
 }
 
-export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => void }) {
-  const { data, settings, create, update, remove, updateSettings } = useStore();
+/** 工具箱收纳的全部功能（v3：没有左侧导航了，一切都在助手里） */
+const MODULE_TABS: { key: ToolKey; label: string; emoji: string }[] = [
+  { key: 'overview', label: '总览', emoji: '🏠' },
+  { key: 'today', label: '今日计划', emoji: '📋' },
+  { key: 'study', label: '学习计划', emoji: '📚' },
+  { key: 'fitness', label: '健身计划', emoji: '🏋️' },
+  { key: 'diet', label: '饮食计划', emoji: '🍚' },
+  { key: 'games', label: '游戏娱乐', emoji: '🎮' },
+  { key: 'media', label: '自媒体', emoji: '📣' },
+  { key: 'dev', label: '开发工作', emoji: '💻' },
+  { key: 'consulting', label: '咨询工作', emoji: '💼' },
+  { key: 'design', label: '设计稿', emoji: '🎨' },
+  { key: 'materials', label: '素材', emoji: '📄' },
+  { key: 'memory', label: '记忆树', emoji: '🌳' },
+  { key: 'screen', label: '屏幕助手', emoji: '🖥' },
+  { key: 'settings', label: '设置', emoji: '⚙️' },
+];
+
+export default function Assistant() {
+  const { data, settings, create, update, remove, updateSettings, reload, savedAt } = useStore();
+  // 保存指示：改动后几秒内出现「✓ 已保存」（原侧边栏语义）
+  const [showSaved, setShowSaved] = useState(false);
+  useEffect(() => {
+    if (!savedAt) return;
+    setShowSaved(true);
+    const tm = setTimeout(() => setShowSaved(false), 6000);
+    return () => clearTimeout(tm);
+  }, [savedAt]);
   const [current, setCurrent] = useState<ActionKey | null>(null);
-  const [toast, setToast] = useState<null | { msg: string; target?: PageKey; tab?: 'memory' | 'docs' }>(null);
-  const [tab, setTab] = useState<'chat' | 'docs' | 'memory' | 'screen'>('chat');
+  const [toast, setToast] = useState<null | { msg: string; target?: PageKey | ToolKey; tool?: ToolKey; memoryUndo?: string }>(null);
+  // 工具箱开合记忆：刷新/重开后回到刚才的模块（v3）
+  const [tool, setToolState] = useState<ToolKey | null>(() => {
+    try {
+      return (localStorage.getItem('toolbox-tab') as ToolKey) || null;
+    } catch {
+      return null;
+    }
+  });
+  const setTool = (v: ToolKey | null) => {
+    setToolState(v);
+    try {
+      if (v) localStorage.setItem('toolbox-tab', v);
+      else localStorage.removeItem('toolbox-tab');
+    } catch {
+      // 无痕模式忽略
+    }
+  };
+  /** PageKey → 工具箱标签：home→总览、assistant→收起 */
+  const openTool = (p: PageKey | ToolKey) => {
+    if (p === 'home') setTool('overview');
+    else if (p === 'assistant') setTool(null);
+    else setTool(p as ToolKey);
+  };
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [memBranch, setMemBranch] = useState<BranchKey>('about');
-  const [memProps, setMemProps] = useState<{ text: string; branch: string }[]>([]);
+  const [memProps, setMemProps] = useState<{ text: string; branch: string; conflictWith?: string }[]>([]);
   const [memPropBranch, setMemPropBranch] = useState<BranchKey>('life');
+  const shownMemRef = useRef<string[]>([]); // 已提示过的静默记忆，避免重复弹
 
-  /** 聊完后过几秒查一下"她发现了什么值得记住的"（服务端异步发现） */
+  /** 撤销一条刚自动记住的记忆 */
+  const undoMemory = async (id: string) => {
+    await pFetch('/api/memory/undo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    await reload();
+    setToast(null);
+  };
+
+  /** 聊完后查两样：静默自动记住的（轻提示+撤销）；疑似冲突的（确认卡，唯一打扰） */
   const checkMemoryPending = (delayMs = 4000) => {
     setTimeout(() => {
+      pFetch('/api/memory/recent')
+        .then((r) => r.json())
+        .then((j) => {
+          const recents = (j && Array.isArray(j.recent) ? j.recent : []).filter(
+            (m: { id: string }) => !shownMemRef.current.includes(m.id),
+          );
+          if (recents.length) {
+            const m = recents[0];
+            shownMemRef.current = [...shownMemRef.current, m.id].slice(-20);
+            setToast({ msg: `🌱 已记住：${m.text}`, tool: 'memory', memoryUndo: m.id });
+          }
+        })
+        .catch(() => {});
       pFetch('/api/memory/pending')
         .then((r) => r.json())
         .then((j) => {
@@ -240,7 +342,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: p.text, branch: memPropBranch }),
     });
-    setToast({ msg: '✓ 已记进记忆树', tab: 'memory' });
+    setToast({ msg: '✓ 已记进记忆树', tool: 'memory' });
   };
 
   const ignoreProposed = async () => {
@@ -282,15 +384,19 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   const [pendingImage, setPendingImage] = useState<null | { file: File; impression: string; kind: 'image' | 'video' }>(null);
   const [looking, setLooking] = useState(false);
   const [status, setStatus] = useState<ModelStatus | null>(null);
+  const [warming, setWarming] = useState(false); // 模型管家正在启动模型
   const [checking, setChecking] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [chatError, setChatError] = useState('');
   const [modelMenu, setModelMenu] = useState(false);
+  const [sel, setSel] = useState<string[]>([]); // 菜单里勾选的模型 id
+  const [conflict, setConflict] = useState(false); // 勾了多个聊天模型：共用显卡位的提示
   const [models, setModels] = useState<
-    Array<{ id: string; name: string; type: string; online: boolean; active: boolean }>
+    Array<{ id: string; name: string; type: string; online: boolean; active: boolean; slot: 'chat' | 'other'; note: string }>
   >([]);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const warmTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // 打开小下拉时拉一次各模型的状态
   useEffect(() => {
@@ -301,28 +407,173 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
       .catch(() => setModels([]));
   }, [modelMenu]);
 
-  const switchModel = async (id: string) => {
-    setModelMenu(false);
-    const m = models.find((x) => x.id === id);
-    await updateSettings({ activeModelId: id });
-    setToast({ msg: `✓ 已切换到「${m?.name || id}」` });
-    await checkStatus();
+  // 多选模型：打开菜单时把当前池勾出来（没勾过 = 全部）
+  const openModelMenu = () => {
+    const pool =
+      settings.selectedModels && settings.selectedModels.length
+        ? settings.selectedModels
+        : models.map((m) => m.id);
+    setSel(pool.filter((id) => models.some((m) => m.id === id)));
+    setConflict(false);
+    setModelMenu(true);
   };
 
-  const checkStatus = async () => {
+  const toggleSel = (id: string) => {
+    setConflict(false);
+    setSel((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  // 切到某个模型后，让模型管家把它启动起来（自动关掉冲突的聊天模型）
+  const startPickedModel = async (id: string) => {
+    setWarming(true);
+    let needWarm = false;
+    try {
+      const j = await (
+        await pFetch('/api/local/ensure', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ modelId: id }),
+        })
+      ).json();
+      if (j && Array.isArray(j.started) && j.started.length) {
+        needWarm = true;
+        setToast({ msg: `⏳ 正在启动：${j.started.join('、')}（约 20~30 秒，好了自动亮绿）` });
+      } else if (j && j.error) {
+        setWarming(false);
+        setToast({ msg: `启动没成功：${j.error}` });
+        await checkStatus();
+        return;
+      } else if (j && j.already) {
+        needWarm = true; // 已经在跑：检查一次就亮绿
+      } else {
+        setWarming(false); // 管家没启用等情况：不进入启动中状态
+        await checkStatus();
+        return;
+      }
+    } catch {
+      setWarming(false);
+      await checkStatus();
+      return;
+    }
+    if (!needWarm) return;
+    const online = await checkStatus();
+    if (online) {
+      setWarming(false);
+      return;
+    }
+    let tries = 0;
+    if (warmTimer.current) clearInterval(warmTimer.current);
+    warmTimer.current = setInterval(async () => {
+      tries += 1;
+      const ok = await checkStatus();
+      if (ok || tries >= 20) {
+        if (warmTimer.current) clearInterval(warmTimer.current);
+        setWarming(false);
+      }
+    }, 3000);
+  };
+
+  // 默认单模型模式：点一下就切换（突出使用一个模型），并自动启动它
+  const pickOne = async (id: string) => {
+    setModelMenu(false);
+    await updateSettings({ activeModelId: id, autoRoute: false });
+    setToast({ msg: '✓ 已切换到这个模型' });
+    void startPickedModel(id);
+  };
+
+  // 多选模式开关：开 = 勾多个按问题自动切换；关 = 回到单个模型
+  const toggleMulti = async () => {
+    const next = settings.autoRoute === false;
+    if (next) {
+      const pool =
+        settings.selectedModels && settings.selectedModels.length
+          ? settings.selectedModels
+          : models.map((m) => m.id);
+      setSel(pool.filter((id) => models.some((m) => m.id === id)));
+      setConflict(false);
+    }
+    await updateSettings({ autoRoute: next });
+  };
+
+  const applySelection = async () => {
+    if (!sel.length) {
+      setToast({ msg: '至少勾选一个模型' });
+      return;
+    }
+    setModelMenu(false);
+    if (sel.length === 1) {
+      // 只勾一个 = 固定用这个（并自动启动它）
+      await updateSettings({ activeModelId: sel[0], selectedModels: sel, autoRoute: false });
+      setToast({ msg: '✓ 已固定用这一个模型' });
+      void startPickedModel(sel[0]);
+    } else {
+      // 勾多个 = 按问题在勾选的模型里自动切换
+      await updateSettings({ selectedModels: sel, autoRoute: true });
+      setToast({ msg: `✓ 已选 ${sel.length} 个模型，按问题自动切换` });
+    }
+  };
+
+  const confirmSelection = () => {
+    const chatSel = models.filter((m) => sel.includes(m.id) && m.slot === 'chat');
+    if (chatSel.length > 1) {
+      setConflict(true); // 共用显卡位：提示后由用户决定"重新选择"或"确定继续"
+      return;
+    }
+    void applySelection();
+  };
+
+  const checkStatus = async (): Promise<boolean> => {
     setChecking(true);
     try {
       const r = await pFetch('/api/model/status');
-      setStatus(await r.json());
+      const s = await r.json();
+      setStatus(s);
+      return Boolean(s && s.online);
     } catch {
       setStatus({ online: false, baseUrl: '', model: '' });
+      return false;
     } finally {
       setChecking(false);
     }
   };
 
+  // 切换模型/调度模式后顶栏芯片立即刷新（v3：助手常驻，不再靠页面重挂载）
   useEffect(() => {
     checkStatus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.activeModelId, settings.autoRoute]);
+
+  useEffect(() => {
+    checkStatus();
+    // 模型管家：打开 AI 助手自动启动需要的模型（已在跑就不动）；
+    // 正在启动时显示"模型启动中…"，并每 3 秒检测一次，起来了自动亮绿
+    pFetch('/api/local/ensure', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+      .then((r) => r.json())
+      .then((j: { started?: string[] }) => {
+        if (j && Array.isArray(j.started) && j.started.length) {
+          setWarming(true);
+          setToast({ msg: `⚡ 模型管家正在启动：${j.started.join('、')}（约 20~30 秒）` });
+          let tries = 0;
+          if (warmTimer.current) clearInterval(warmTimer.current);
+          warmTimer.current = setInterval(async () => {
+            tries += 1;
+            const online = await checkStatus();
+            if (online || tries >= 20) {
+              if (warmTimer.current) clearInterval(warmTimer.current);
+              setWarming(false);
+            }
+          }, 3000);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      if (warmTimer.current) clearInterval(warmTimer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -331,6 +582,8 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
 
   const sendChat = async (customText?: string, skipDetect = false) => {
     let text = (customText ?? chatInput).trim();
+    // 附件记录：发图时把图片本身显示在气泡里（点开看大图），柳月虹照常"看见"
+    let attachment: { kind: 'image'; name: string; mime: string; file: string } | null = null;
     // 附了图/视频：先存素材柜，再让柳月虹"真的看见"（视觉模型描述）；图片没视觉时退回像素印象
     if (pendingImage && customText === undefined) {
       const img = pendingImage;
@@ -338,11 +591,17 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
       const mime = img.file.type || (img.kind === 'video' ? 'video/mp4' : 'image/png');
       try {
         const q = new URLSearchParams({ name: img.file.name, mime });
-        await pFetch(`/api/files?${q}`, {
+        const up = await pFetch(`/api/files?${q}`, {
           method: 'POST',
           headers: { 'Content-Type': mime },
           body: img.file,
         });
+        if (up.ok) {
+          const saved = await up.json().catch(() => null);
+          if (saved && saved.file && img.kind === 'image') {
+            attachment = { kind: 'image', name: saved.name || img.file.name, mime, file: saved.file };
+          }
+        }
       } catch {
         // 存不进素材柜也不拦着对话
       }
@@ -387,8 +646,12 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
     if (customText === undefined) setChatInput('');
     setChatError('');
     setUsedModel(null);
-    // 先把"我"这条存进对话记录（关机重启也不丢）
-    await create('chatMessages', { role: 'user', content: text });
+    // 先把"我"这条存进对话记录（关机重启也不丢；图片附件一起存，气泡里能看到图）
+    await create('chatMessages', {
+      role: 'user',
+      content: text,
+      ...(attachment ? { attachments: [attachment] } : {}),
+    });
     // 发送瞬间就识别"让它帮忙记录"的意图，确认卡不用等模型说完（读文件时不识别）
     if (!skipDetect) {
       const detected = detectAction(text, today());
@@ -438,6 +701,9 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
             // 第一条元信息：这次由哪个模型回答（自动调度）
             if (j.meta) {
               setUsedModel({ name: j.meta.name || j.meta.model, auto: j.meta.auto === true });
+              if (j.meta.switched) {
+                setToast({ msg: `⚡ 模型管家已自动切换：${j.meta.switchedLabel || j.meta.name}` });
+              }
               continue;
             }
             const d = j.choices && j.choices[0] && j.choices[0].delta;
@@ -556,7 +822,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
       setPending(null);
       if (!text) return;
       await create('memories', { branch: memBranch, text, pinned: false, source: 'chat' });
-      setToast({ msg: '✓ 已记入记忆树', tab: 'memory' });
+      setToast({ msg: '✓ 已记入记忆树', tool: 'memory' });
     } else if (action.kind === 'task') {
       const title = action.text.trim();
       setPending(null);
@@ -632,6 +898,16 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
       }
       setToast({ msg: '✓ 已记入饮食计划', target: 'diet' });
     }
+    // 对话↔工具联动：记完自动打开右侧对应模块（需要时才出现）
+    const toolOf: Partial<Record<PendingAction['kind'], PageKey>> = {
+      task: 'today',
+      study: 'study',
+      workout: 'fitness',
+      weight: 'fitness',
+      meal: 'diet',
+    };
+    const tk = toolOf[action.kind];
+    if (tk) setTool(tk as ToolKey);
   };
 
   /* ---------------- 快捷操作（保持原样） ---------------- */
@@ -664,6 +940,9 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
     const action = ACTIONS.find((a) => a.key === key)!;
     setCurrent(null);
     setToast({ msg: `✓ 已记入${action.targetName}`, target: action.target });
+    // 对话↔工具联动：记完自动打开右侧对应模块（需要时才出现）
+    if (action.target === 'home') setTool('overview');
+    else if (MODULE_TABS.some((m) => m.key === action.target)) setTool(action.target as ToolKey);
   };
 
   const handleSave = async () => {
@@ -773,63 +1052,194 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
   };
 
   const modalTitle = current ? MODAL_TITLES[current] : '';
+  // 按时辰的问候（豆包式：开口先叫人）
+  const greetWord = (() => {
+    const h = new Date().getHours();
+    if (h < 5) return '夜深了';
+    if (h < 11) return '早上好呀';
+    if (h < 14) return '中午好呀';
+    if (h < 19) return '下午好呀';
+    return '晚上好呀';
+  })();
+  const digestTasks = data.tasks.filter((x) => x.date === today() && !x.done).length;
+  const digestDue = (() => {
+    const due = data.studyItems
+      .filter((s) => !s.done && s.due && s.due >= today())
+      .sort((a, b) => (a.due || '').localeCompare(b.due || ''))[0];
+    if (!due || !due.due) return '';
+    const label = due.due === addDays(today(), 1) ? '明天' : due.due === today() ? '今天' : fmtCN(due.due);
+    return `${label}「${due.title}」截止`;
+  })();
+  // 各模块待办红点（原侧边栏语义，迁到工具箱标签上）
+  const badgeCounts: Partial<Record<ToolKey, number>> = {
+    today: data.tasks.filter((x) => x.date === today() && !x.done).length,
+    study: data.studyItems.filter((s) => !s.done && !!s.due && s.due <= today()).length,
+    media: data.contentItems.filter((c) => c.status === 'ready').length,
+    dev: data.projectTasks.filter((x) => x.status === 'doing').length,
+  };
+  const totalBadge = Object.values(badgeCounts).reduce((a, b) => a + (b || 0), 0);
 
   return (
-    <section className="page" data-testid="page-assistant">
-      <div className="page-head">
-        <h1 className="page-title">✨ AI 助手</h1>
-        <div className="tabs" style={{ marginLeft: 8 }}>
+    <section className="page assistant-page" data-testid="page-assistant">
+      <div className="assistant-layout">
+        <div className="assistant-main">
+          <div className="assistant-topbar" data-testid="assistant-topbar">
+            <button type="button" className="topbar-logo" data-testid="topbar-logo" onClick={() => setTool(null)}>
+              🐾 AI 助手
+            </button>
+            {status && (
+                      <span className="model-pick">
+                        {usedModel?.auto && (
+                          <span className="chip chip-mint" data-testid="chat-used-model">
+                            ✨ 整合 · {usedModel.name}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className={`chip ${status.online ? 'chip-mint' : 'chip-gray'}`}
+                          data-testid={status.online ? 'model-online' : warming ? 'model-warming' : 'model-offline'}
+                          title="点这里切换模型"
+                          onClick={openModelMenu}
+                        >
+                          {status.online
+                            ? settings.autoRoute !== false && (settings.selectedModels || []).length > 1
+                              ? `● 多选 ${(settings.selectedModels || []).length} 个`
+                              : `● ${status.name || status.model}`
+                            : warming
+                              ? '⏳ 模型启动中…'
+                              : '模型未启动'}{' '}
+                          ▾
+                        </button>
+                        {modelMenu && (
+                          <>
+                            <span className="menu-backdrop" onClick={() => setModelMenu(false)} />
+                            <div className="model-menu" data-testid="model-menu">
+                              <div className="model-menu-title">切换模型</div>
+                              <label className="model-menu-item model-multi-row">
+                                <input
+                                  type="checkbox"
+                                  className="model-checkbox"
+                                  data-testid="model-multi-toggle"
+                                  checked={settings.autoRoute !== false}
+                                  onChange={() => void toggleMulti()}
+                                />
+                                <span className="grow">多选模式</span>
+                                <span className="row-sub">勾多个，按问题自动切换</span>
+                              </label>
+                              {models.map((m) =>
+                                settings.autoRoute !== false ? (
+                                  <label key={m.id} className="model-menu-item" data-testid={`model-check-${m.id}`}>
+                                    <input
+                                      type="checkbox"
+                                      className="model-checkbox"
+                                      checked={sel.includes(m.id)}
+                                      onChange={() => toggleSel(m.id)}
+                                    />
+                                    <span className={`model-dot ${m.online ? 'on' : 'off'}`} />
+                                    <span className="grow model-col">
+                                      <span className="model-name">{m.name}</span>
+                                      {m.note ? <span className="model-note">{m.note}</span> : null}
+                                    </span>
+                                    {m.slot === 'chat' && (
+                                      <span className="row-sub" title="聊天模型共用一个显卡位，不能同时运行；勾选多个会按问题自动切换">
+                                        共享显卡
+                                      </span>
+                                    )}
+                                  </label>
+                                ) : (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    className={`model-menu-item${m.active ? ' active' : ''}`}
+                                    data-testid={`model-check-${m.id}`}
+                                    onClick={() => void pickOne(m.id)}
+                                  >
+                                    <span className={`model-dot ${m.online ? 'on' : 'off'}`} />
+                                    <span className="grow model-col">
+                                      <span className="model-name">{m.name}</span>
+                                      {m.note ? <span className="model-note">{m.note}</span> : null}
+                                    </span>
+                                    {m.active ? <span className="row-sub">✓ 使用中</span> : null}
+                                  </button>
+                                ),
+                              )}
+                              {settings.autoRoute !== false && conflict && (
+                                <div className="model-conflict" data-testid="model-conflict">
+                                  ⚠️ 不兼容：这些聊天模型共用一个显卡位，不能同时运行
+                                  （{models
+                                    .filter((m) => sel.includes(m.id) && m.slot === 'chat')
+                                    .map((m) => m.name)
+                                    .join('、')}
+                                  ）。勾选多个时我会按问题自动切换（不会同时占卡）。
+                                  <div className="model-conflict-actions">
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
+                                      data-testid="model-reselect"
+                                      onClick={() => setConflict(false)}
+                                    >
+                                      重新选择
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-blue btn-sm"
+                                      data-testid="model-confirm-ok"
+                                      onClick={() => void applySelection()}
+                                    >
+                                      确定继续
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                              {models.length === 0 && (
+                                <div className="row-sub" style={{ padding: 8 }}>
+                                  还没有模型，去「数据与设置」里添加
+                                </div>
+                              )}
+                              {settings.autoRoute !== false && (
+                                <button type="button" className="btn btn-blue btn-block" data-testid="model-confirm" onClick={confirmSelection}>
+                                  确定
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </span>
+                    )}
+            <div className="grow" />
+                        <span className="row-sub" data-testid="saved-indicator">
+              {showSaved && savedAt ? `✓ 已保存 ${fmtTime(savedAt)}` : ''}
+            </span>
+            <button type="button" className="icon-btn" data-testid="open-settings" title="设置" onClick={() => setTool('settings')}>
+              ⚙️
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              data-testid="toolbox-open"
+              onClick={() => setTool(tool ? null : 'today')}
+            >
+              🧰 工具箱
+              {totalBadge > 0 && (
+                <span className="tab-badge" data-testid="toolbox-badge">
+                  {totalBadge}
+                </span>
+              )}
+            </button>
+          </div>
           <button
             type="button"
-            className={`tab${tab === 'chat' ? ' active' : ''}`}
-            data-testid="assistant-tab-chat"
-            onClick={() => setTab('chat')}
+            className="chat-digest"
+            data-testid="chat-digest"
+            onClick={() => setTool('overview')}
+            title="点开看今日总览"
           >
-            💬 对话
+            {greetWord}，{settings.persona?.addressAs || '阿珑'}～
+            <span className="chat-digest-sub">
+              今日 {digestTasks} 项待办{digestDue ? ` · ${digestDue}` : ''}
+            </span>
           </button>
-          <button
-            type="button"
-            className={`tab${tab === 'docs' ? ' active' : ''}`}
-            data-testid="assistant-tab-docs"
-            onClick={() => setTab('docs')}
-          >
-            📄 文档与素材
-          </button>
-          <button
-            type="button"
-            className={`tab${tab === 'memory' ? ' active' : ''}`}
-            data-testid="assistant-tab-memory"
-            onClick={() => setTab('memory')}
-          >
-            🌳 记忆树
-          </button>
-          <button
-            type="button"
-            className={`tab${tab === 'screen' ? ' active' : ''}`}
-            data-testid="assistant-tab-screen"
-            onClick={() => setTab('screen')}
-          >
-            🖥 屏幕助手
-          </button>
-        </div>
-      </div>
-
-      {tab === 'memory' ? (
-        <MemoryTree />
-      ) : tab === 'screen' ? (
-        <ScreenTab />
-      ) : tab === 'docs' ? (
-        <Materials
-          onReadText={(name, text) => {
-            setTab('chat');
-            sendChat(
-              `【文件：${name}】\n${text}\n\n（请读一下这个文件的内容；我没有另外提问的话，就先概括要点）`,
-              true,
-            );
-          }}
-        />
-      ) : (
-      <div className="stack">
+                <div className="stack">
         {/* 她（柳月虹） */}
         <PersonaCard
           typing={generating}
@@ -838,65 +1248,9 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
           }}
         />
         {/* 本地模型对话 */}
-        <div className="card">
+        <div className="card chat-main-card">
           <div className="card-head">
             <span className="card-title">本地 AI 对话</span>
-            {status && (
-              <span className="model-pick">
-                {usedModel?.auto && (
-                  <span className="chip chip-mint" data-testid="chat-used-model">
-                    ✨ 自动 · {usedModel.name}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className={`chip ${status.online ? 'chip-mint' : 'chip-gray'}`}
-                  data-testid={status.online ? 'model-online' : 'model-offline'}
-                  title="点这里切换模型"
-                  onClick={() => setModelMenu(!modelMenu)}
-                >
-                  {status.online ? `● ${status.model}` : '模型未启动'} ▾
-                </button>
-                {modelMenu && (
-                  <>
-                    <span className="menu-backdrop" onClick={() => setModelMenu(false)} />
-                    <div className="model-menu" data-testid="model-menu">
-                      <button
-                        type="button"
-                        className={`model-menu-item${settings.autoRoute !== false ? ' active' : ''}`}
-                        data-testid="model-choose-auto"
-                        onClick={() => {
-                          setModelMenu(false);
-                          updateSettings({ autoRoute: true });
-                          setToast({ msg: '✓ 已开启自动调度：日常用快的，数学/逻辑自动切 R1' });
-                        }}
-                      >
-                        <span className="grow">✨ 自动（推荐）</span>
-                        {settings.autoRoute !== false && <span className="row-sub">当前</span>}
-                      </button>
-                      {models.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          className={`model-menu-item${m.active ? ' active' : ''}`}
-                          data-testid={`model-choose-${m.id}`}
-                          onClick={() => switchModel(m.id)}
-                        >
-                          <span className={`model-dot ${m.online ? 'on' : 'off'}`} />
-                          <span className="grow">{m.name}</span>
-                          {m.active && <span className="row-sub">当前</span>}
-                        </button>
-                      ))}
-                      {models.length === 0 && (
-                        <div className="row-sub" style={{ padding: 8 }}>
-                          还没有模型，去「数据与设置」里添加
-                        </div>
-                      )}
-                    </div>
-                  </>
-                )}
-              </span>
-            )}
             <div className="grow" />
             {chatHistory.length > 0 &&
               (clearAllArmed ? (
@@ -932,29 +1286,38 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
           </div>
 
           {status && !status.online ? (
-            <div className="chat-offline" data-testid="chat-offline">
+            <div className="chat-offline" data-testid={warming ? 'chat-warming' : 'chat-offline'}>
               <div className="empty-icon">🌙</div>
-              <div>本地模型还没启动</div>
+              <div>{warming ? '模型正在启动，马上就好' : '本地模型还没启动'}</div>
               <div className="row-sub" style={{ lineHeight: 2 }}>
-                双击 E 盘「DeepSeek-R1-7B」文件夹里的「启动模型.bat」，
-                <br />
-                等窗口出现「就绪」字样后，点下面的按钮
+                {warming ? (
+                  '模型管家正在自动启动模型（显卡加载约 20~30 秒），不用你动手'
+                ) : (
+                  <>
+                    双击 D 盘「DeepSeek-R1-7B」文件夹里的「启动模型.bat」，
+                    <br />
+                    等窗口出现「就绪」字样后，点下面的按钮（打开助手时模型管家一般已经帮你启动了）
+                  </>
+                )}
               </div>
-              <button type="button" className="btn btn-blue" data-testid="retry-status" onClick={checkStatus} disabled={checking}>
-                {checking ? '检测中…' : '重新检测'}
+              <button type="button" className="btn btn-blue" data-testid="retry-status" onClick={() => checkStatus()} disabled={checking}>
+                {warming ? '⏳ 启动中…' : checking ? '检测中…' : '重新检测'}
               </button>
             </div>
           ) : (
             <>
               <div className="chat-list" data-testid="chat-list" ref={listRef}>
                 {chatHistory.length === 0 && !streaming && (
-                  <div className="row-sub" style={{ padding: '14px 6px', lineHeight: 2 }}>
-                    和本地的 DeepSeek-R1 聊点什么吧，比如"帮我规划今天的任务"。
+                  <div className="chat-empty" data-testid="chat-empty">
+                    <div className="paw-empty">🐾</div>
+                    <div className="row-sub" style={{ padding: '14px 6px', lineHeight: 2 }}>
+                    和本地的模型聊点什么吧，比如"帮我规划今天的任务"。
                     <br />
                     也可以直接让它帮你记录，比如：「加任务：明天交方案」「记体重：55.5」「备忘：买牛奶」「打卡：卧推+2.5kg」「记住：我喜欢低饱和的配色」——
                     它会弹一张确认卡，点确认才写入。
                     <br />
                     对话记录按天分组、一直保留（存在你自己的电脑里），每段可以单独「清除这天」；完全离线，不联网。
+                    </div>
                   </div>
                 )}
                 {chatDays.map((d, di) => (
@@ -1011,7 +1374,37 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                               <div>{m.reasoning}</div>
                             </details>
                           ) : null}
+                          {m.source === 'persona' && (
+                            <div className="p-src-tag" data-testid="persona-msg-tag">
+                              💭 她一个人待着的时候，主动跟你说的
+                            </div>
+                          )}
                           <div className="chat-bubble" title={fmtTime(m.createdAt)}>
+                            {m.attachments && m.attachments.length > 0 && (
+                              <div className="chat-attachments">
+                                {m.attachments.map((a, ai) =>
+                                  a.kind === 'image' ? (
+                                    <a
+                                      key={ai}
+                                      className="chat-img-link"
+                                      href={`/files/${String(a.file || '').split(/[\\/]/).pop()}`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      title={a.name}
+                                      data-testid={`chat-attach-image-${i}`}
+                                    >
+                                      <img
+                                        src={`/files/${String(a.file || '').split(/[\\/]/).pop()}`}
+                                        alt={a.name}
+                                        className="chat-img"
+                                        loading="lazy"
+                                      />
+                                      <span className="chat-img-name">{a.name}</span>
+                                    </a>
+                                  ) : null,
+                                )}
+                              </div>
+                            )}
                             {m.content}
                           </div>
                           {m.role === 'assistant' && m.content && (
@@ -1038,7 +1431,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                                     m.content.split('\n').map((l) => l.trim()).filter(Boolean)[0]?.slice(0, 24) ||
                                     'AI 回答';
                                   await create('documents', { title, content: m.content, source: 'chat' });
-                                  setToast({ msg: '✓ 已存为文档', tab: 'docs' });
+                                  setToast({ msg: '✓ 已存为文档', tool: 'materials' });
                                 }}
                               >
                                 📄 存为文档
@@ -1058,7 +1451,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                         <div>{streaming.reasoning}</div>
                       </details>
                     ) : null}
-                    <div className="chat-bubble">{streaming.content || '正在思考…'}</div>
+                    <div className="chat-bubble">{streaming.content || <span className="paw-thinking">🐾 柳月虹正在想…</span>}</div>
                   </div>
                 )}
               </div>
@@ -1226,7 +1619,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                 </label>
                 <input
                   className="input"
-                  placeholder={status?.online ? '说点什么…（回车发送）' : '先启动本地模型…'}
+                  placeholder={status?.online ? '说点什么…（回车发送）' : warming ? '⏳ 模型正在启动，稍等一下…' : '先启动本地模型…'}
                   disabled={!status?.online || generating}
                   data-testid="chat-input"
                   value={chatInput}
@@ -1247,7 +1640,7 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
                     onClick={() => sendChat()}
                     disabled={!status?.online || (!chatInput.trim() && !pendingImage)}
                   >
-                    发送
+                    🐾 发送
                   </button>
                 )}
               </div>
@@ -1264,10 +1657,17 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
               )}
               {memProps.length > 0 && (
                 <div className="memory-confirm" data-testid="mem-propose">
-                  <div className="mc-head">🌳 我想帮你记住</div>
+                  <div className="mc-head">
+                    {memProps[0].conflictWith ? '🌳 这条和你之前记的好像有出入' : '🌳 我想帮你记住'}
+                  </div>
                   <div className="mc-text" data-testid="mem-propose-text">
                     {memProps[0].text}
                   </div>
+                  {memProps[0].conflictWith && (
+                    <div className="row-sub" data-testid="mem-propose-conflict">
+                      之前记的是：{memProps[0].conflictWith}
+                    </div>
+                  )}
                   <div className="input-row">
                     <select
                       className="input"
@@ -1318,7 +1718,6 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
           </div>
         </div>
       </div>
-      )}
 
       <Modal open={current !== null} title={modalTitle} onClose={() => setCurrent(null)} testid="quick-modal">
         {current === 'task' && (
@@ -1645,19 +2044,86 @@ export default function Assistant({ onNavigate }: { onNavigate: (p: PageKey) => 
         </div>
       </Modal>
 
+        </div>
+        {tool && (
+          <aside className="assistant-toolbox" data-testid="assistant-toolbox">
+            <div className="toolbox-head">
+              <span className="toolbox-title">🧰 工具箱</span>
+              <div className="grow" />
+              <button
+                type="button"
+                className="link-more"
+                data-testid="toolbox-close"
+                onClick={() => setTool(null)}
+              >
+                ✕ 收起
+              </button>
+            </div>
+            <div className="toolbox-tabs">
+              {MODULE_TABS.map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  className={`toolbox-tab${tool === m.key ? ' active' : ''}`}
+                  data-testid={`toolbox-${m.key}`}
+                  onClick={() => setTool(m.key)}
+                >
+                  {m.emoji} {m.label}
+                  {badgeCounts[m.key] ? (
+                    <span className="tab-badge" data-testid={`badge-${m.key}`}>
+                      {badgeCounts[m.key]}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+            <div className="toolbox-body">
+              {tool === 'overview' && <Home onNavigate={openTool} />}
+              {tool === 'today' && <Today />}
+              {tool === 'study' && <Study />}
+              {tool === 'fitness' && <Fitness />}
+              {tool === 'diet' && <Diet />}
+              {tool === 'games' && <Games />}
+              {tool === 'media' && <Media />}
+              {tool === 'dev' && <Dev />}
+              {tool === 'consulting' && <Consulting />}
+              {tool === 'design' && <Design />}
+              {tool === 'materials' && (
+                <Materials
+                  onReadText={(name, text) => {
+                    setTool(null);
+                    sendChat(
+                      `【文件：${name}】
+${text}
+
+（请读一下这个文件的内容；我没有另外提问的话，就先概括要点）`,
+                      true,
+                    );
+                  }}
+                />
+              )}
+              {tool === 'memory' && <MemoryTree />}
+              {tool === 'screen' && <ScreenTab />}
+              {tool === 'settings' && <SettingsPage />}
+            </div>
+          </aside>
+        )}
+      </div>
+
       {toast && (
         <Toast
           message={toast.msg}
-          actionLabel={toast.tab || toast.target ? '去看看' : undefined}
+          actionLabel={toast.memoryUndo ? '撤销' : toast.tool || toast.target ? '去看看' : undefined}
           onAction={
-            toast.tab || toast.target
-              ? () => {
-                  if (toast.tab === 'memory') setTab('memory');
-                  else if (toast.tab === 'docs') setTab('docs');
-                  else if (toast.target) onNavigate(toast.target);
-                  setToast(null);
-                }
-              : undefined
+            toast.memoryUndo
+              ? () => void undoMemory(toast.memoryUndo as string)
+              : toast.tool || toast.target
+                ? () => {
+                    if (toast.tool) setTool(toast.tool);
+                    else if (toast.target) openTool(toast.target);
+                    setToast(null);
+                  }
+                : undefined
           }
           onClose={() => setToast(null)}
           testid="assistant-toast"

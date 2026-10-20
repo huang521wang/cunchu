@@ -4,6 +4,7 @@ import { fmtCN, fmtMD, today } from '../lib/date';
 import type { StudyItem } from '../types';
 import { EmptyState, Modal, Toast } from '../components/common';
 import RecordingBox from '../components/RecordingBox';
+import XxtCard from '../components/XxtCard';
 import { parseStudyText } from '../lib/parseStudy';
 import type { ParsedStudy } from '../lib/parseStudy';
 
@@ -179,6 +180,7 @@ export default function Study() {
       </div>
 
       <div className="stack">
+        <XxtCard />
         <div className="card">
           <div className="card-head">
             <span className="card-title">作业与考试</span>

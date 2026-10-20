@@ -18,7 +18,8 @@ function tmpDir() {
 async function boot(dir, visionPort) {
   process.env.VISION_URL = `http://127.0.0.1:${visionPort}/v1`;
   process.env.VISION_FFMPEG = FAKE_FFMPEG;
-  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+    const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   return { base: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(r)) };
 }
 
@@ -88,7 +89,8 @@ test('视觉：服务不在线时给友好提示', async () => {
   const dir = tmpDir();
   process.env.VISION_URL = 'http://127.0.0.1:59999/v1';
   process.env.OLLAMA_URL = 'http://127.0.0.1:59998/v1';
-  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+    const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   try {
     const st = await (await fetch(`http://127.0.0.1:${port}/api/vision/status`)).json();
     assert.equal(st.online, false);
@@ -131,7 +133,8 @@ test('视觉：llama 版离线时自动用 Ollama 兜底', async () => {
   await new Promise((r) => ollamaStub.listen(0, '127.0.0.1', r));
   process.env.VISION_URL = 'http://127.0.0.1:59997/v1'; // llama 版死掉
   process.env.OLLAMA_URL = `http://127.0.0.1:${ollamaStub.address().port}/v1`;
-  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+    const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   try {
     const st = await (await fetch(`http://127.0.0.1:${port}/api/vision/status`)).json();
     assert.equal(st.online, true);

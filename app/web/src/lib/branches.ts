@@ -5,6 +5,7 @@ export const BRANCHES = [
   { key: 'life', label: '生活', emoji: '🌿', color: '#7FC7AC' },
   { key: 'preference', label: '偏好', emoji: '✨', color: '#B3A3D9' },
   { key: 'idea', label: '灵感', emoji: '💡', color: '#E4C27A' },
+  { key: 'rules', label: '永久注释', emoji: '⚠️', color: '#E8A87C' },
 ] as const;
 
 export type BranchKey = (typeof BRANCHES)[number]['key'];

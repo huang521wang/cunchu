@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -20,6 +20,7 @@ const todayIdx = (new Date().getDay() + 6) % 7; // 0=周一 … 6=周日
 
 test('升级: 一键计划（首页）—— 名称/日期/时间/预计时间/备注都能填', async ({ page }) => {
   await page.goto('/');
+  await openModule(page, 'overview');
   await page.getByTestId('home-plan-btn').click();
   await expect(page.getByTestId('plan-modal')).toBeVisible();
   await page.getByTestId('plan-title').fill('预约体检');
@@ -46,7 +47,7 @@ test('升级: 一键计划（首页）—— 名称/日期/时间/预计时间/�
 
 test('升级: 一键计划（今日计划页）+ 待办更醒目 + 详情编辑', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-today').click();
+  await openModule(page, 'today');
   await page.getByTestId('open-plan').click();
   await page.getByTestId('plan-title').fill('写周报');
   await page.getByTestId('plan-save').click();
@@ -75,6 +76,7 @@ test('升级: 一键计划（今日计划页）+ 待办更醒目 + 详情编辑'
 
 test('升级: 备忘一键计划成任务（备忘被转换，不再重复出现）', async ({ page }) => {
   await page.goto('/');
+  await openModule(page, 'overview');
   await page.getByTestId('memo-input').fill('记得预约体检');
   await page.getByTestId('memo-input').press('Enter');
   const memoRow = page.getByTestId('memo-list').locator('.list-row', { hasText: '记得预约体检' });
@@ -91,7 +93,7 @@ test('升级: 备忘一键计划成任务（备忘被转换，不再重复出现
 
 test('升级: 拖拽卡片换阶段（自媒体看板），刷新后保持', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-media').click();
+  await openModule(page, 'media');
   await page.getByTestId('new-ready').fill('拖拽测试内容');
   await page.getByTestId('new-ready').press('Enter');
 
@@ -101,13 +103,13 @@ test('升级: 拖拽卡片换阶段（自媒体看板），刷新后保持', asy
   await expect(page.getByTestId('col-ready')).not.toContainText('拖拽测试内容');
 
   await page.reload();
-  await page.getByTestId('nav-media').click();
+  await openModule(page, 'media');
   await expect(page.getByTestId('col-published')).toContainText('拖拽测试内容');
 });
 
 test('升级: 拖拽任务换阶段（开发工作看板）', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-dev').click();
+  await openModule(page, 'dev');
   await page.getByTestId('new-project').fill('拖拽项目');
   await page.getByTestId('new-project').press('Enter');
   await page.getByTestId('new-task-todo').fill('拖拽任务');
@@ -121,7 +123,7 @@ test('升级: 拖拽任务换阶段（开发工作看板）', async ({ page }) =
 
 test('升级: AI 助手"加任务"也带时间/预计时间/备注', async ({ page, request }) => {
   await page.goto('/');
-  await page.getByTestId('nav-assistant').click();
+  await page.getByTestId('page-assistant').waitFor();
   await page.getByTestId('quick-task').click();
   await page.getByTestId('q-task-title').fill('助手计划的任务');
   await page.getByTestId('q-task-time').fill('15:00');
@@ -139,7 +141,7 @@ test('升级: AI 助手"加任务"也带时间/预计时间/备注', async ({ pa
 
 test('升级: 游戏页和健身页同款（周计划/打卡/记录/趋势），游戏库与筛选保留', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-games').click();
+  await openModule(page, 'games');
 
   // 周计划：今天那格高亮，可编辑
   const cell = page.getByTestId(`plan-cell-${todayIdx}`);
@@ -188,20 +190,21 @@ test('升级: 游戏页和健身页同款（周计划/打卡/记录/趋势），
 
 test('升级: 各模块摘要都保留', async ({ page }) => {
   await page.goto('/');
+  await openModule(page, 'overview');
   for (const k of ['media', 'dev', 'consulting', 'fitness', 'diet', 'games']) {
     await expect(page.getByTestId(`summary-${k}`)).toBeVisible();
   }
-  await page.getByTestId('nav-media').click();
+  await openModule(page, 'media');
   await expect(page.getByTestId('media-stats')).toContainText('本月已发');
-  await page.getByTestId('nav-consulting').click();
+  await openModule(page, 'consulting');
   await expect(page.getByTestId('month-total')).toContainText('本月总工时');
-  await page.getByTestId('nav-fitness').click();
+  await openModule(page, 'fitness');
   await expect(page.getByTestId('fitness-stats')).toContainText('本周已练');
   await expect(page.getByTestId('streak')).toContainText('连续记录');
-  await page.getByTestId('nav-diet').click();
+  await openModule(page, 'diet');
   await expect(page.getByTestId('diet-progress')).toContainText('三餐已记');
   await expect(page.getByTestId('diet-week')).toContainText('本周记录');
-  await page.getByTestId('nav-games').click();
+  await openModule(page, 'games');
   await expect(page.getByTestId('games-playing')).toContainText('在玩');
   await expect(page.getByTestId('games-month')).toContainText('本月娱乐');
 });

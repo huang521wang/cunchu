@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -7,7 +7,7 @@ test.beforeEach(async ({ request }) => {
 
 async function createClient(page: import('@playwright/test').Page, name: string) {
   await page.goto('/');
-  await page.getByTestId('nav-consulting').click();
+  await openModule(page, 'consulting');
   await page.getByTestId('new-client').fill(name);
   await page.getByTestId('new-client').press('Enter');
   await expect(page.getByTestId('client-list')).toContainText(name);
@@ -29,7 +29,7 @@ test('M5: 计时器开始/停止自动生成记录，浏览器标题显示计时
 
   // 停止后：自动生成一条"计时"来源的记录；标题恢复
   await expect(page.getByTestId('time-list')).toContainText('计时');
-  await expect(page).toHaveTitle('我的工作台');
+  await expect(page).toHaveTitle('AI 助手');
   await expect(page.getByTestId('timer-display')).toHaveText('00:00:00');
 });
 
@@ -53,11 +53,11 @@ test('M5: 手动记工时、本周/本月合计；删除后合计回退；首页
   await expect(page.getByTestId('client-row').first()).toContainText('3.5h');
 
   // 首页摘要同步
-  await page.getByTestId('nav-home').click();
+  await openModule(page, 'overview');
   await expect(page.getByTestId('summary-consulting')).toContainText('本月 3.5h');
 
   // 删除一条 → 合计回退（回到咨询页后需重新切到"工时"页签）
-  await page.getByTestId('nav-consulting').click();
+  await openModule(page, 'consulting');
   await page.getByTestId('tab-time').click();
   const row = page.getByTestId('time-list').locator('.list-row', { hasText: '2h' });
   await row.hover();
@@ -107,11 +107,11 @@ test('M5: 沟通记录增删；首页摘要显示最近待跟进', async ({ page
   await page.getByTestId('followup-input').fill('下周约复盘会');
   await page.getByTestId('followup-input').press('Enter');
 
-  await page.getByTestId('nav-home').click();
+  await openModule(page, 'overview');
   await expect(page.getByTestId('summary-consulting')).toContainText('下周约复盘会');
 
   // 删除沟通记录
-  await page.getByTestId('nav-consulting').click();
+  await openModule(page, 'consulting');
   await page.getByTestId('tab-commlogs').click();
   const row = page.getByTestId('commlog-list').locator('.list-row', { hasText: '聊了官网需求' });
   await row.hover();

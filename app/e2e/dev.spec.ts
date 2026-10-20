@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -7,7 +7,7 @@ test.beforeEach(async ({ request }) => {
 
 async function createProject(page: import('@playwright/test').Page, name: string) {
   await page.goto('/');
-  await page.getByTestId('nav-dev').click();
+  await openModule(page, 'dev');
   await page.getByTestId('new-project').fill(name);
   await page.getByTestId('new-project').press('Enter');
   // 项目名显示在左侧列表里（详情里是输入框，读不到文本）
@@ -30,7 +30,8 @@ test('M4: 新建项目和任务；推进/退回状态，三列与徽标、摘要
   await expect(page.getByTestId('task-col-todo')).not.toContainText('登录页开发');
 
   // 侧栏徽标 = 进行中数量
-  await expect(page.getByTestId('nav-dev').locator('.nav-badge')).toHaveText('1');
+  await openModule(page, 'dev');
+  await expect(page.getByTestId('badge-dev')).toHaveText('1');
 
   // 推进：进行中 → 完成
   const doingCard = page.getByTestId('task-col-doing').locator('.kcard', { hasText: '登录页开发' });
@@ -45,7 +46,7 @@ test('M4: 新建项目和任务；推进/退回状态，三列与徽标、摘要
   await expect(page.getByTestId('task-col-doing')).toContainText('登录页开发');
 
   // 首页摘要卡同步
-  await page.getByTestId('nav-home').click();
+  await openModule(page, 'overview');
   await expect(page.getByTestId('summary-dev')).toContainText('进行中 1');
   await expect(page.getByTestId('summary-dev')).toContainText('登录页开发');
 });
@@ -101,7 +102,7 @@ test('M4: 进展记录添加/编辑/删除，最新一条在最上面', async ({
 
   // 刷新后仍在
   await page.reload();
-  await page.getByTestId('nav-dev').click();
+  await openModule(page, 'dev');
   await page.getByTestId('dev-tab-logs').click();
   await expect(page.getByTestId('log-list')).toContainText('修了缓存 bug（已上线）');
 });

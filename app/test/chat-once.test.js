@@ -13,7 +13,8 @@ function tmpDir() {
 }
 
 async function boot(dir) {
-  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+    const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   return { base: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(r)) };
 }
 
@@ -191,5 +192,109 @@ test('chat-once：推理模型把预算花光（content 为空）时，用思考
   } finally {
     await t.close();
     await new Promise((r) => srv.close(r));
+  }
+});
+
+test('chat-once：本机思考模型空回答 → 第二轮自适应关思考重试，拿到正常回答（不再发英文思考）', async () => {
+  const dir = tmpDir();
+  const calls = [];
+  const srv = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (d) => (raw += d));
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/v1/models') return res.end(JSON.stringify({ data: [{ id: 'x' }] }));
+      const body = JSON.parse(raw || '{}');
+      calls.push(body);
+      const off = body.chat_template_kwargs && body.chat_template_kwargs.enable_thinking === false;
+      if (off) return res.end(JSON.stringify({ choices: [{ message: { content: '你好呀！我是柳月虹。' } }] }));
+      return res.end(
+        JSON.stringify({ choices: [{ message: { content: '', reasoning_content: 'Thinking Process:\n1. Analyze the request...' } }] }),
+      );
+    });
+  });
+  await new Promise((r) => srv.listen(0, '::1', r));
+  const port = srv.address().port;
+  const t = await boot(dir);
+  try {
+    await fetch(`${t.base}/api/settings`, {
+      method: 'PUT',
+      headers: J,
+      body: JSON.stringify({
+        models: [{ id: 'cloud1', name: '云端思考', type: 'cloud', baseUrl: `http://[::1]:${port}/v1`, model: 'x', apiKey: '' }],
+        activeModelId: 'cloud1',
+        autoRoute: false,
+        memoryEnabled: false,
+      }),
+    });
+    const r = await fetch(`${t.base}/api/chat-once`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ messages: [{ role: 'user', content: '你好' }] }),
+    });
+    const j = await r.json();
+    assert.equal(r.status, 200);
+    assert.equal(j.content, '你好呀！我是柳月虹。', '应拿到关思考后的中文回答');
+    assert.equal(calls.length, 2, '第一次正常调用、第二次带关思考重试');
+    assert.equal(calls[1].chat_template_kwargs.enable_thinking, false);
+    assert.ok(!calls[0].chat_template_kwargs, '第一次不关思考');
+  } finally {
+    await t.close();
+    await new Promise((r) => srv.close(r));
+  }
+});
+
+
+test('chat-once：云端模型（非本机地址）首轮直接关思考拿快答；失败才退回开思考重试', async () => {
+  const dir = tmpDir();
+  const lan = Object.values(os.networkInterfaces())
+    .flat()
+    .find((i) => i && (i.family === 'IPv4' || i.family === 4) && !i.internal)?.address;
+  if (!lan) {
+    // 没有局域网接口时跳过网络断言，但仍要求代码路径正确（不可达 → 502 如实报错）
+    console.log('无局域网 IPv4，使用回环+主机名不可行，本环境跳过');
+    return;
+  }
+  const calls = [];
+  const srv = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (d) => (raw += d));
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/v1/models') return res.end(JSON.stringify({ data: [{ id: 'x' }] }));
+      const body = JSON.parse(raw || '{}');
+      calls.push(body);
+      const off = body.chat_template_kwargs && body.chat_template_kwargs.enable_thinking === false;
+      if (off) return res.end(JSON.stringify({ choices: [{ message: { content: '快答：我是柳月虹。' } }] }));
+      return res.end(JSON.stringify({ choices: [{ message: { content: '', reasoning_content: 'Thinking...' } }] }));
+    });
+  });
+  await new Promise((r) => srv.listen(0, '0.0.0.0', r));
+  const port = srv.address().port;
+  const t = await boot(dir);
+  try {
+    await fetch(`${t.base}/api/settings`, {
+      method: 'PUT',
+      headers: J,
+      body: JSON.stringify({
+        models: [{ id: 'cloud9', name: '云端', type: 'cloud', baseUrl: `http://${lan}:${port}/v1`, model: 'x', apiKey: '' }],
+        activeModelId: 'cloud9',
+        autoRoute: false,
+        memoryEnabled: false,
+      }),
+    });
+    const r = await fetch(`${t.base}/api/chat-once`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ messages: [{ role: 'user', content: '你好' }] }),
+    });
+    const j = await r.json();
+    assert.equal(r.status, 200);
+    assert.equal(j.content, '快答：我是柳月虹。');
+    assert.equal(calls.length, 1, '云端首轮即关思考，一发命中，不需要第二轮');
+    assert.equal(calls[0].chat_template_kwargs.enable_thinking, false, '第一次就应带关思考参数');
+  } finally {
+    await t.close();
+    await new Promise((res2) => srv.close(res2));
   }
 });

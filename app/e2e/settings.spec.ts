@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -19,7 +19,7 @@ test('M10: 导出备份 → 清空（需输入口令）→ 恢复，数据完整
   await request.post('/api/memos', { data: { text: '备份前备忘' } });
 
   await page.goto('/');
-  await page.getByTestId('nav-settings').click();
+  await openModule(page, 'settings');
   await expect(page.getByTestId('overview-tasks')).toContainText('1');
 
   // 导出
@@ -39,11 +39,11 @@ test('M10: 导出备份 → 清空（需输入口令）→ 恢复，数据完整
 
   // 数据都空了
   await expect(page.getByTestId('overview-tasks')).toContainText('0');
-  await page.getByTestId('nav-home').click();
+  await openModule(page, 'overview');
   await expect(page.getByTestId('home-todo-list')).not.toContainText('备份前任务');
 
   // 恢复
-  await page.getByTestId('nav-settings').click();
+  await openModule(page, 'settings');
   await page.getByTestId('import-file').setInputFiles(filePath!);
   await expect(page.getByTestId('import-preview')).toBeVisible();
   await expect(page.getByTestId('import-preview')).toContainText('任务 1');
@@ -52,7 +52,7 @@ test('M10: 导出备份 → 清空（需输入口令）→ 恢复，数据完整
 
   // 数据回来了
   await expect(page.getByTestId('overview-tasks')).toContainText('1');
-  await page.getByTestId('nav-home').click();
+  await openModule(page, 'overview');
   await expect(page.getByTestId('home-todo-list')).toContainText('备份前任务');
   await expect(page.getByTestId('memo-list')).toContainText('备份前备忘');
 
@@ -63,7 +63,7 @@ test('M10: 导出备份 → 清空（需输入口令）→ 恢复，数据完整
 
 test('M10: 无效备份文件被拒绝并提示', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-settings').click();
+  await openModule(page, 'settings');
   await page.getByTestId('import-file').setInputFiles({
     name: 'fake.json',
     mimeType: 'application/json',
@@ -75,7 +75,7 @@ test('M10: 无效备份文件被拒绝并提示', async ({ page }) => {
 
 test('M10: 深浅色切换立即生效并持久化', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-settings').click();
+  await openModule(page, 'settings');
 
   await page.getByTestId('theme-dark').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -83,14 +83,14 @@ test('M10: 深浅色切换立即生效并持久化', async ({ page }) => {
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
-  await page.getByTestId('nav-settings').click();
+  await openModule(page, 'settings');
   await page.getByTestId('theme-light').click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 });
 
 test('M10: 数据位置与文件信息可见', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-settings').click();
+  await openModule(page, 'settings');
   await expect(page.getByTestId('data-location')).toContainText('.e2e-data');
   await expect(page.getByTestId('data-location')).toContainText('KB');
   await expect(page.getByTestId('data-location')).toContainText('备份');
@@ -126,7 +126,7 @@ test('提醒简报：设置页能看到"今天要干什么"的预览（给 QQ �
   });
 
   await page.goto('/');
-  await page.getByTestId('nav-settings').click();
+  await openModule(page, 'settings');
   const preview = page.getByTestId('briefing-preview');
   await expect(preview).toContainText('工作台日报');
   await expect(preview).toContainText('今日任务');
@@ -136,9 +136,15 @@ test('提醒简报：设置页能看到"今天要干什么"的预览（给 QQ �
 
 test('我的模型：设置页能看到聊天/视觉/语音三件套状态', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-settings').click();
+  await openModule(page, 'settings');
   await expect(page.getByTestId('local-models')).toBeVisible();
-  await expect(page.getByTestId('local-chat')).toContainText('聊天');
+  await expect(page.getByTestId('local-chat')).toContainText('DeepSeek-R1-7B');
   await expect(page.getByTestId('local-vision')).toContainText('视觉');
+  await expect(page.getByTestId('local-vision').locator('.model-note')).toContainText('看');
   await expect(page.getByTestId('local-whisper')).toContainText('语音');
+  // 傻瓜式开关：每行都有大开关和状态徽标（只看不点——不能碰真机模型）
+  await expect(page.getByTestId('local-switch-chat')).toBeVisible();
+  await expect(page.getByTestId('local-switch-vision')).toBeVisible();
+  await expect(page.getByTestId('local-status-chat')).toBeVisible();
+  await expect(page.getByTestId('local-status-vision')).toBeVisible();
 });

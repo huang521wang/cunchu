@@ -1,0 +1,309 @@
+import { useCallback, useEffect, useState } from 'react';
+import { pFetch } from '../lib/api';
+
+/**
+ * 学习通卡片（计划 B）：邮箱官方 IMAP 收通知 → 作业排草稿 → QQ/界面双确认 → 复制提交。
+ * 零脚本碰学习通账号；授权码只存本机。
+ */
+
+interface XxtCfg {
+  enabled: boolean;
+  host: string;
+  user: string;
+  authCodeSet: boolean;
+  lastUid: number;
+  lastError: string;
+  lastPollAt: number;
+}
+interface Notice {
+  id: string;
+  kind: string;
+  course: string;
+  title: string;
+  due: string;
+  at: number;
+}
+interface Homework {
+  id: string;
+  status: 'new' | 'drafted' | 'confirmed' | 'failed';
+  course: string;
+  title: string;
+  due: string;
+  requirement: string;
+  draft: string;
+  note: string;
+}
+
+const KIND_ICON: Record<string, string> = { homework: '📕', exam: '📝', checkin: '⏰', grade: '🎯', other: '🔔' };
+const STATUS_CHIP: Record<string, { label: string; cls: string }> = {
+  new: { label: '制作中…', cls: 'chip-blue' },
+  drafted: { label: '草稿好了', cls: 'chip-mint' },
+  confirmed: { label: '已确认', cls: 'chip-pink' },
+  failed: { label: '没做成', cls: 'chip-gray' },
+};
+
+export default function XxtCard() {
+  const [cfg, setCfg] = useState<XxtCfg | null>(null);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const [homeworks, setHomeworks] = useState<Homework[]>([]);
+  const [user, setUser] = useState('');
+  const [authCode, setAuthCode] = useState('');
+  const [host, setHost] = useState('imap.qq.com');
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState('');
+  const [openDraft, setOpenDraft] = useState<string | null>(null);
+  const [redoNote, setRedoNote] = useState<Record<string, string>>({});
+  const [simMail, setSimMail] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const j = await (await pFetch('/api/mailwatch')).json();
+      setCfg(j.config);
+      setNotices(j.notices || []);
+      setHomeworks(j.homeworks || []);
+      setUser((u) => u || j.config.user || '');
+      setHost((h) => h || j.config.host || 'imap.qq.com');
+    } catch {
+      /* 服务没起就静默 */
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 60000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const save = async (patch: Record<string, unknown>, pollNow = false) => {
+    setBusy(true);
+    try {
+      const r = await pFetch('/api/mailwatch', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...patch, ...(pollNow ? { pollNow: true } : {}) }),
+      });
+      const j = await r.json();
+      if (pollNow && j.test && j.test.ok) setToast(`已连上邮箱${j.test.count ? `，这轮 ${j.test.count} 条学习通通知` : '，一切正常 ✓'}`);
+      else if (pollNow && j.test && !j.test.ok) setToast(`邮箱连接失败：${j.test.error || '看下授权码/网络'}`);
+      else if (pollNow) setToast('要填好授权码并打开开关，才能测试连接');
+      else setToast('已保存 ✓');
+      await load();
+    } catch {
+      setToast('保存失败：工作台服务没在跑？');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmHw = async (h: Homework) => {
+    try {
+      const j = await (
+        await pFetch('/api/xxt/confirm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: h.id }) })
+      ).json();
+      if (j.ok) {
+        setToast('已确认，草稿全文也推送到 QQ 了 ✓');
+        await load();
+      } else setToast(j.error || '确认失败');
+    } catch {
+      setToast('确认失败');
+    }
+  };
+
+  const redoHw = async (h: Homework) => {
+    try {
+      await pFetch('/api/xxt/redo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: h.id, note: (redoNote[h.id] || '').trim() }),
+      });
+      setToast('🔁 已开始按新方向重做，稍等…');
+      setTimeout(load, 6000);
+    } catch {
+      setToast('重做启动失败');
+    }
+  };
+
+  const copyDraft = async (h: Homework) => {
+    try {
+      await navigator.clipboard.writeText(h.draft);
+      setToast('全文已复制，去粘贴提交吧 ✓');
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = h.draft;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      setToast('全文已复制 ✓');
+    }
+  };
+
+  const simulate = async () => {
+    if (!simMail.trim()) return;
+    setBusy(true);
+    try {
+      const j = await (
+        await pFetch('/api/mailwatch/simulate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: simMail, subject: simMail.split('\n')[0].slice(0, 80) }),
+        })
+      ).json();
+      setToast(j.added ? '✓ 认出来了！已进通知列表（真实邮件同样处理）' : '这封没认出是学习通通知——发我原文我调规则');
+      setSimMail('');
+      await load();
+    } catch {
+      setToast('自测失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="card" data-testid="xxt-card">
+      <div className="card-head">
+        <span className="card-title">🎓 学习通桥（收通知 · 做作业草稿）</span>
+        {cfg && (
+          <span className={`chip ${cfg.enabled ? 'chip-mint' : 'chip-gray'}`} data-testid="xxt-state">
+            {cfg.enabled ? '监听中' : '未开启'}
+          </span>
+        )}
+      </div>
+
+      <div className="row-sub" style={{ lineHeight: 1.9, marginBottom: 8 }}>
+        走学习通官方的邮件通知 + 邮箱官方协议（免费），只读通知不碰账号。作业它按老师要求做草稿 → 你在 QQ/这里确认后<strong>自己粘贴提交</strong>。
+      </div>
+
+      {/* ① 通知列表 */}
+      {notices.length > 0 && (
+        <div className="list" style={{ marginBottom: 10 }} data-testid="xxt-notices">
+          {notices.slice(0, 8).map((n) => (
+            <div className="list-row" key={n.id} data-testid={`xxt-notice-${n.id}`}>
+              <span>{KIND_ICON[n.kind] || '🔔'}</span>
+              <span className="text grow">
+                {n.course ? `《${n.course}》` : ''}
+                {n.title}
+                {n.due ? <span className="row-sub"> · 截止 {n.due}</span> : null}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* ② 作业草稿 */}
+      {homeworks.length > 0 && (
+        <div className="stack" style={{ gap: 8, marginBottom: 10 }}>
+          {homeworks.slice(0, 6).map((h) => {
+            const chip = STATUS_CHIP[h.status] || STATUS_CHIP.new;
+            const open = openDraft === h.id;
+            return (
+              <div className="list-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }} key={h.id} data-testid={`xxt-hw-${h.id}`}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="text grow">
+                    {h.course ? `《${h.course}》` : ''}
+                    {h.title}
+                    {h.due ? <span className="row-sub"> · 截止 {h.due}</span> : null}
+                  </span>
+                  <span className={`chip ${chip.cls}`} data-testid={`xxt-hw-status-${h.id}`}>{chip.label}</span>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button type="button" className="btn btn-ghost btn-sm" data-testid={`xxt-hw-view-${h.id}`} disabled={!h.draft} onClick={() => setOpenDraft(open ? null : h.id)}>
+                    {open ? '收起草稿' : '看草稿'}
+                  </button>
+                  {open && h.draft && (
+                    <>
+                      <button type="button" className="btn btn-blue btn-sm" data-testid={`xxt-hw-copy-${h.id}`} onClick={() => void copyDraft(h)}>
+                        📋 复制全文
+                      </button>
+                      <button type="button" className="btn btn-primary btn-sm" data-testid={`xxt-hw-confirm-${h.id}`} disabled={h.status === 'confirmed'} onClick={() => void confirmHw(h)}>
+                        {h.status === 'confirmed' ? '已确认 ✓' : '✓ 确认这版'}
+                      </button>
+                    </>
+                  )}
+                  <button type="button" className="btn btn-ghost btn-sm" data-testid={`xxt-hw-redo-${h.id}`} onClick={() => void redoHw(h)}>
+                    🔁 重做
+                  </button>
+                  <input
+                    className="input"
+                    style={{ flex: 1, minWidth: 140 }}
+                    placeholder="重做方向（如：少点字、别写例子）"
+                    value={redoNote[h.id] || ''}
+                    onChange={(e) => setRedoNote({ ...redoNote, [h.id]: e.target.value })}
+                  />
+                </div>
+                {open && h.draft && (
+                  <div className="think" style={{ whiteSpace: 'pre-wrap' }} data-testid={`xxt-hw-draft-${h.id}`}>
+                    {h.draft}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ③ 配置区 */}
+      <div className="input-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <select className="input" style={{ maxWidth: 130 }} value={host} onChange={(e) => setHost(e.target.value)} data-testid="xxt-host">
+          <option value="imap.qq.com">QQ 邮箱</option>
+          <option value="imap.163.com">163 邮箱</option>
+          <option value="imap.126.com">126 邮箱</option>
+        </select>
+        <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="绑定学习通的邮箱（如 123@qq.com）" value={user} onChange={(e) => setUser(e.target.value)} data-testid="xxt-user" />
+        <input
+          className="input"
+          style={{ flex: 1, minWidth: 150 }}
+          placeholder={cfg?.authCodeSet ? '授权码已存（输入新的可替换）' : '邮箱 IMAP 授权码（不是登录密码）'}
+          type="password"
+          value={authCode}
+          onChange={(e) => setAuthCode(e.target.value)}
+          data-testid="xxt-authcode"
+        />
+      </div>
+      <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+        <button type="button" className="btn btn-blue btn-sm" disabled={busy} data-testid="xxt-save" onClick={() => void save({ user, host, ...(authCode.trim() ? { authCode: authCode.trim() } : {}) })}>
+          保存配置
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${cfg?.enabled ? 'btn-ghost' : 'btn-primary'}`}
+          disabled={busy}
+          data-testid="xxt-toggle"
+          onClick={() => void save({ enabled: !cfg?.enabled })}
+        >
+          {cfg?.enabled ? '关闭监听' : '开启监听'}
+        </button>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} data-testid="xxt-test" onClick={() => void save({ user, host, ...(authCode.trim() ? { authCode: authCode.trim() } : {}) }, true)}>
+          📶 测试收信一次
+        </button>
+      </div>
+      {cfg?.lastError && (
+        <div className="text-danger row-sub" style={{ marginTop: 6 }} data-testid="xxt-error">
+          上次连接问题：{cfg.lastError}
+        </div>
+      )}
+      {cfg?.lastPollAt ? <div className="row-sub" style={{ marginTop: 4 }}>上次收信：{new Date(cfg.lastPollAt).toLocaleTimeString('zh-CN')}</div> : null}
+
+      {/* ④ 自测解析（不开邮箱也能试） */}
+      <details style={{ marginTop: 10 }} data-testid="xxt-sim">
+        <summary className="row-sub" data-testid="xxt-sim-toggle">🧪 自测：粘一条学习通通知邮件，看能不能被认出</summary>
+        <textarea className="input" rows={3} style={{ marginTop: 6 }} placeholder="粘贴学习通发你的通知邮件原文…" value={simMail} onChange={(e) => setSimMail(e.target.value)} data-testid="xxt-sim-input" />
+        <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 6 }} disabled={busy || !simMail.trim()} data-testid="xxt-sim-run" onClick={() => void simulate()}>
+          试解析
+        </button>
+      </details>
+
+      {toast && (
+        <div className="p-toast" data-testid="xxt-toast">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

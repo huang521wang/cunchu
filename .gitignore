@@ -9,3 +9,7 @@ playwright-report/
 
 # QQ 机器人密钥（本地保存，不进仓库）
 app/tools/qqbot/config.json
+
+# 运行日志
+*.log
+app/tools/qqbot/*.log

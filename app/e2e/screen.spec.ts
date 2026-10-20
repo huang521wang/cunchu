@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import http from 'node:http';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -45,8 +45,8 @@ test('屏幕助手：开关→记录→结束→整理清单→确认入账', as
       data: { modelApi: { baseUrl: `http://127.0.0.1:${port}/v1`, model: 'stub' } },
     });
     await page.goto('/');
-    await page.getByTestId('nav-assistant').click();
-    await page.getByTestId('assistant-tab-screen').click();
+    await page.getByTestId('page-assistant').waitFor();
+    await openModule(page, 'screen');
     await expect(page.getByTestId('screen-tab')).toBeVisible();
 
     // 默认关

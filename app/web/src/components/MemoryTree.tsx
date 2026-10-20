@@ -72,6 +72,18 @@ const TREE: Record<BranchKey, { path: string; flowers: [number, number][]; label
     ],
     label: [178, 64],
   },
+  rules: {
+    path: 'M160 300 C200 296 240 296 276 300',
+    flowers: [
+      [272, 300],
+      [254, 298],
+      [236, 298],
+      [218, 298],
+      [200, 298],
+      [182, 298],
+    ],
+    label: [222, 322],
+  },
 };
 
 function Petals({ color }: { color: string }) {

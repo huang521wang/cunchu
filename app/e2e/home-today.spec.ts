@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -7,6 +7,7 @@ test.beforeEach(async ({ request }) => {
 
 async function addHomeTask(page: import('@playwright/test').Page, title: string) {
   await page.goto('/');
+  await openModule(page, 'overview');
   await page.getByTestId('home-task-input').fill(title);
   await page.getByTestId('home-task-input').press('Enter');
   await expect(page.getByTestId('home-todo-list')).toContainText(title);
@@ -25,7 +26,7 @@ test('M2: 今日计划里勾选任务，首页同步显示已完成与进度', a
   await row.locator('.checkbox').click();
   await expect(page.getByTestId('today-progress')).toContainText('已完成 1/1');
 
-  await page.getByTestId('nav-home').click();
+  await openModule(page, 'overview');
   await expect(page.getByTestId('home-progress')).toContainText('1/1');
   await expect(page.getByTestId('home-done-group')).toContainText('写周报');
   await expect(page.getByTestId('home-done-group').locator('.done-text')).toHaveText('写周报');
@@ -33,7 +34,8 @@ test('M2: 今日计划里勾选任务，首页同步显示已完成与进度', a
 
 test('M2: 优先级排序 —— 高优先级排在前面', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-today').click();
+  await openModule(page, 'overview');
+  await openModule(page, 'today');
   await page.getByTestId('task-input').fill('普通任务');
   await page.getByTestId('task-add').click();
   await page.getByTestId('task-input').fill('重要任务');
@@ -68,7 +70,8 @@ test('M2: 勾选后进入已完成折叠组，取消勾选能还原', async ({ p
 
 test('M2: 切到明天添加任务，切回今天看不到', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-today').click();
+  await openModule(page, 'overview');
+  await openModule(page, 'today');
   await page.getByTestId('next-day').click();
   await page.getByTestId('task-input').fill('明天的安排');
   await page.getByTestId('task-add').click();
@@ -81,7 +84,8 @@ test('M2: 切到明天添加任务，切回今天看不到', async ({ page }) =>
 
 test('M2: 顺延 —— 未完成任务移到明天，已完成留在今天', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-today').click();
+  await openModule(page, 'overview');
+  await openModule(page, 'today');
   await page.getByTestId('task-input').fill('搬家计划');
   await page.getByTestId('task-add').click();
   await expect(page.getByTestId('today-task-list')).toContainText('搬家计划');
@@ -109,6 +113,7 @@ test('M2: 顺延 —— 未完成任务移到明天，已完成留在今天', as
 
 test('M2: 快速备忘 —— 添加、编辑、刷新后仍在、删除生效', async ({ page }) => {
   await page.goto('/');
+  await openModule(page, 'overview');
   await page.getByTestId('memo-input').fill('买牛奶');
   await page.getByTestId('memo-input').press('Enter');
   await page.getByTestId('memo-input').fill('楼下取快递');
@@ -154,6 +159,7 @@ test('M2: 摘要卡数字与数据一致，点击可跳转', async ({ page, requ
   expect(res.ok()).toBeTruthy();
 
   await page.goto('/');
+  await openModule(page, 'overview');
   await expect(page.getByTestId('summary-media')).toContainText('待发布 1');
   await expect(page.getByTestId('summary-media')).toContainText('新视频');
 

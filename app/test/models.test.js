@@ -13,7 +13,8 @@ function tmpDir() {
 }
 
 async function boot(dir) {
-  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+    const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   return { base: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(r)) };
 }
 
@@ -310,5 +311,79 @@ test('外接模型：测试连接接口（成功/密钥错/连不上/地址不�
     await t.close();
     await okStub.close();
     await keyStub.close();
+  }
+});
+
+test('模型状态接口：聊天模型（8080-8082 端口）带 slot=chat 标记，其它为 other', async () => {
+  const dir = tmpDir();
+  const t = await boot(dir);
+  try {
+    await fetch(`${t.base}/api/settings`, {
+      method: 'PUT',
+      headers: J,
+      body: JSON.stringify({
+        models: [
+          { id: 'chat1', name: '聊天A', type: 'local', baseUrl: 'http://127.0.0.1:8080/v1', model: 'a' },
+          { id: 'chat2', name: '聊天B', type: 'local', baseUrl: 'http://127.0.0.1:8082/v1', model: 'b' },
+          { id: 'cloud1', name: '云端C', type: 'cloud', baseUrl: 'http://127.0.0.1:9999/v1', model: 'c' },
+        ],
+      }),
+    });
+    const list = await (await fetch(`${t.base}/api/models/status`)).json();
+    const byId = Object.fromEntries(list.map((m) => [m.id, m.slot]));
+    assert.equal(byId.chat1, 'chat', '8080 是聊天模型（共显卡位）');
+    assert.equal(byId.chat2, 'chat', '8082 是聊天模型（共显卡位）');
+    assert.equal(byId.cloud1, 'other', '云端模型不受显卡位约束');
+  } finally {
+    await t.close();
+  }
+});
+
+test('手动模式：激活模型连不上时自动试其它本地模型（认证错误不兜底、如实报错）', async () => {
+  const dir = tmpDir();
+  const a = await stubModel('A模型回答');
+  const keyed = await stubModel('带钥匙的回答', 'secret-key-123');
+  const t = await boot(dir);
+  try {
+    // 激活的模型离线 → 自动用另一个在线本地模型
+    await fetch(`${t.base}/api/settings`, {
+      method: 'PUT',
+      headers: J,
+      body: JSON.stringify({
+        models: [
+          { id: 'dead', name: 'D', type: 'local', baseUrl: 'http://127.0.0.1:59987/v1', model: 'dead' },
+          { id: 'a', name: 'A', type: 'local', baseUrl: `http://127.0.0.1:${a.port}/v1`, model: 'model-a' },
+        ],
+        activeModelId: 'dead',
+        autoRoute: false,
+      }),
+    });
+    assert.ok((await chatText(t.base)).includes('A模型回答'), '激活模型离线时自动用其它本地模型');
+
+    // 认证失败（401）→ 不兜底，如实报 502
+    await fetch(`${t.base}/api/settings`, {
+      method: 'PUT',
+      headers: J,
+      body: JSON.stringify({
+        models: [
+          { id: 'k2', name: '没钥匙的', type: 'cloud', baseUrl: `http://127.0.0.1:${keyed.port}/v1`, model: 'keyed' },
+          { id: 'a', name: 'A', type: 'local', baseUrl: `http://127.0.0.1:${a.port}/v1`, model: 'model-a' },
+        ],
+        activeModelId: 'k2',
+        autoRoute: false,
+      }),
+    });
+    const res = await fetch(`${t.base}/api/chat-once`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ messages: [{ role: 'user', content: '你好' }] }),
+    });
+    assert.equal(res.status, 502, '密钥不对必须如实报错，不能悄悄换模型');
+    const body = await res.json();
+    assert.ok(String(body.error).includes('密钥'), '报错里要说明是密钥问题');
+  } finally {
+    await t.close();
+    await a.close();
+    await keyed.close();
   }
 });

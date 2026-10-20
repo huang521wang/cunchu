@@ -12,7 +12,7 @@ test('M0: 服务能启动，/api/health 返回正常', async () => {
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.ok, true);
-    assert.equal(body.name, '我的工作台');
+    assert.equal(body.name, 'AI 助手');
   } finally {
     server.close();
   }

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -9,7 +9,7 @@ const todayIdx = (new Date().getDay() + 6) % 7; // 0=周一 … 6=周日
 
 test('M6: 编辑周计划 —— 今天那格高亮，格子与首页摘要同步', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-fitness').click();
+  await openModule(page, 'fitness');
 
   // 今天那格高亮
   await expect(page.getByTestId(`plan-cell-${todayIdx}`)).toHaveClass(/today/);
@@ -21,22 +21,22 @@ test('M6: 编辑周计划 —— 今天那格高亮，格子与首页摘要同�
   await cell.locator('input').press('Enter');
   await expect(cell).toContainText('背+二头');
 
-  // 把周三改成"腿"
-  const wed = page.getByTestId('plan-cell-2');
-  await wed.click();
-  await wed.locator('input').fill('腿');
-  await wed.locator('input').press('Enter');
-  await expect(wed).toContainText('腿');
+  // 再把另一格（不依赖今天恰好是周几）改成"腿"
+  const other = page.getByTestId(`plan-cell-${(todayIdx + 1) % 7}`);
+  await other.click();
+  await other.locator('input').fill('腿');
+  await other.locator('input').press('Enter');
+  await expect(other).toContainText('腿');
 
-  // 首页摘要：今天显示"背+二头"，本周 0/2（今天+周三 两个计划）
-  await page.getByTestId('nav-home').click();
+  // 首页摘要：今天显示"背+二头"，本周 0/2（今天+另一格 两个计划）
+  await openModule(page, 'overview');
   await expect(page.getByTestId('summary-fitness')).toContainText('今天：背+二头');
   await expect(page.getByTestId('summary-fitness')).toContainText('本周 0/2 次');
 });
 
 test('M6: 完成今日训练打卡 —— 格子打勾、生成记录、首页次数增加', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-fitness').click();
+  await openModule(page, 'fitness');
   const cell = page.getByTestId(`plan-cell-${todayIdx}`);
   await cell.click();
   await cell.locator('input').fill('背+二头');
@@ -53,11 +53,11 @@ test('M6: 完成今日训练打卡 —— 格子打勾、生成记录、首页�
   await expect(page.getByTestId('fitness-stats')).toContainText('本周已练 1/1 次');
 
   // 首页摘要同步
-  await page.getByTestId('nav-home').click();
+  await openModule(page, 'overview');
   await expect(page.getByTestId('summary-fitness')).toContainText('本周 1/1 次');
 
   // 记录删掉后打勾消失
-  await page.getByTestId('nav-fitness').click();
+  await openModule(page, 'fitness');
   const row = page.getByTestId('workout-list').locator('.list-row');
   await row.hover();
   await row.getByTestId('workout-del').click();
@@ -66,7 +66,7 @@ test('M6: 完成今日训练打卡 —— 格子打勾、生成记录、首页�
 
 test('M6: 体重记录 —— 列表两条、折线图两个点、可删除', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-fitness').click();
+  await openModule(page, 'fitness');
 
   await page.getByTestId('weight-input').fill('72.5');
   await page.getByTestId('weight-add').click();
@@ -94,6 +94,6 @@ test('M6: 体重记录 —— 列表两条、折线图两个点、可删除', as
 
   // 刷新后数据在
   await page.reload();
-  await page.getByTestId('nav-fitness').click();
+  await openModule(page, 'fitness');
   await expect(page.getByTestId('weight-list').locator('.list-row')).toHaveCount(1);
 });

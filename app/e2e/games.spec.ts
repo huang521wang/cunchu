@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -22,7 +22,7 @@ async function addItem(
 
 test('M8: 添加"影视"条目，状态页签筛选正常', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-games').click();
+  await openModule(page, 'games');
   await addItem(page, '漫长的季节', 'movie', 'wish');
 
   const card = page.getByTestId('game-card', { hasText: '漫长的季节' });
@@ -48,7 +48,7 @@ test('M8: 添加"影视"条目，状态页签筛选正常', async ({ page }) => 
 
 test('M8: 记 1.5 小时 —— 累计、本月合计、首页摘要同步；删记录后回退', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-games').click();
+  await openModule(page, 'games');
   await addItem(page, '塞尔达传说', 'game', 'playing');
 
   const card = page.getByTestId('game-card', { hasText: '塞尔达传说' });
@@ -61,13 +61,13 @@ test('M8: 记 1.5 小时 —— 累计、本月合计、首页摘要同步；删
   await expect(page.getByTestId('games-month')).toContainText('本月娱乐 1.5h');
 
   // 首页摘要：在玩 1 + 最近游玩
-  await page.getByTestId('nav-home').click();
+  await openModule(page, 'overview');
   await expect(page.getByTestId('summary-games')).toContainText('在玩 1');
   await expect(page.getByTestId('summary-games')).toContainText('塞尔达传说');
   await expect(page.getByTestId('summary-games')).toContainText('1.5h');
 
   // 打开面板删除记录 → 累计与本月回退
-  await page.getByTestId('nav-games').click();
+  await openModule(page, 'games');
   await page.getByTestId('game-card', { hasText: '塞尔达传说' }).click();
   await expect(page.getByTestId('game-playlog-list')).toContainText('1.5h');
   const row = page.getByTestId('game-playlog-list').locator('.list-row');
@@ -81,7 +81,7 @@ test('M8: 记 1.5 小时 —— 累计、本月合计、首页摘要同步；删
 
 test('M8: 删除条目需要确认；取消不会删', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-games').click();
+  await openModule(page, 'games');
   await addItem(page, '要删的游戏');
 
   await page.getByTestId('game-card', { hasText: '要删的游戏' }).click();

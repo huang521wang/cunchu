@@ -45,7 +45,7 @@ export function defaultSettings() {
         baseUrl: 'http://127.0.0.1:8080/v1',
         model: 'deepseek-r1-7b',
         apiKey: '',
-        note: '免费离线 · 约 36 字/秒',
+        note: '深度思考：数学/逻辑/推理（慢，想得深）',
       },
     ],
     activeModelId: 'local-r1-7b',
@@ -53,13 +53,35 @@ export function defaultSettings() {
     modelApi: { baseUrl: 'http://127.0.0.1:8080/v1', model: 'deepseek-r1-7b' },
     // 是否让 AI 助手在对话时带上"记忆树"的内容
     memoryEnabled: true,
-    // 记忆机制：自动发现值得记住的话（确认后才记）+ 发现配额与去重缓存
+    // 记忆机制：自动发现值得记住的话 + 发现配额与去重缓存
     autoMemory: true,
+    // 记忆模式：auto = 静默自动记忆（只撤销）；ask = 每条都要确认（老行为）
+    memoryMode: 'auto',
     memorySeen: [],
     memoryQuota: { hour: 0, count: 0 },
     memoryPending: [],
-    // 模型协同：自动调度（日常用千问/快模型，数学逻辑自动切推理模型，离线自动降级）
-    autoRoute: true,
+    // 模型协同：自动调度（按问题在你多选的模型里切换，目标离线自动降级）；默认关——默认突出用一个模型
+    autoRoute: false,
+    // 多选模型池：用户在助手页勾选的模型 id；空 = 全部可用
+    selectedModels: [],
+    // 模型管家：打开 AI 助手自动启动模型；自动调度需要时自动切换（并自动关掉冲突模型）
+    autoManage: true,
+    // 学习通邮箱桥：走邮箱官方 IMAP 免费通道收"学习通通知"（授权码只存本机）
+    mailWatch: {
+      enabled: false,
+      host: 'imap.qq.com',
+      user: '',
+      authCode: '',
+      lastUid: 0,
+      lastError: '',
+      lastPollAt: 0,
+    },
+    // 学习通通知流水（作业/考试/签到/成绩），最近 60 条
+    xxtNotices: [],
+    // 作业草稿队列：new → drafted（QQ 已通知）→ confirmed；可 redo
+    xxtHomeworks: [],
+    // QQ 主动推送队列（机器人轮询取走）
+    qqPushQueue: [],
     // 她（柳月虹）：工作台里的 AI 伙伴（人设 + 性格档案 + 心事本 + 梦记）
     persona: {
       name: '柳月虹',
@@ -190,18 +212,18 @@ export function normalizeModels(rawModels, fallbackApi) {
     const api = fallbackApi && typeof fallbackApi === 'object' ? fallbackApi : {};
     const migrated =
       normalizeModelEntry(
-        { baseUrl: api.baseUrl, model: api.model, name: '本机 · DeepSeek-R1-7B', type: 'local', id: 'local-r1-7b' },
+        { baseUrl: api.baseUrl, model: api.model, name: '深度思考', type: 'local', id: 'local-r1-7b' },
         seen,
       ) || null;
     models.push(
       migrated || {
         id: 'local-r1-7b',
-        name: '本机 · DeepSeek-R1-7B',
+        name: '深度思考',
         type: 'local',
         baseUrl: 'http://127.0.0.1:8080/v1',
         model: 'deepseek-r1-7b',
         apiKey: '',
-        note: '免费离线 · 约 36 字/秒',
+        note: '深度思考：数学/逻辑/推理（慢，想得深）',
       },
     );
   }
@@ -261,9 +283,16 @@ function normalizeSettings(raw) {
     s.modelApi = { baseUrl: activeModel.baseUrl, model: activeModel.model };
     if (typeof raw.memoryEnabled === 'boolean') s.memoryEnabled = raw.memoryEnabled;
     if (typeof raw.autoMemory === 'boolean') s.autoMemory = raw.autoMemory;
+    if (raw.memoryMode === 'auto' || raw.memoryMode === 'ask') s.memoryMode = raw.memoryMode;
     if (typeof raw.autoRoute === 'boolean') s.autoRoute = raw.autoRoute;
+    if (typeof raw.autoManage === 'boolean') s.autoManage = raw.autoManage;
+    if (Array.isArray(raw.selectedModels)) {
+      s.selectedModels = raw.selectedModels
+        .filter((x) => typeof x === 'string' && x)
+        .slice(0, 20);
+    }
     if (Array.isArray(raw.memorySeen)) {
-      s.memorySeen = raw.memorySeen.filter((x) => typeof x === 'string').slice(-20);
+      s.memorySeen = raw.memorySeen.filter((x) => typeof x === 'string').slice(-200);
     }
     if (raw.memoryQuota && typeof raw.memoryQuota === 'object') {
       s.memoryQuota = { hour: 0, count: 0 };
@@ -278,6 +307,60 @@ function normalizeSettings(raw) {
           text: String(p.text).slice(0, 80),
           branch: typeof p.branch === 'string' ? p.branch : 'life',
           at: typeof p.at === 'number' ? p.at : Date.now(),
+        }));
+    }
+    // ---- 学习通邮箱桥 ----
+    if (raw.mailWatch && typeof raw.mailWatch === 'object') {
+      const mw = raw.mailWatch;
+      s.mailWatch = {
+        enabled: mw.enabled === true,
+        host: typeof mw.host === 'string' && /^[\w.-]+$/.test(mw.host) ? mw.host : 'imap.qq.com',
+        user: typeof mw.user === 'string' ? mw.user.trim().slice(0, 80) : '',
+        authCode: typeof mw.authCode === 'string' ? mw.authCode.trim().slice(0, 64) : '',
+        lastUid: Number.isFinite(mw.lastUid) && mw.lastUid >= 0 ? Math.floor(mw.lastUid) : 0,
+        lastError: typeof mw.lastError === 'string' ? mw.lastError.slice(0, 200) : '',
+        lastPollAt: Number.isFinite(mw.lastPollAt) ? mw.lastPollAt : 0,
+      };
+    }
+    if (Array.isArray(raw.xxtNotices)) {
+      s.xxtNotices = raw.xxtNotices
+        .filter((n) => n && typeof n.title === 'string' && n.title)
+        .slice(-60)
+        .map((n) => ({
+          id: String(n.id || '').slice(0, 36),
+          kind: ['homework', 'exam', 'checkin', 'grade', 'other'].includes(n.kind) ? n.kind : 'other',
+          course: String(n.course || '').slice(0, 30),
+          title: String(n.title).slice(0, 60),
+          due: String(n.due || '').slice(0, 20),
+          at: typeof n.at === 'number' ? n.at : Date.now(),
+        }));
+    }
+    if (Array.isArray(raw.xxtHomeworks)) {
+      s.xxtHomeworks = raw.xxtHomeworks
+        .filter((h) => h && typeof h.title === 'string' && h.title)
+        .slice(-20)
+        .map((h) => ({
+          id: String(h.id || '').slice(0, 36),
+          status: ['new', 'drafted', 'confirmed', 'failed'].includes(h.status) ? h.status : 'new',
+          course: String(h.course || '').slice(0, 30),
+          title: String(h.title).slice(0, 60),
+          due: String(h.due || '').slice(0, 20),
+          requirement: String(h.requirement || '').slice(0, 900),
+          note: String(h.note || '').slice(0, 200),
+          draft: String(h.draft || '').slice(0, 4000),
+          createdAt: typeof h.createdAt === 'number' ? h.createdAt : Date.now(),
+          updatedAt: typeof h.updatedAt === 'number' ? h.updatedAt : Date.now(),
+        }));
+    }
+    if (Array.isArray(raw.qqPushQueue)) {
+      s.qqPushQueue = raw.qqPushQueue
+        .filter((q) => q && typeof q.text === 'string' && q.text && typeof q.id === 'string')
+        .slice(-10)
+        .map((q) => ({
+          id: String(q.id).slice(0, 36),
+          text: String(q.text).slice(0, 2000),
+          tag: String(q.tag || '').slice(0, 20),
+          at: typeof q.at === 'number' ? q.at : Date.now(),
         }));
     }
     s.persona = normalizePersona(raw.persona);

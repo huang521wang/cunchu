@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import http from 'node:http';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -26,7 +26,7 @@ test('AI 模型：设置页管理列表 + 助手页小下拉切换', async ({ pa
   const port = stub.address().port;
   try {
     await page.goto('/');
-    await page.getByTestId('nav-settings').click();
+    await openModule(page, 'settings');
     await expect(page.getByTestId('models-card')).toBeVisible();
 
     // 默认模型在列表里，且是"当前"
@@ -52,9 +52,9 @@ test('AI 模型：设置页管理列表 + 助手页小下拉切换', async ({ pa
     await page.getByTestId(`model-use-${newId}`).click();
     await expect(page.getByTestId(`model-active-${newId}`)).toContainText('当前');
 
-    // 助手页：小标签显示当前模型
-    await page.getByTestId('nav-assistant').click();
-    await expect(page.getByTestId('model-online')).toContainText('stub-2');
+    // 助手页：小标签显示当前模型（友好名）
+    await page.getByTestId('page-assistant').waitFor();
+    await expect(page.getByTestId('model-online')).toContainText('本机 · 测试小模型');
 
     // 再加一条"必然没人监听"的模型（不依赖本机是否真开着模型）
     const deadId = 'dead-model';
@@ -67,18 +67,19 @@ test('AI 模型：设置页管理列表 + 助手页小下拉切换', async ({ pa
       },
     });
 
-    // 打开小下拉：几个模型都在；切到"没人听"→ 标签变"模型未启动"，菜单自动收起
+    // 打开切换菜单：默认单模型模式，点"没人听"直接切换 → 标签变"模型未启动"，菜单收起
     await page.getByTestId('model-online').click();
     await expect(page.getByTestId('model-menu')).toBeVisible();
-    await expect(page.getByTestId('model-choose-local-r1-7b')).toBeVisible();
-    await expect(page.getByTestId(`model-choose-${newId}`)).toBeVisible();
-    await expect(page.getByTestId(`model-choose-${deadId}`)).toBeVisible();
-    await page.getByTestId(`model-choose-${deadId}`).click();
-    await expect(page.getByTestId('assistant-toast')).toContainText('已切换到');
+    await expect(page.getByTestId('model-check-local-r1-7b')).toBeVisible();
+    await expect(page.getByTestId(`model-check-${newId}`)).toBeVisible();
+    await expect(page.getByTestId(`model-check-${deadId}`)).toBeVisible();
+    await page.getByTestId(`model-check-${deadId}`).click();
+    await expect(page.getByTestId('assistant-toast')).toContainText('已切换到这个模型');
     await expect(page.getByTestId('model-offline')).toBeVisible({ timeout: 8000 });
     await expect(page.getByTestId('model-menu')).toHaveCount(0);
     const s2 = await (await request.get('/api/settings')).json();
     expect(s2.activeModelId).toBe(deadId);
+    expect(s2.autoRoute).toBe(false);
   } finally {
     await new Promise((r) => stub.close(r));
   }
@@ -97,7 +98,7 @@ test('外接模型：服务商预设 + 测试连接 + 拉取模型名', async ({
   const port = stub.address().port;
   try {
     await page.goto('/');
-    await page.getByTestId('nav-settings').click();
+    await openModule(page, 'settings');
     await page.getByTestId('model-add').click();
     await expect(page.getByTestId('model-modal')).toBeVisible();
 

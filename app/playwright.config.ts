@@ -27,6 +27,14 @@ export default defineConfig({
       WHISPER_MODEL: path.resolve(here, 'package.json'),
       // 测试用假 OCR（屏幕获取：忽略图片，返回固定文字）
       SCREEN_OCR_CMD: path.resolve(here, 'test-fixtures/fake-ocr.mjs'),
+      // 视觉识别在 e2e 里走"像素印象"兜底：钉到死端口，避免真机 8083/11434 上的
+      // 模型慢响应干扰（发图流程会先等视觉描述，真模型 CPU 上要十几秒）
+      VISION_URL: 'http://127.0.0.1:59998/v1',
+      OLLAMA_URL: 'http://127.0.0.1:59999/v1',
+      // 模型管家在 e2e 里禁用自动启停：绝不碰真机上的模型进程
+      NO_AUTOSTART: '1',
+      // 记忆树在 e2e 里写到测试目录，绝不碰真机 D:\AI助手记忆
+      MEMORY_DIR: path.resolve(here, '.e2e-data', 'memory-files'),
     },
   },
 });

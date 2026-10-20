@@ -10,7 +10,7 @@ test('可安装成软件：manifest / 图标 / service worker 都就位', async 
   const res = await request.get('/manifest.webmanifest');
   expect(res.status()).toBe(200);
   const manifest = await res.json();
-  expect(manifest.name).toBe('我的工作台');
+  expect(manifest.name).toBe('AI 助手');
   expect(manifest.display).toBe('standalone');
   expect(manifest.start_url).toBe('/');
   expect(manifest.icons.length).toBeGreaterThanOrEqual(3);
@@ -42,6 +42,7 @@ test('可安装成软件：manifest / 图标 / service worker 都就位', async 
   // sw.js 本身可访问
   expect((await request.get('/sw.js')).status()).toBe(200);
 
-  // 应用照常能用（不是只有壳）
-  await expect(page.getByTestId('page-home')).toBeVisible();
+  // 应用照常能用（不是只有壳）：v3 默认打开就是助手聊天页
+  await expect(page.getByTestId('page-assistant')).toBeVisible();
+  await expect(page.getByTestId('assistant-topbar')).toBeVisible();
 });

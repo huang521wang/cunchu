@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import http from 'node:http';
-import { resetData } from './helpers';
+import { resetData, openModule } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
@@ -24,7 +24,7 @@ function fmtMD(s: string): string {
 
 test('学习计划：添加/完成/编辑/删除，刷新后还在', async ({ page }) => {
   await page.goto('/');
-  await page.getByTestId('nav-study').click();
+  await openModule(page, 'study');
   await expect(page.getByTestId('page-study')).toBeVisible();
   await expect(page.getByTestId('study-empty')).toBeVisible();
 
@@ -48,7 +48,8 @@ test('学习计划：添加/完成/编辑/删除，刷新后还在', async ({ pa
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText('昨天的作业'); // 过期的排最前
   await expect(rows.first()).toContainText('已过期');
-  await expect(page.getByTestId('nav-study').locator('.nav-badge')).toHaveText('1');
+  await openModule(page, 'study');
+  await expect(page.getByTestId('badge-study')).toHaveText('1');
 
   // 完成"昨天的作业"
   await rows.first().locator('[data-testid^="study-check-"]').click();
@@ -67,7 +68,7 @@ test('学习计划：添加/完成/编辑/删除，刷新后还在', async ({ pa
 
   // 刷新后还在
   await page.reload();
-  await page.getByTestId('nav-study').click();
+  await openModule(page, 'study');
   await expect(page.getByTestId('study-stat-doing')).toContainText('进行中 1');
   await expect(page.getByTestId('study-list')).toContainText('第三章课后习题（改）');
   await expect(page.getByTestId('study-done-group')).toContainText('已完成 1');
@@ -82,7 +83,7 @@ test('学习计划：添加/完成/编辑/删除，刷新后还在', async ({ pa
 test('粘贴导入：从学习通复制的文字，本地解析成任务（不碰账号）', async ({ page, request }) => {
   const tmr = dateStr(addDays(new Date(), 1));
   await page.goto('/');
-  await page.getByTestId('nav-study').click();
+  await openModule(page, 'study');
   await page.getByTestId('study-import-open').click();
   await expect(page.getByTestId('study-import')).toBeVisible();
 
@@ -143,7 +144,7 @@ test('AI 助手：说「加作业」→ 确认卡（日期自动认出来）→ 
     });
     const tmr = dateStr(addDays(new Date(), 1));
     await page.goto('/');
-    await page.getByTestId('nav-assistant').click();
+    await page.getByTestId('page-assistant').waitFor();
     await page.getByTestId('chat-input').fill('加作业：明天 交高数第三章');
     await page.getByTestId('chat-input').press('Enter');
 
@@ -169,7 +170,7 @@ test('AI 助手：说「加作业」→ 确认卡（日期自动认出来）→ 
 
 test('AI 助手快捷操作「加作业」也能记（不需要模型）', async ({ page, request }) => {
   await page.goto('/');
-  await page.getByTestId('nav-assistant').click();
+  await page.getByTestId('page-assistant').waitFor();
   await page.getByTestId('quick-study').click();
   await page.getByTestId('q-study-title').fill('背单词 Unit 5');
   await page.getByTestId('q-study-course').fill('大学英语');
@@ -205,7 +206,7 @@ test('课堂录音：上传 → 转写 → 总结 → 删除（本地假引擎 +
     });
 
     await page.goto('/');
-    await page.getByTestId('nav-study').click();
+    await openModule(page, 'study');
     await expect(page.getByTestId('recording-box')).toBeVisible();
 
     // 上传一段"录音"（模拟手机录音机传回来的文件）

@@ -10,7 +10,8 @@ function tmpDir() {
 }
 
 async function boot(dir) {
-  const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
+process.env.MEMORY_DIR = path.join(dir, 'memory-files');
+    const { server, port } = await startServer({ dataDir: dir, port: 0, openBrowser: false });
   return { base: `http://127.0.0.1:${port}`, close: () => new Promise((r) => server.close(r)) };
 }
 
@@ -83,6 +84,41 @@ test('文档：新建/编辑/删除（走通用数据接口）', async () => {
     await fetch(`${t.base}/api/documents/${doc.id}`, { method: 'DELETE' });
     const all2 = await (await fetch(`${t.base}/api/all`)).json();
     assert.equal(all2.data.documents.length, 0);
+  } finally {
+    await t.close();
+  }
+});
+
+test('发图消息：chatMessages 带 attachments（图片显示在气泡里），重启后不丢', async () => {
+  const dir = tmpDir();
+  const t = await boot(dir);
+  try {
+    const up = await fetch(`${t.base}/api/files?name=${encodeURIComponent('小图.png')}&mime=image/png`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    });
+    const a = await up.json();
+
+    const c = await fetch(`${t.base}/api/chatMessages`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({
+        role: 'user',
+        content: '我发了一张图给你看。你看到的画面是：…',
+        attachments: [{ kind: 'image', name: a.name, mime: a.mime, file: a.file }],
+      }),
+    });
+    assert.equal(c.status, 200);
+    const msg = await c.json();
+    assert.equal(msg.attachments.length, 1);
+    assert.equal(msg.attachments[0].file, a.file);
+
+    // 读回来还有；文件也能按 /files/<名> 直接访问（气泡里 <img> 的地址）
+    const list = await (await fetch(`${t.base}/api/chatMessages`)).json();
+    assert.equal(list[0].attachments[0].name, '小图.png');
+    const img = await fetch(`${t.base}/files/${a.file.split(/[\/]/).pop()}`);
+    assert.equal(img.status, 200);
   } finally {
     await t.close();
   }

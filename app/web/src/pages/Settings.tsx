@@ -192,6 +192,7 @@ export default function SettingsPage() {
   interface LocalModelRow {
     kind: string;
     label: string;
+    note?: string;
     port: number;
     online: boolean;
     files: boolean;
@@ -199,6 +200,8 @@ export default function SettingsPage() {
   }
 
   const [localModels, setLocalModels] = useState<LocalModelRow[] | null>(null);
+  const [starting, setStarting] = useState<string[]>([]); // 正在启动的模型 kind（显示"启动中"）
+  const [allBusy, setAllBusy] = useState(false); // 一键全部关闭/启动进行中（防呆：忙态不可再点）
 
   const loadLocal = () => {
     pFetch('/api/local/status')
@@ -208,14 +211,43 @@ export default function SettingsPage() {
   };
 
   const startLocal = async (kind: string) => {
+    setStarting((prev) => [...prev, kind]);
     try {
       const r = await pFetch('/api/local/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind }),
       });
-      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error || '启动失败');
-      setToast('✓ 已启动（稍等几秒就绪）');
+      if (!r.ok) {
+        setStarting((prev) => prev.filter((k) => k !== kind));
+        throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error || '启动失败');
+      }
+      const j = await r.json().catch(() => ({}));
+      // 自动关掉的冲突模型：提示给用户（傻瓜式：不用自己先关）
+      const labelOf = (k: string) => (localModels || []).find((m) => m.kind === k)?.label || k;
+      const closed = Array.isArray(j.stopped) ? j.stopped.map(labelOf) : [];
+      setToast(
+        closed.length
+          ? `⏳ 正在启动…（已自动关闭 ${closed.join('、')}，共用一个显卡位）`
+          : '⏳ 正在启动模型…（约 20~30 秒，好了自动亮绿）',
+      );
+      // 启动期间每 3 秒刷新一次状态，起来就停
+      let tries = 0;
+      const poll = setInterval(async () => {
+        tries += 1;
+        try {
+          const j2 = await (await pFetch('/api/local/status')).json();
+          setLocalModels(j2.models || []);
+          const row = (j2.models || []).find((m: { kind: string; online: boolean }) => m.kind === kind);
+          if (row?.online || tries >= 20) {
+            clearInterval(poll);
+            setStarting((prev) => prev.filter((k) => k !== kind));
+          }
+        } catch {
+          clearInterval(poll);
+          setStarting((prev) => prev.filter((k) => k !== kind));
+        }
+      }, 3000);
     } catch (e) {
       setToast(`启动失败：${(e as Error).message}`);
     }
@@ -228,6 +260,64 @@ export default function SettingsPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind }),
     });
+    loadLocal();
+  };
+
+  // 一键全部关闭 / 一键全部启动（防呆：进行中按钮变忙，不可重复点）
+  const toggleAll = async () => {
+    const anyOnline = (localModels || []).some((m) => m.kind !== 'whisper' && m.online);
+    setAllBusy(true);
+    try {
+      if (anyOnline) {
+        const j = await (
+          await pFetch('/api/local/stop-all', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          })
+        ).json();
+        setToast(`✓ 已全部关闭（${(j.stopped || []).length} 个模型）`);
+        loadLocal();
+      } else {
+        setToast('⏳ 正在一键启动模型…（约 20~30 秒）');
+        const j = await (
+          await pFetch('/api/local/ensure', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          })
+        ).json();
+        if (j && Array.isArray(j.started) && j.started.length) {
+          setToast(`✓ 已启动：${j.started.join('、')}`);
+        }
+        loadLocal();
+      }
+    } catch (e) {
+      setToast(`操作失败：${(e as Error).message}`);
+    } finally {
+      setAllBusy(false);
+    }
+  };
+
+  // 「设为当前」= 切换模型：自动关掉正在跑的冲突模型，并把新模型启动起来
+  const useModel = async (id: string) => {
+    await updateSettings({ activeModelId: id });
+    try {
+      const j = await (
+        await pFetch('/api/local/ensure', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ modelId: id }),
+        })
+      ).json();
+      if (j && Array.isArray(j.started) && j.started.length) {
+        setToast(`✓ 已切换（旧模型已自动关闭）⏳ 正在启动：${j.started.join('、')}`);
+      } else if (j && j.error && j.reason !== 'not-local') {
+        setToast(`切换完成，但启动没成功：${j.error}`);
+      }
+    } catch {
+      // 管家不可用不拦着切换
+    }
     loadLocal();
   };
 
@@ -431,7 +521,16 @@ export default function SettingsPage() {
               checked={settings.autoMemory !== false}
               onChange={(e) => updateSettings({ autoMemory: e.target.checked })}
             />
-            自动发现值得记住的话（聊完/屏幕整理后她会提议，你确认了才记进记忆树）
+            自动发现值得记住的话（聊完/屏幕整理后自动进行）
+          </label>
+          <label className="radio-line" style={{ cursor: 'pointer', marginTop: 8 }}>
+            <input
+              type="checkbox"
+              data-testid="memory-mode-toggle"
+              checked={(settings.memoryMode ?? 'auto') === 'ask'}
+              onChange={(e) => updateSettings({ memoryMode: e.target.checked ? 'ask' : 'auto' })}
+            />
+            每条都要我确认（默认关 = 静默自动记忆，只弹 5 秒「已记住」可撤销；只有和旧记忆矛盾时才问）
           </label>
         </div>
 
@@ -474,7 +573,7 @@ export default function SettingsPage() {
                       type="button"
                       className="btn btn-ghost btn-sm"
                       data-testid={`model-use-${m.id}`}
-                      onClick={() => updateSettings({ activeModelId: m.id })}
+                      onClick={() => void useModel(m.id)}
                     >
                       设为当前
                     </button>
@@ -533,7 +632,16 @@ export default function SettingsPage() {
               checked={settings.autoRoute !== false}
               onChange={(e) => updateSettings({ autoRoute: e.target.checked })}
             />
-            自动调度（模型协同）：日常用千问这类快模型，数学/逻辑/代码自动切 DeepSeek-R1，目标离线自动换别的
+            自动调度（模型协同）：按问题在你勾选的模型里自动切换，目标离线自动换别的（勾选在 AI 助手页做）
+          </label>
+          <label className="radio-line" style={{ cursor: 'pointer', marginTop: 10 }}>
+            <input
+              type="checkbox"
+              data-testid="auto-manage-toggle"
+              checked={settings.autoManage !== false}
+              onChange={(e) => updateSettings({ autoManage: e.target.checked })}
+            />
+            模型管家：打开 AI 助手自动启动模型；自动调度需要别的模型时自动切换，并自动关掉冲突的模型
           </label>
         </div>
 
@@ -541,48 +649,75 @@ export default function SettingsPage() {
           <div className="card-head">
             <span className="card-title">🧠 我的模型（柳月虹的大脑）</span>
             <div className="grow" />
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              data-testid="local-all-toggle"
+              disabled={allBusy}
+              onClick={() => void toggleAll()}
+            >
+              {allBusy
+                ? '⏳ 处理中…'
+                : (localModels || []).some((m) => m.kind !== 'whisper' && m.online)
+                  ? '🔴 一键全部关闭'
+                  : '🟢 一键全部启动'}
+            </button>
             <button type="button" className="link-more" data-testid="local-refresh" onClick={loadLocal}>
               刷新
             </button>
           </div>
           <div className="row-sub" style={{ lineHeight: 2 }}>
-            一个她，三种感官——聊天（说话）、视觉（看图看视频）、语音（听录音）。全部本机离线；点「启动」就行，不用记端口。
+            一个她，三种感官——聊天（说话）、视觉（看图看视频）、语音（听录音）。全部本机离线；点右边的开关就行，不用记端口。聊天模型共用一个显卡位：开另一个会自动关掉当前这个。
           </div>
           <div className="list" style={{ marginTop: 8 }}>
-            {(localModels || []).map((m) => (
-              <div className="list-row" key={m.kind} data-testid={`local-${m.kind}`}>
-                <span className={`model-dot ${m.online ? 'on' : 'off'}`} />
-                <span className="text grow">
-                  {m.label}
-                  <span className="row-sub">
-                    {' '}
-                    · {m.online ? '在线' : '离线'}
-                    {m.kind === 'whisper' ? '（录音时自动调用，无需常驻）' : !m.files ? '（组件还没下载完）' : m.online ? '' : `（${m.port}）`}
+            {(localModels || []).map((m) => {
+              const isStarting = starting.includes(m.kind);
+              const isChat = ['chat', 'qwen', 'coder'].includes(m.kind);
+              return (
+                <div className="list-row model-row" key={m.kind} data-testid={`local-${m.kind}`}>
+                  <span className={`model-dot ${m.online ? 'on' : 'off'}${isStarting ? ' pulsing' : ''}`} />
+                  <span className="text grow">
+                    <span className="model-row-name">{m.label}</span>
+                    {m.note ? <span className="model-note">{m.note}</span> : null}
                   </span>
-                </span>
-                {m.kind !== 'whisper' &&
-                  m.files &&
-                  (m.running ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      data-testid={`local-stop-${m.kind}`}
-                      onClick={() => stopLocal(m.kind)}
-                    >
-                      停止
-                    </button>
+                  {m.kind === 'whisper' ? (
+                    <span className="model-status model-status-ready" data-testid={`local-status-${m.kind}`}>
+                      按需自动调用
+                    </span>
+                  ) : !m.files ? (
+                    <span className="model-status model-status-off" data-testid={`local-status-${m.kind}`}>
+                      未下载
+                    </span>
+                  ) : isStarting ? (
+                    <span className="model-status model-status-starting" data-testid={`local-status-${m.kind}`}>
+                      ⏳ 启动中…
+                    </span>
+                  ) : m.online ? (
+                    <span className="model-status model-status-on" data-testid={`local-status-${m.kind}`}>
+                      ● 运行中
+                    </span>
                   ) : (
+                    <span className="model-status model-status-off" data-testid={`local-status-${m.kind}`}>
+                      已关闭{isChat ? ' · 共享显卡' : ''}
+                    </span>
+                  )}
+                  {m.kind !== 'whisper' && m.files && (
                     <button
                       type="button"
-                      className="btn btn-blue btn-sm"
-                      data-testid={`local-start-${m.kind}`}
-                      onClick={() => startLocal(m.kind)}
+                      role="switch"
+                      aria-checked={m.online}
+                      aria-label={`${m.label} ${m.online ? '关闭' : '打开'}`}
+                      className={`model-switch${m.online ? ' on' : ''}${isStarting ? ' busy' : ''}`}
+                      data-testid={`local-switch-${m.kind}`}
+                      disabled={isStarting}
+                      onClick={() => (m.online ? stopLocal(m.kind) : startLocal(m.kind))}
                     >
-                      启动
+                      <span className="knob" />
                     </button>
-                  ))}
-              </div>
-            ))}
+                  )}
+                </div>
+              );
+            })}
             {localModels === null && <div className="row-sub">状态加载中…</div>}
           </div>
         </div>
@@ -865,7 +1000,7 @@ export default function SettingsPage() {
                 className="input"
                 autoFocus
                 data-testid="model-form-name"
-                placeholder="比如：本机 · DeepSeek-R1-14B"
+                placeholder="比如：深度思考"
                 value={modelEdit.entry.name}
                 onChange={(e) => setModelEdit({ ...modelEdit, entry: { ...modelEdit.entry, name: e.target.value } })}
               />
