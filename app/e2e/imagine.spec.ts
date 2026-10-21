@@ -25,11 +25,12 @@ async function openChat(page: any, request: any, modelUrl: string) {
   await expect(page.getByTestId('model-online')).toBeVisible({ timeout: 8000 });
 }
 
-test('对话里发「画：xxx」：无 Key 时她明确教你怎么装 Key', async ({ page, request }) => {
+test('显式 zhipu 通道无 Key：她明确教你怎么装（auto 默认则免 Key 直接画）', async ({ page, request }) => {
   await resetData(request);
   const stub = await stubModel();
   try {
     await openChat(page, request, stub.url);
+    await request.put('/api/settings', { data: { imagineProvider: 'zhipu' } });
     await page.getByTestId('chat-input').fill('画：一只戴帽子的橘猫，水彩风');
     await page.getByTestId('chat-send').click();
     const answers = page.getByTestId('chat-answer');
@@ -44,7 +45,7 @@ test('对话里发「画图密钥：xxx」：存 Key 且不回显，回复确认
   const stub = await stubModel();
   try {
     await openChat(page, request, stub.url);
-    await page.getByTestId('chat-input').fill('画图密钥：E2E-SECRET-KEY');
+    await page.getByTestId('chat-input').fill('画图密钥：' + 'a'.repeat(32) + '.' + 'b'.repeat(16));
     await page.getByTestId('chat-send').click();
     await expect(page.getByTestId('chat-answer').last()).toContainText('收好', { timeout: 8000 });
     const s = await (await request.get('/api/settings')).json();

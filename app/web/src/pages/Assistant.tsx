@@ -570,6 +570,14 @@ export default function Assistant() {
       if (keyM) {
         await create('chatMessages', { role: 'user', content: text });
         if (customText === undefined) setChatInput('');
+        // 防呆：先验格式再存（中文占位/太短/没点号的脏 Key 直接教会，不吞进设置里）
+        if (!/^[!-~]{16,120}$/.test(keyM[1]) || !keyM[1].includes('.')) {
+          await create('chatMessages', {
+            role: 'assistant',
+            content: '这串不像智谱 Key 哦——真的 Key 是 30~60 位英文数字、中间带一个点（长这样：ab3…cd.12ef…89）。去 bigmodel.cn → 头像 → API Keys → 把整串复制全再发一次「画图密钥：整串」。刚才那串我没存，免得装把坏钥匙。',
+          });
+          return;
+        }
         try {
           await updateSettings({ imagineKey: keyM[1] });
           await create('chatMessages', {
@@ -581,7 +589,7 @@ export default function Assistant() {
         }
         return;
       }
-      const paintM = text.match(/^(?:画一下|画一张|画个|画图|画|生成图片|生成图)[：:\s]\s*(.+)$/);
+      const paintM = text.match(/^(?:帮我|给我|请)?(?:画一下|画一张|画个|画幅|画|生成图片|生成图)[：:\s]?\s*(.{2,})$/);
       if (paintM && paintM[1].trim()) {
         const subject = paintM[1].trim().slice(0, 800);
         await create('chatMessages', { role: 'user', content: text });

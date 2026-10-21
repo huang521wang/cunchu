@@ -3,9 +3,23 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { imagineViaZhipu, startServer } from '../server/server.js';
+import { imagineViaZhipu, imagineViaPollinations, startServer } from '../server/server.js';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+
+test('零密钥通道：出图成功/非图片拒收/HTTP错报人话（全程假 fetch 不出网）', async () => {
+  const pic = await imagineViaPollinations('橘猫', async () => ({
+    ok: true,
+    arrayBuffer: async () => PNG.buffer.slice(PNG.byteOffset, PNG.byteOffset + PNG.byteLength),
+  }));
+  assert.equal(pic.mime, 'image/png');
+  assert.ok(pic.buf.length > 0);
+  await assert.rejects(
+    () => imagineViaPollinations('x', async () => ({ ok: true, arrayBuffer: async () => Buffer.from('rate limited').buffer })),
+    /没给图|限流/,
+  );
+  await assert.rejects(() => imagineViaPollinations('x', async () => ({ ok: false, status: 503 })), /503/);
+});
 
 function fakeFetch(handlers) {
   return async (url, opts) => {
@@ -67,20 +81,34 @@ test('画图端点护栏：空描述/缺密钥/Ollama未就绪/GET掩码，全�
     // 空描述 → 400
     let r = await fetch(`${B}/api/imagine`, { method: 'POST', headers: J, body: JSON.stringify({ prompt: '  ' }) });
     assert.equal(r.status, 400);
-    // 云端通道但没密钥 → 400（明确指向设置）
+    // status 报出真实生效通道：无 Key 的 auto = pollinations 零密钥兜底（永远能画）
+    let st = await (await fetch(`${B}/api/imagine/status`)).json();
+    assert.equal(st.activeChannel, 'pollinations');
+    // 显式指定 zhipu 但没 Key → 400 教装 Key（不碰外网）
+    await fetch(`${B}/api/settings`, { method: 'PUT', headers: J, body: JSON.stringify({ imagineProvider: 'zhipu' }) });
     r = await fetch(`${B}/api/imagine`, { method: 'POST', headers: J, body: JSON.stringify({ prompt: '一只橘猫' }) });
     assert.equal(r.status, 400);
-    assert.match((await r.json()).error, /智谱 API Key|还没填/);
+    assert.match((await r.json()).error, /Key|密钥/);
+    // 切回 auto 后 status 又回到兜底通道
+    await fetch(`${B}/api/settings`, { method: 'PUT', headers: J, body: JSON.stringify({ imagineProvider: 'auto' }) });
+    st = await (await fetch(`${B}/api/imagine/status`)).json();
+    assert.equal(st.activeChannel, 'pollinations');
     // 切 ollama 通道（机器上没装）→ 502 带指引
     await fetch(`${B}/api/settings`, { method: 'PUT', headers: J, body: JSON.stringify({ imagineProvider: 'ollama' }) });
     r = await fetch(`${B}/api/imagine`, { method: 'POST', headers: J, body: JSON.stringify({ prompt: '一只橘猫' }) });
     assert.equal(r.status, 502);
     assert.match((await r.json()).error, /Ollama/);
-    // GET settings 掩码：存了密钥也不回传原文
-    await fetch(`${B}/api/settings`, { method: 'PUT', headers: J, body: JSON.stringify({ imagineProvider: 'zhipu', imagineKey: 'SECRET-KEY-123' }) });
+    // GET settings 掩码：存了密钥也不回传原文（用"格式真实、值是假"的 Key）
+    await fetch(`${B}/api/settings`, { method: 'PUT', headers: J, body: JSON.stringify({ imagineProvider: 'zhipu', imagineKey: 'a'.repeat(32) + '.' + 'b'.repeat(16) }) });
     const s = await (await fetch(`${B}/api/settings`)).json();
     assert.equal(s.imagineKey, undefined, '密钥绝不回传');
     assert.equal(s.imagineKeySet, true);
+    // 防呆：脏 Key（中文/没点号）拒收并说人话——不再让假钥匙装进设置里
+    const dirty = await fetch(`${B}/api/settings`, { method: 'PUT', headers: J, body: JSON.stringify({ imagineKey: '测试中文' }) });
+    assert.equal(dirty.status, 400);
+    assert.match((await dirty.json()).error, /不像智谱 Key/);
+    const nodot = await fetch(`${B}/api/settings`, { method: 'PUT', headers: J, body: JSON.stringify({ imagineKey: 'abcdefghij1234567890' }) });
+    assert.equal(nodot.status, 400, '没点号的也拒');
   } finally {
     await new Promise((res) => server.close(res));
   }

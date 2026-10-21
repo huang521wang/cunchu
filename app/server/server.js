@@ -303,6 +303,18 @@ export async function imagineViaZhipu(prompt, key, fetchImpl = fetch) {
   return Buffer.from(await img.arrayBuffer());
 }
 
+/** 零密钥免注册出图（Pollinations 公共服务）：auto 通道的兜底，装了智谱 Key 则优先走智谱 */
+export async function imagineViaPollinations(prompt, fetchImpl = fetch) {
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(String(prompt).slice(0, 700))}?width=1024&height=1024&nologo=true`;
+  const r = await fetchImpl(url, { signal: AbortSignal.timeout(120000) });
+  if (!r.ok) throw new Error(`出图服务返回 ${r.status}，过一会儿再试`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  const isPng = buf.slice(1, 4).toString() === 'PNG';
+  const isJpg = buf.slice(0, 3).toString('hex') === 'ffd8ff';
+  if (!isPng && !isJpg) throw new Error('出图服务刚才没给图（可能限流），歇几秒再说一次「画：」试试');
+  return { buf, mime: isPng ? 'image/png' : 'image/jpeg', ext: isPng ? 'png' : 'jpg' };
+}
+
 /** 合并多条 system 消息为开头一条（新模型如 Qwen3.5 只允许一条 system） */
 function mergeSystemMessages(messages) {
   const systems = [];
@@ -850,14 +862,19 @@ export function createApp(store) {
       next.theme = body.theme;
     }
     if ('imagineProvider' in body) {
-      if (body.imagineProvider !== 'zhipu' && body.imagineProvider !== 'ollama') {
-        return res.status(400).json({ error: '画图通道只能是 zhipu 或 ollama' });
+      if (!['auto', 'zhipu', 'ollama'].includes(body.imagineProvider)) {
+        return res.status(400).json({ error: '画图通道只能是 auto / zhipu / ollama' });
       }
       next.imagineProvider = body.imagineProvider;
     }
     if ('imagineKey' in body) {
       if (typeof body.imagineKey !== 'string') return res.status(400).json({ error: '画图密钥必须是字符串' });
-      next.imagineKey = body.imagineKey.trim().slice(0, 120);
+      const k = body.imagineKey.trim().slice(0, 120);
+      // 防呆：智谱 Key 是「32位.16位」的 ASCII 串——中文/太短/缺点号一律拒收（不收脏 Key，免得画图谜之失败）
+      if (k && (!/^[!-~]{16,120}$/.test(k) || !k.includes('.'))) {
+        return res.status(400).json({ error: '这不像智谱 Key：应为 30~60 位英文数字串、中间带一个点（bigmodel.cn → 头像 → API Keys 整串复制）' });
+      }
+      next.imagineKey = k;
     }
     if ('platforms' in body) {
       if (!Array.isArray(body.platforms) || body.platforms.some((p) => typeof p !== 'string')) {
@@ -3632,12 +3649,14 @@ export function createApp(store) {
     }
   });
 
-  // ---------- AI 画图：云端智谱 CogView-3-Flash（免费，方案A主路）/ 本地 Ollama（预留兜底） ----------
+  // ---------- AI 画图：auto（默认）有智谱 Key 走智谱、没 Key 自动走零密钥通道，永远能画 ----------
   app.get('/api/imagine/status', (req, res) => {
     const s = store.db.settings;
+    const key = String(s.imagineKey || '').trim();
     res.json({
-      provider: s.imagineProvider === 'ollama' ? 'ollama' : 'zhipu',
-      hasKey: !!(s.imagineKey && String(s.imagineKey).trim()),
+      provider: s.imagineProvider || 'auto',
+      hasKey: !!key,
+      activeChannel: s.imagineProvider === 'ollama' ? 'ollama' : s.imagineProvider === 'zhipu' ? 'zhipu' : key ? 'zhipu' : 'pollinations',
     });
   });
   app.post('/api/imagine', async (req, res) => {
@@ -3645,9 +3664,14 @@ export function createApp(store) {
     const prompt = String((b && b.prompt) || '').trim().slice(0, 800);
     if (prompt.length < 2) return res.status(400).json({ error: '先告诉我想画什么（至少几个字）' });
     const s = store.db.settings;
+    const key = String(s.imagineKey || '').trim();
+    const provider = s.imagineProvider === 'ollama' ? 'ollama' : s.imagineProvider === 'zhipu' ? 'zhipu' : 'auto';
     try {
       let buf = null;
-      if (s.imagineProvider === 'ollama') {
+      let ext = 'png';
+      let mime = 'image/png';
+      let channel = provider;
+      if (provider === 'ollama') {
         try {
           const r = await fetch('http://127.0.0.1:11434/api/generate', {
             method: 'POST',
@@ -3664,32 +3688,49 @@ export function createApp(store) {
           /* 统一在下面给指引报错 */
         }
         if (!buf) {
-          return res.status(502).json({ error: '本地 Ollama 画图没就绪（没装/模型没下载/显存不够）。先用设置切回「云端智谱」通道，或喊柳月虹帮你装。' });
+          return res.status(502).json({ error: '本地 Ollama 画图没就绪（没装/模型没下载/显存不够）。把通道切回「auto」就能用云端直接画。' });
         }
+      } else if (provider === 'zhipu') {
+        if (!key) {
+          return res.status(400).json({ error: '指定了智谱通道但没装 Key（发「画图密钥：xxx」装上；或把通道切回 auto 免 Key 直接画）' });
+        }
+        buf = await imagineViaZhipu(prompt, key);
       } else {
-        if (!String(s.imagineKey || '').trim()) {
-          return res.status(400).json({ error: '还没填智谱 API Key：在 AI 助手里发一句「画图密钥：粘贴进来」即可装好，之后直接说「画：想画什么」' });
+        // auto：有 Key 先智谱；没 Key 或智谱失灵 → 零密钥通道兜底，绝不让「画：」落空
+        if (key) {
+          try {
+            buf = await imagineViaZhipu(prompt, key);
+            channel = 'zhipu';
+          } catch {
+            /* 智谱不灵就无感换免Key通道 */
+          }
         }
-        buf = await imagineViaZhipu(prompt, String(s.imagineKey));
+        if (!buf) {
+          const pic = await imagineViaPollinations(prompt);
+          buf = pic.buf;
+          mime = pic.mime;
+          ext = pic.ext;
+          channel = 'pollinations';
+        }
       }
       if (!buf || !buf.length) return res.status(502).json({ error: '生成结果为空，再试一次' });
       const id = crypto.randomUUID();
-      const fname = `imagine-${id.slice(0, 8)}.png`;
+      const fname = `imagine-${id.slice(0, 8)}.${ext}`;
       fs.writeFileSync(path.join(store.dataDir, 'files', fname), buf);
       store.db.data.files.push({
         id,
         seq: store.nextSeq(),
         createdAt: now(),
         updatedAt: now(),
-        name: `🎨${prompt.slice(0, 20)}.png`,
-        mime: 'image/png',
+        name: `🎨${prompt.slice(0, 20)}.${ext}`,
+        mime,
         size: buf.length,
         kind: 'image',
         file: path.join('files', fname),
         source: 'imagine',
       });
       store.save();
-      res.json({ ok: true, file: `files/${fname}`, url: `/files/${fname}`, prompt });
+      res.json({ ok: true, file: `files/${fname}`, url: `/files/${fname}`, prompt, channel });
     } catch (e) {
       res.status(502).json({ error: String((e && e.message) || e).slice(0, 200) });
     }
