@@ -26,9 +26,24 @@ test('记忆工具：相似度/分支猜测/加强', () => {
   assert.equal(guessMemoryBranch('我在做小程序项目'), 'work');
   assert.equal(guessMemoryBranch('我住在成都'), 'about');
   const list = [{ text: '我住在成都', weight: 1, updatedAt: '2026-01-01T00:00:00Z' }];
-  assert.equal(boostMemoryIfMatched(list, '对了我在成都'), true);
+  // 双阈值语义（v2.1 修订）：换措辞的"疑似重复"（sim~0.67）不再静默吞掉——放行新增；
+  // 倒装/加标点这类近逐字重复（sim≥0.85）才只加强
+  assert.equal(boostMemoryIfMatched(list, '对了我在成都'), false);
+  assert.equal(list[0].weight, 1);
+  assert.equal(boostMemoryIfMatched(list, '我住在成都。'), true);
   assert.equal(list[0].weight, 2);
+  assert.equal(boostMemoryIfMatched(list, '成都我住在'), true);
+  assert.equal(list[0].weight, 3);
   assert.equal(boostMemoryIfMatched(list, '今晚吃什么'), false);
+  // 回归：同话题的不同事实（实测旧阈值 0.55 会误吞的 frps/Defender 对，sim=0.71）必须放行
+  const topic = [{ text: '入口软件是frps+Caddy（装C:\\aiworkbench-entry），计划任务开机自启，已设Defender白名单', weight: 1, updatedAt: '2026-01-01T00:00:00Z' }];
+  assert.equal(
+    boostMemoryIfMatched(
+      topic,
+      '服务器装了frps.exe会被Windows Defender当病毒删，必须保留C:\\aiworkbench-entry白名单；改了Caddyfile要重启caddy任务才生效',
+    ),
+    false,
+  );
 });
 
 test('记忆保存：与旧记忆相似 → 只加强不新增；新内容 → 入树带权重与猜测分支', async () => {

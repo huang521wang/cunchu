@@ -338,6 +338,11 @@ export function rememberTarget(st, e, msgSeq) {
   st.targets = list.slice(-6);
 }
 
+/** 账号短标（openid 尾 6 位，日志里区分是哪个 QQ 号，不落全量敏感 ID） */
+function who(t) {
+  return String(t || '?').slice(-6);
+}
+
 async function sendToTarget(cfg, t, content) {
   const p = pushPathOf(t);
   if (!p || !t.msgId) return false;
@@ -350,9 +355,12 @@ async function sendToTarget(cfg, t, content) {
       body: JSON.stringify({ content, msg_type: 0, msg_id: t.msgId, msg_seq: t.seq }),
     });
     if (res.ok) return true;
+    const body = await res.text().catch(() => '');
+    log(`✗ 推送被拒（${who(t.target)}）HTTP ${res.status}：${body.slice(0, 150)}`);
     t.seq -= 1;
     return false;
-  } catch {
+  } catch (err) {
+    log(`✗ 推送异常（${who(t.target)}）：${err.message}`);
     t.seq -= 1;
     return false;
   }
@@ -482,6 +490,10 @@ export async function executeAction(cfg, action, data) {
       });
     return `✓ 已记入饮食（${SLOT[action.slot] || ''}）：「${action.text}」`;
   }
+  if (action.kind === 'kb') {
+    const j = await wbJSON(cfg, '/api/kb/add', 'POST', { text: action.text });
+    return j.ok ? `✓ 你亲口的吩咐，直接写进知识库了（${j.category}，共 ${j.total} 条）` : `没写进去：${j.error || '知识库没就绪'}`;
+  }
   if (action.kind === 'memory') {
     await wbJSON(cfg, '/api/memories', 'POST', { branch: 'about', text: action.text, pinned: false, source: 'qq' });
     return `✓ 已记进记忆树：「${action.text}」`;
@@ -496,10 +508,10 @@ async function sendReply(cfg, e, content, msgSeq) {
     body: JSON.stringify({ content, msg_type: 0, msg_id: e.msgId, msg_seq: msgSeq }),
   });
   if (!res.ok) {
-    log(`✗ 回复被拒 HTTP ${res.status}：${(await res.text()).slice(0, 200)}`);
+    log(`✗ 回复被拒（${who(e.target)}）HTTP ${res.status}：${(await res.text()).slice(0, 200)}`);
     return false;
   }
-  log(`已回复（${content.split('\n')[0].slice(0, 40)}…）`);
+  log(`已回复（${who(e.target)}｜${content.split('\n')[0].slice(0, 40)}…）`);
   return true;
 }
 
@@ -623,11 +635,16 @@ export async function run() {
     }
     if (pkt.op === 0 && pkt.t) {
       const e = parseEvent(pkt.t, pkt.d || {});
-      if (!e || !e.target) return;
+      if (!e || !e.target) {
+        // 防呆：过去这里静默丢弃，"二号收不到"这类平台格式差异根本查不到；
+        // 现在把不认识的推送原样记一条（截断防刷屏），事件类型和字段可见即可破案
+        log(`未识别事件：${pkt.t}｜${JSON.stringify(pkt.d || {}).slice(0, 220)}`);
+        return;
+      }
       const clean = String(e.text || '')
         .replace(/<@!?\d+>/g, '')
         .trim();
-      log(`收到消息（${e.kind}）：${clean.slice(0, 40) || '(空)'}`);
+      log(`收到消息（${e.kind}·${who(e.target)}）：${clean.slice(0, 40) || '(空)'}`);
       const key = `${e.kind}:${e.target}`;
       msgSeq = 0; // 官方规则：每条新消息的回复序号从 1 重新数（沿用累计值会被 400 拒收）
       // 把工作台攒的主动消息（拟人化/作业）送达所有最近聊过的 QQ 号（两个号都收到）

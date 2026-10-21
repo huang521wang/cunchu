@@ -76,6 +76,7 @@ interface ModelStatus {
 /** 对话里识别出来的"要执行的动作"（前端规则识别，稳定可靠，不依赖模型能力） */
 type PendingAction =
   | { kind: 'memory'; text: string }
+  | { kind: 'kb'; text: string }
   | { kind: 'task'; text: string; date: string }
   | { kind: 'study'; text: string; course: string; due: string; itemKind: '作业' | '考试' | '复习' | '其他' }
   | { kind: 'memo'; text: string }
@@ -171,15 +172,6 @@ function impressionText(stats: {
   return `我发了一张图给你看（${stats.w}×${stats.h}）。我替你读了一下它的像素：主色调偏${stats.hue}${warm}${bright}，颜色偏${stats.vivid}。请按你的人设回应我：诚实地说你还没有真正的眼睛，再描述这张图给你的感觉。`;
 }
 
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const fr = new FileReader();
-    fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
-    fr.onerror = () => reject(new Error('读文件失败'));
-    fr.readAsDataURL(file);
-  });
-}
-
 function detectAction(text: string, day: string): PendingAction | null {  const t = text.trim();
   let m: RegExpMatchArray | null;
   if (
@@ -225,6 +217,11 @@ function detectAction(text: string, day: string): PendingAction | null {  const 
       due: p ? p.due : '',
       itemKind,
     };
+  }
+  const kbM =
+    t.match(/^(?:请)?(?:帮我)?(?:记|存|加)(?:入|进|到)?知识(?:库)?[：:，,\s]*(.+)$/) || t.match(/^知识[：:]\s*(.+)$/);
+  if (kbM) {
+    return { kind: 'kb', text: kbM[1].trim() };
   }
   if (/记住|记一下|帮我记着|记着点/.test(t)) {
     const cleaned = t.replace(/^.*?(记住|记一下|帮我记着|记着点)[：:，,、\s]*/, '').trim();
@@ -397,6 +394,13 @@ export default function Assistant() {
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const warmTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // 智能吸底：用户手动上滑→暂停自动跟随（回复时不再被拽回底部）；回到底部附近或发新消息→恢复跟随
+  const stickBottom = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
+  const scrollBottomNow = (smooth = false) => {
+    const el = listRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'instant' });
+  };
 
   // 打开小下拉时拉一次各模型的状态
   useEffect(() => {
@@ -544,32 +548,9 @@ export default function Assistant() {
   }, [settings.activeModelId, settings.autoRoute]);
 
   useEffect(() => {
+    // 打开助手页只查模型状态，不再自动拉起本地模型（阿珑要求：本地模型不要自动开启）。
+    // 要用模型时：设置里点「启动/一键启动」或选某个本地模型（那属于手动操作，保留）。
     checkStatus();
-    // 模型管家：打开 AI 助手自动启动需要的模型（已在跑就不动）；
-    // 正在启动时显示"模型启动中…"，并每 3 秒检测一次，起来了自动亮绿
-    pFetch('/api/local/ensure', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}',
-    })
-      .then((r) => r.json())
-      .then((j: { started?: string[] }) => {
-        if (j && Array.isArray(j.started) && j.started.length) {
-          setWarming(true);
-          setToast({ msg: `⚡ 模型管家正在启动：${j.started.join('、')}（约 20~30 秒）` });
-          let tries = 0;
-          if (warmTimer.current) clearInterval(warmTimer.current);
-          warmTimer.current = setInterval(async () => {
-            tries += 1;
-            const online = await checkStatus();
-            if (online || tries >= 20) {
-              if (warmTimer.current) clearInterval(warmTimer.current);
-              setWarming(false);
-            }
-          }, 3000);
-        }
-      })
-      .catch(() => {});
     return () => {
       if (warmTimer.current) clearInterval(warmTimer.current);
     };
@@ -577,11 +558,66 @@ export default function Assistant() {
   }, []);
 
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+    // 只在"贴底"时跟随最新消息滚动；用户上滑翻看历史时绝不再抢滚动条
+    if (stickBottom.current) scrollBottomNow();
   }, [chatHistory, streaming]);
 
   const sendChat = async (customText?: string, skipDetect = false) => {
     let text = (customText ?? chatInput).trim();
+    // ---------- 画图通道：在对话里直接"画：xxx"，成品图挂进她的回复气泡 ----------
+    if (customText === undefined && !pendingImage) {
+      const keyM = text.match(/^(?:画图密钥|设画图密钥)[：:，,\s]*(\S+)$/);
+      if (keyM) {
+        await create('chatMessages', { role: 'user', content: text });
+        if (customText === undefined) setChatInput('');
+        try {
+          await updateSettings({ imagineKey: keyM[1] });
+          await create('chatMessages', {
+            role: 'assistant',
+            content: '✓ 智谱 Key 收好了（只存你本机，绝不外传）。从现在起随时说「画：想画的东西」，我直接出图。',
+          });
+        } catch {
+          await create('chatMessages', { role: 'assistant', content: '密钥没存上——工作台服务在跑吗？再发一次「画图密钥：xxx」试试。' });
+        }
+        return;
+      }
+      const paintM = text.match(/^(?:画一下|画一张|画个|画图|画|生成图片|生成图)[：:\s]\s*(.+)$/);
+      if (paintM && paintM[1].trim()) {
+        const subject = paintM[1].trim().slice(0, 800);
+        await create('chatMessages', { role: 'user', content: text });
+        setChatInput('');
+        setGenerating(true);
+        setStreaming({ content: '🎨 提笔画去了…（云端大约 10~30 秒）', reasoning: '' });
+        try {
+          const r = await pFetch('/api/imagine', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ prompt: subject }),
+          });
+          const j = await r.json();
+          setStreaming(null);
+          if (r.ok && j.file) {
+            await create('chatMessages', {
+              role: 'assistant',
+              content: `画好啦——「${subject.slice(0, 30)}」🎨（点开大图，素材柜里也存了一份）`,
+              attachments: [{ kind: 'image', name: `🎨${subject.slice(0, 20)}.png`, mime: 'image/png', file: j.file }],
+            });
+          } else {
+            const hint = /Key|密钥/.test(String(j.error || ''))
+              ? '我还没拿到智谱的 Key 开不了笔。去 bigmodel.cn 免费注册拿一个，发我「画图密钥：粘贴进来」就好，一秒装笔。'
+              : String(j.error || '生成失败');
+            await create('chatMessages', { role: 'assistant', content: `😖 没画成：${hint}` });
+          }
+        } catch (e) {
+          setStreaming(null);
+          await create('chatMessages', { role: 'assistant', content: `😖 画图请求没送到：${(e as Error).message}` });
+        } finally {
+          setGenerating(false);
+          reload().catch(() => {});
+        }
+        return;
+      }
+    }
     // 附件记录：发图时把图片本身显示在气泡里（点开看大图），柳月虹照常"看见"
     let attachment: { kind: 'image'; name: string; mime: string; file: string } | null = null;
     // 附了图/视频：先存素材柜，再让柳月虹"真的看见"（视觉模型描述）；图片没视觉时退回像素印象
@@ -589,21 +625,26 @@ export default function Assistant() {
       const img = pendingImage;
       setPendingImage(null);
       const mime = img.file.type || (img.kind === 'video' ? 'video/mp4' : 'image/png');
-      try {
-        const q = new URLSearchParams({ name: img.file.name, mime });
-        const up = await pFetch(`/api/files?${q}`, {
-          method: 'POST',
-          headers: { 'Content-Type': mime },
-          body: img.file,
-        });
-        if (up.ok) {
-          const saved = await up.json().catch(() => null);
-          if (saved && saved.file && img.kind === 'image') {
-            attachment = { kind: 'image', name: saved.name || img.file.name, mime, file: saved.file };
+      // 挑图时已预上传就直接复用（不再二次上传）；没有则补传一次
+      const pre = preUploaded.current.get(img.file);
+      if (pre && img.kind === 'image') {
+        preUploaded.current.delete(img.file);
+        attachment = { kind: 'image', name: pre.name, mime: pre.mime, file: pre.file };
+      } else if (img.kind === 'image') {
+        try {
+          const q = new URLSearchParams({ name: img.file.name, mime });
+          const up = await pFetch(`/api/files?${q}`, {
+            method: 'POST',
+            headers: { 'Content-Type': mime },
+            body: img.file,
+          });
+          if (up.ok) {
+            const saved = await up.json().catch(() => null);
+            if (saved && saved.file) attachment = { kind: 'image', name: saved.name || img.file.name, mime, file: saved.file };
           }
+        } catch {
+          // 存不进素材柜也不拦着对话
         }
-      } catch {
-        // 存不进素材柜也不拦着对话
       }
       if (img.kind === 'video') {
         setLooking(true);
@@ -622,24 +663,14 @@ export default function Assistant() {
         } finally {
           setLooking(false);
         }
+      } else if (attachment) {
+        // 图片不再在前端同步"看"（那 10~16 秒全发生在发送时=慢的根源）——
+        // 挑图已预识别进 visionCache，服务端 annotate 命中缓存即注入描述，发送基本秒过。
+        // 没配文字时用像素印象垫话（也保证空文本不至于把发送整个拦掉）
+        if (!text) text = img.impression;
       } else {
-        let desc = '';
-        try {
-          const b64 = await fileToBase64(img.file);
-          const r = await pFetch('/api/vision/describe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ image: b64, mime }),
-          });
-          if (r.ok) desc = ((await r.json()) as { description: string }).description;
-        } catch {
-          desc = '';
-        }
-        if (desc) {
-          text = text ? `我发了一张图给你看。你看到的画面是：${desc}\n\n${text}` : `我发了一张图给你看。你看到的画面是：${desc}`;
-        } else {
-          text = text ? `${img.impression}\n\n${text}` : img.impression;
-        }
+        // 图没存进素材柜才走老兜底：像素印象垫话
+        text = text ? `${img.impression}\n\n${text}` : img.impression;
       }
     }
     if (!text || generating || !status?.online) return;
@@ -652,6 +683,9 @@ export default function Assistant() {
       content: text,
       ...(attachment ? { attachments: [attachment] } : {}),
     });
+    // 发了新消息=想看她的回复：重新贴底，自动跟随恢复
+    stickBottom.current = true;
+    setAtBottom(true);
     // 发送瞬间就识别"让它帮忙记录"的意图，确认卡不用等模型说完（读文件时不识别）
     if (!skipDetect) {
       const detected = detectAction(text, today());
@@ -666,8 +700,12 @@ export default function Assistant() {
     let reasoning = '';
     const flush = () => setStreaming({ content, reasoning });
     const contextMessages = [
-      ...chatHistory.map((m) => ({ role: m.role, content: m.content })),
-      { role: 'user' as const, content: text },
+      ...chatHistory.map((m) => ({
+        role: m.role,
+        content: m.content,
+        ...(m.attachments && m.attachments.length ? { attachments: m.attachments } : {}),
+      })),
+      { role: 'user' as const, content: text, ...(attachment ? { attachments: [attachment] } : {}) },
     ];
 
     try {
@@ -765,6 +803,30 @@ export default function Assistant() {
 
   const stopChat = () => abortRef.current?.abort();
 
+  // 挑图即上传+预识别：她"看图中"和用户打字并行，发送时服务端多半已缓存描述，秒回
+  const preUploaded = useRef(new Map<File, { file: string; mime: string; name: string }>());
+  const preanalyzeImage = (f: File) => {
+    const mime = f.type || 'image/png';
+    (async () => {
+      try {
+        const q = new URLSearchParams({ name: f.name, mime });
+        const up = await pFetch(`/api/files?${q}`, { method: 'POST', headers: { 'Content-Type': mime }, body: f });
+        if (!up.ok) return;
+        const saved = await up.json().catch(() => null);
+        if (!saved?.file) return;
+        preUploaded.current.set(f, { file: saved.file, mime, name: saved.name || f.name });
+        // 视觉预分析：不等结果，识别好之前发了也没事（发送时服务端 annotate 会等/命中缓存）
+        pFetch('/api/vision/preanalyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ file: saved.file, mime }),
+        }).catch(() => {});
+      } catch {
+        /* 预传失败就算了，发送时照常走原路上传 */
+      }
+    })();
+  };
+
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = '';
@@ -772,6 +834,7 @@ export default function Assistant() {
     try {
       const stats = await imageStats(f);
       setPendingImage({ file: f, impression: impressionText(stats), kind: 'image' });
+      preanalyzeImage(f);
     } catch {
       setToast({ msg: '这张图读不了，换一张试试' });
     }
@@ -817,7 +880,17 @@ export default function Assistant() {
     if (!pending) return;
     const action = pending;
     const t = today();
-    if (action.kind === 'memory') {
+    if (action.kind === 'kb') {
+      const text = action.text.trim();
+      setPending(null);
+      if (!text) return;
+      try {
+        const j = await (await pFetch('/api/kb/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })).json();
+        setToast({ msg: j.ok ? `✓ 你亲口吩咐的，直接写进知识库了（${j.category}，共 ${j.total} 条）` : j.error || '没写进去' });
+      } catch {
+        setToast({ msg: '知识库没接住，检查服务在不在跑' });
+      }
+    } else if (action.kind === 'memory') {
       const text = action.text.trim();
       setPending(null);
       if (!text) return;
@@ -1306,7 +1379,22 @@ export default function Assistant() {
             </div>
           ) : (
             <>
-              <div className="chat-list" data-testid="chat-list" ref={listRef}>
+              <div
+                className="chat-wrap"
+                style={{ position: 'relative', minHeight: 0 }}
+              >
+              <div
+                className="chat-list"
+                data-testid="chat-list"
+                ref={listRef}
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+                  const bottom = gap < 48; // 48px 内算"在底部"（程序滚动/滚轮惯性不误伤）
+                  stickBottom.current = bottom;
+                  setAtBottom((prev) => (prev === bottom ? prev : bottom));
+                }}
+              >
                 {chatHistory.length === 0 && !streaming && (
                   <div className="chat-empty" data-testid="chat-empty">
                     <div className="paw-empty">🐾</div>
@@ -1424,6 +1512,24 @@ export default function Assistant() {
                               <button
                                 type="button"
                                 className="leaf-btn"
+                                title="这条直接写进知识库（你亲手点的，算你本人授权）"
+                                data-testid={`leaf-kb-${i}`}
+                                onClick={async () => {
+                                  const text = m.content.slice(0, 2000).trim();
+                                  if (!text) return;
+                                  try {
+                                    const j = await (await pFetch('/api/kb/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })).json();
+                                    setToast({ msg: j.ok ? `✓ 已写入知识库（${j.category}，共 ${j.total} 条）` : j.error || '没写进去' });
+                                  } catch {
+                                    setToast({ msg: '知识库没接住，检查服务' });
+                                  }
+                                }}
+                              >
+                                📚 进知识库
+                              </button>
+                              <button
+                                type="button"
+                                className="leaf-btn"
                                 title="把这条回答存进文档"
                                 data-testid={`make-doc-${i}`}
                                 onClick={async () => {
@@ -1454,6 +1560,21 @@ export default function Assistant() {
                     <div className="chat-bubble">{streaming.content || <span className="paw-thinking">🐾 柳月虹正在想…</span>}</div>
                   </div>
                 )}
+              </div>
+              {!atBottom && (
+                <button
+                  type="button"
+                  className="btn jump-bottom"
+                  data-testid="chat-jump-bottom"
+                  onClick={() => {
+                    stickBottom.current = true;
+                    setAtBottom(true);
+                    scrollBottomNow(true);
+                  }}
+                >
+                  ↓ 回到底部
+                </button>
+              )}
               </div>
               {chatError && (
                 <div className="text-danger" data-testid="chat-error" style={{ padding: '6px 4px' }}>

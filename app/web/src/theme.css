@@ -77,6 +77,8 @@ body {
   background-attachment: fixed;
 }
 
+
+
 /* ---------- 布局 ---------- */
 
 .app-shell {
@@ -1171,6 +1173,28 @@ textarea.input::placeholder {
   max-height: 420px;
   overflow-y: auto;
   padding: 2px 2px 6px;
+  /* 滚动顺滑 + 到头/到底不再带动整个页面（"强制滑出 bug"根源=滚动链穿透） */
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  scrollbar-gutter: stable;
+}
+
+/* 回到底部悬浮按钮（用户上滑翻看时出现） */
+.jump-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 5;
+  background: var(--glass-bg-strong);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(216, 110, 166, 0.55);
+  border-radius: 999px;
+  padding: 6px 16px;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+  color: var(--text-strong);
 }
 
 /* ---------- 对话按天分组 ---------- */
@@ -2507,13 +2531,9 @@ textarea.input::placeholder {
 
 /* ---------- 背景：多层渐变 + 樱花暗纹 + 极淡噪点 ---------- */
 body {
-  background-color: #fff7fb;
-  background-image:
-    var(--bg-deco),
-    radial-gradient(1200px 820px at 8% 6%, rgba(255, 233, 243, 0.95), transparent 60%),
-    radial-gradient(900px 700px at 92% 12%, rgba(232, 244, 255, 0.9), transparent 62%),
-    radial-gradient(1000px 900px at 52% 104%, rgba(230, 251, 244, 0.9), transparent 60%),
-    linear-gradient(160deg, #fff7fb, #fdf1fa 38%, #eef7ff 72%, #ecfbf5);
+  background-color: #ead4e4;
+  background-image: var(--bg-deco), var(--page-grad);
+  background-attachment: fixed;
 }
 
 [data-theme='dark'] body {
@@ -3196,3 +3216,88 @@ body::before {
   border: 1px solid var(--line);
   font-size: 12.5px;
 }
+
+
+/* ============================================================
+   外观 v2 · 六项（阿珑 2026-10-21 点名）
+   1 文字更清晰（提重降灰）  2 模型管理区黑字
+   3 浅底亮度压低            4 页面渐变：白粉→暗紫
+   5 苹果固定毛玻璃（滚动不跟丢）  6 玻璃描边=对撞色（紫↔粉）渐变
+   ——深色主题在下面整组还原成原有配色，不被本轮带坏
+   ============================================================ */
+:root {
+  /* 1 · 文字对比度：原来的灰粉太浅 */
+  --text: #2b2028;
+  --text-2: #4c3c47;
+  --text-strong: #120e13; /* 2 · 模型区近黑 */
+  /* --card 从纯白改半透：日期条、工具箱抽屉等直接引用它的地方不再是实心白块 */
+  --card: rgba(252, 243, 250, 0.6);
+  --line: rgba(220, 190, 215, 0.5);
+  /* 4 · 白粉 → 暗紫 大渐变（fixed：毛玻璃背后稳定不闪）——浅色只留顶部一线，紫调尽快压上来 */
+  --page-grad: linear-gradient(170deg, #fbe9f3 0%, #eac6e0 15%, #c69ad2 34%, #8a5fa8 54%, #4d2f6d 76%, #2a1743 100%);
+  /* 3 · 玻璃本体亮度压低：透明度加大，让背后的紫粉渐变透上来，不再是"贴纸白卡" */
+  --glass-bg: linear-gradient(135deg, rgba(252, 242, 250, 0.42), rgba(240, 224, 240, 0.22));
+  --glass-bg-strong: linear-gradient(135deg, rgba(252, 242, 250, 0.58), rgba(240, 224, 240, 0.38));
+  /* 6 · 对撞色渐变描边：暗紫↔粉硬对比，边线看得清 */
+  --glass-rim: linear-gradient(135deg, rgba(94, 58, 133, 0.98), rgba(255, 176, 209, 0.85) 34%, rgba(44, 24, 78, 0.9) 66%, rgba(240, 196, 228, 0.7));
+  --glass-blur: blur(26px) saturate(1.72);
+}
+body {
+  background-color: #ead4e4;
+  background-image: var(--bg-deco), var(--page-grad);
+  background-attachment: fixed;
+}
+/* 2 · 模型管理区：名称、说明、按钮全用黑字加重 */
+.card-title { color: var(--text-strong); }
+.list-row .text { color: var(--text-strong); font-weight: 600; }
+.list-row .row-sub, .row-sub { color: #4e3e49; }
+.list-row .btn, .list-row .btn-ghost, .link-more { color: var(--text-strong); font-weight: 700; }
+.model-dot { outline: 1px solid rgba(90, 60, 90, 0.18); }
+/* 工具箱抽屉 + 日期条：也上毛玻璃（它们直接引用 --card，光改半透明还差 backdrop 模糊） */
+.assistant-toolbox, .chat-day {
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+}
+/* 5 · 全局面板/弹窗统一苹果式固定毛玻璃（卡片体系已走 --glass-* 自动生效，这里补弹窗与抽屉） */
+.modal, .panel {
+  background: var(--glass-rim) border-box, var(--glass-bg-strong) padding-box;
+  border: 1px solid transparent;
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+}
+/* —— 深色主题还原：本轮只动浅色，深色保持原有暗粉玻璃系 —— */
+[data-theme='dark'] {
+  --text: #f4ecf0;
+  --text-2: #bdabb5;
+  --text-strong: #f6eef3;
+  --card: #3d333c;
+  --line: #4f424c;
+  --page-grad: none;
+  --glass-bg: linear-gradient(135deg, rgba(66, 54, 68, 0.6), rgba(44, 36, 48, 0.5));
+  --glass-bg-strong: linear-gradient(135deg, rgba(78, 64, 80, 0.72), rgba(52, 44, 56, 0.62));
+  --glass-rim: linear-gradient(135deg, rgba(255, 158, 196, 0.5), rgba(255, 255, 255, 0.12) 45%, rgba(150, 190, 240, 0.42));
+}
+[data-theme='dark'] .list-row .row-sub, [data-theme='dark'] .row-sub { color: var(--text-2); }
+
+/* ---------- 聊天输入框：实底淡粉（不渐变不透明，聚焦也不化进背景）+ 猫抓痕 ---------- */
+input.input[data-testid='chat-input'],
+input.input[data-testid='chat-input']:focus,
+input[data-testid='chat-input'],
+input[data-testid='chat-input']:focus {
+  background-color: #ffdfee !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='122' height='44' viewBox='0 0 122 44'%3E%3Cpath d='M22 38 Q30 24 28 7' stroke='%23d86ea6' stroke-width='3' fill='none' stroke-linecap='round' opacity='0.5'/%3E%3Cpath d='M36 40 Q44 26 42 9' stroke='%23c25a96' stroke-width='2.5' fill='none' stroke-linecap='round' opacity='0.38'/%3E%3Cpath d='M50 38 Q58 24 56 7' stroke='%23b04f8a' stroke-width='2' fill='none' stroke-linecap='round' opacity='0.28'/%3E%3Cellipse cx='90' cy='30' rx='9.5' ry='7' fill='%23d86ea6' opacity='0.34'/%3E%3Ccircle cx='78' cy='17' r='3.4' fill='%23d86ea6' opacity='0.34'/%3E%3Ccircle cx='89' cy='12' r='3.4' fill='%23d86ea6' opacity='0.34'/%3E%3Ccircle cx='100' cy='17' r='3.4' fill='%23d86ea6' opacity='0.34'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 16px center !important;
+  background-size: 122px 44px !important;
+  border: 1px solid rgba(216, 110, 166, 0.6);
+  outline: none;
+  color: #2b2028;
+}
+input[data-testid='chat-input']::placeholder { color: #a0717f; opacity: 1; }
+/* 深色主题：暗粉底同款逻辑，花纹保留 */
+[data-theme='dark'] input[data-testid='chat-input'],
+[data-theme='dark'] input[data-testid='chat-input']:focus {
+  background-color: #55404e !important;
+  color: #f4ecf0;
+}
+[data-theme='dark'] input[data-testid='chat-input']::placeholder { color: #b795a8; }

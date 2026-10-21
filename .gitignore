@@ -13,3 +13,8 @@ app/tools/qqbot/config.json
 # 运行日志
 *.log
 app/tools/qqbot/*.log
+
+# QQ 桥运行态（含账号 openid，绝不进仓库）
+app/tools/qqbot/bridge-state.json
+# 本机 frp 隧道目录（二进制+含 token 配置，不进仓库）
+tools/frp/

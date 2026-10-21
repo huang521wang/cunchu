@@ -25,13 +25,15 @@ interface Notice {
 }
 interface Homework {
   id: string;
-  status: 'new' | 'drafted' | 'confirmed' | 'failed';
+  status: 'new' | 'drafted' | 'confirmed' | 'failed' | 'reading' | 'read_failed' | 'submitting' | 'submitted' | 'submit_failed';
   course: string;
   title: string;
   due: string;
   requirement: string;
   draft: string;
   note: string;
+  needUpload?: boolean;
+  submitHint?: string;
 }
 
 const KIND_ICON: Record<string, string> = { homework: '📕', exam: '📝', checkin: '⏰', grade: '🎯', other: '🔔' };
@@ -40,6 +42,11 @@ const STATUS_CHIP: Record<string, { label: string; cls: string }> = {
   drafted: { label: '草稿好了', cls: 'chip-mint' },
   confirmed: { label: '已确认', cls: 'chip-pink' },
   failed: { label: '没做成', cls: 'chip-gray' },
+  reading: { label: '读题中…', cls: 'chip-blue' },
+  read_failed: { label: '读题失败', cls: 'chip-gray' },
+  submitting: { label: '提交中…', cls: 'chip-blue' },
+  submitted: { label: '已提交 ✓', cls: 'chip-mint' },
+  submit_failed: { label: '提交没成', cls: 'chip-gray' },
 };
 
 interface DirectStatus {
@@ -161,6 +168,42 @@ export default function XxtCard() {
     }
   };
 
+  /* ---- 读题干：钻进作业详情页把老师要求读全，读完自动按全文重做草稿 ---- */
+  const [confirmSubmitId, setConfirmSubmitId] = useState<string | null>(null);
+  const readHw = async (h: Homework) => {
+    setBusy(true);
+    try {
+      const r = await pFetch('/api/xxt/homework/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: h.id }) });
+      const j = await r.json();
+      setToast(j.ok ? '🔍 去读题了，读完自动重做草稿，稍等…' : j.error || '读题启动失败');
+      setTimeout(load, 15000);
+    } catch {
+      setToast('读题启动失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+  /* ---- 提交：两次点击确认（第一下变红"真交？"，第二下才真的往学习通交） ---- */
+  const submitHw = async (h: Homework) => {
+    if (confirmSubmitId !== h.id) {
+      setConfirmSubmitId(h.id);
+      setToast('再点一次「真交」就替你提交到学习通');
+      return;
+    }
+    setConfirmSubmitId(null);
+    setBusy(true);
+    try {
+      const r = await pFetch('/api/xxt/homework/submit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: h.id }) });
+      const j = await r.json();
+      setToast(j.ok ? '🚀 正在提交，几分钟后看状态' : j.error || '提交启动失败');
+      setTimeout(load, 20000);
+    } catch {
+      setToast('提交启动失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /* ---- 直连学习通（方案 A：只读同步） ---- */
   const doConnect = async () => {
     setBusy(true);
@@ -270,7 +313,7 @@ export default function XxtCard() {
       </div>
 
       <div className="row-sub" style={{ lineHeight: 1.9, marginBottom: 8 }}>
-        走学习通官方的邮件通知 + 邮箱官方协议（免费），只读通知不碰账号。作业它按老师要求做草稿 → 你在 QQ/这里确认后<strong>自己粘贴提交</strong>。
+        走学习通官方的邮件通知 + 邮箱官方协议（免费）。作业来了它直接做：可按「读题目」把老师要求读全再重做；做好后一键复制自己交，或按「帮我提交」（要按两下确认）由它代填代交——附件/拍照类只读题不代交。
       </div>
 
       {/* ① 通知列表 */}
@@ -319,6 +362,21 @@ export default function XxtCard() {
                       </button>
                     </>
                   )}
+                  <button type="button" className="btn btn-ghost btn-sm" data-testid={`xxt-hw-read-${h.id}`} disabled={h.status === 'reading' || h.status === 'submitting'} onClick={() => void readHw(h)}>
+                    {h.status === 'reading' ? '🔍 读题中…' : '🔍 读题目'}
+                  </button>
+                  {h.status !== 'submitted' && h.status !== 'submitting' && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${confirmSubmitId === h.id ? 'btn-primary' : 'btn-ghost'}`}
+                      data-testid={`xxt-hw-submit-${h.id}`}
+                      disabled={!h.draft || h.needUpload || busy}
+                      title={h.needUpload ? '这道题要上传文件，得自己动手' : '把草稿填进学习通并交掉（要按两下）'}
+                      onClick={() => void submitHw(h)}
+                    >
+                      {confirmSubmitId === h.id ? '⚠️ 真交？再点一下' : '🚀 帮我提交'}
+                    </button>
+                  )}
                   <button type="button" className="btn btn-ghost btn-sm" data-testid={`xxt-hw-redo-${h.id}`} onClick={() => void redoHw(h)}>
                     🔁 重做
                   </button>
@@ -330,6 +388,7 @@ export default function XxtCard() {
                     onChange={(e) => setRedoNote({ ...redoNote, [h.id]: e.target.value })}
                   />
                 </div>
+                {h.submitHint && <div className="row-sub" data-testid={`xxt-hw-hint-${h.id}`}>💡 {h.submitHint}</div>}
                 {open && h.draft && (
                   <div className="think" style={{ whiteSpace: 'pre-wrap' }} data-testid={`xxt-hw-draft-${h.id}`}>
                     {h.draft}

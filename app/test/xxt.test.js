@@ -80,7 +80,9 @@ test('草稿提示词：大专生语料硬规则逐条在内', () => {
   assert.ok(p.includes('大专学生'));
   assert.ok(p.includes('不编造'));
   assert.ok(p.includes('不少于800字'));
-  assert.ok(p.includes('柳月虹'));
+  // 人设壳已移除：草稿只交作业正文，不套"你是某某"扮演（阿珑：直接做别废话）
+  assert.ok(!p.includes('你是「'), '不得再套人设壳');
+  assert.ok(p.includes('禁止开场白') && p.includes('角色扮演'), '必须明令禁止话痨和扮演');
 });
 
 test('脱敏：授权码绝不进日志', () => {
@@ -161,9 +163,9 @@ test('全链路：模拟邮件→进通知+学习计划+草稿入队→QQ队列�
       '作业应自动进学习计划（截止月日正确）',
     );
 
-    // ③ QQ 推送队列有"来作业了"回执；等草稿异步完成
+    // ③ QQ 推送队列有作业通知（新短句文案：《课程》题目…我直接做了）；等草稿异步完成
     let q = await get('/api/qq/pending');
-    assert.ok(q.queue.some((x) => x.text.includes('来作业')));
+    assert.ok(q.queue.some((x) => x.text.includes('我直接做了')));
 
     let mw = await get('/api/mailwatch');
     for (let i = 0; i < 30 && (mw.homeworks[0] || {}).status === 'new'; i++) {

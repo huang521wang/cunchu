@@ -169,6 +169,12 @@ export interface Settings {
   waterGoal: number;
   /** 本地模型服务（OpenAI 兼容接口，只连本机） */
   modelApi?: { baseUrl: string; model: string };
+  /** AI 画图通道：zhipu（智谱 CogView 云端免费）/ ollama（本地）；密钥只在服务端，GET 只回 imagineKeySet */
+  imagineProvider?: 'zhipu' | 'ollama';
+  /** GET 不回传原文，只回 imagineKeySet；PUT 用它写入 */
+  imagineKey?: string;
+  imagineKeySet?: boolean;
+  imagineOllamaModel?: string;
   /** 模型列表（可多个）+ 当前激活的那个 */
   models?: ModelEntry[];
   activeModelId?: string;

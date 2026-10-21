@@ -4,6 +4,7 @@ import { api, pFetch } from '../lib/api';
 import type { MetaInfo } from '../lib/api';
 import { fmtTime, today } from '../lib/date';
 import { Modal, Toast } from '../components/common';
+import KbCard from '../components/KbCard';
 import type { ModelEntry } from '../types';
 
 interface ModelStatusRow {
@@ -203,6 +204,8 @@ export default function SettingsPage() {
   const [starting, setStarting] = useState<string[]>([]); // 正在启动的模型 kind（显示"启动中"）
   const [allBusy, setAllBusy] = useState(false); // 一键全部关闭/启动进行中（防呆：忙态不可再点）
 
+  // AI 画图已迁入「AI 助手」对话（「画：xxx」出图 / 「画图密钥：xxx」装 Key），此处不再放独立窗口
+
   const loadLocal = () => {
     pFetch('/api/local/status')
       .then((r) => r.json())
@@ -284,7 +287,7 @@ export default function SettingsPage() {
           await pFetch('/api/local/ensure', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: '{}',
+            body: JSON.stringify({ force: true }),
           })
         ).json();
         if (j && Array.isArray(j.started) && j.started.length) {
@@ -307,7 +310,7 @@ export default function SettingsPage() {
         await pFetch('/api/local/ensure', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ modelId: id }),
+          body: JSON.stringify({ modelId: id, force: true }),
         })
       ).json();
       if (j && Array.isArray(j.started) && j.started.length) {
@@ -464,6 +467,8 @@ export default function SettingsPage() {
           </div>
         </div>
 
+        {/* AI 画图已迁入「AI 助手」对话：说「画：xxx」出图，「画图密钥：xxx」装 Key */}
+
         <div className="card">
           <div className="card-head">
             <span className="card-title">外观</span>
@@ -483,6 +488,8 @@ export default function SettingsPage() {
             ))}
           </div>
         </div>
+
+        <KbCard />
 
         <div className="card">
           <div className="card-head">
