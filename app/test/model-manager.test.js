@@ -326,3 +326,30 @@ test('一键全部关闭：stop-all 把所有在跑的模型都停掉', async ()
     await teardown(t);
   }
 });
+
+test('模型管家：激活的是云端模型时，打开助手不拉本地聊天模型（省显存）', async () => {
+  const t = await boot();
+  try {
+    await putSettings(t, {
+      models: [
+        { id: 'r1x', name: 'R1X', type: 'local', baseUrl: 'http://127.0.0.1:9080/v1', model: 'deepseek-r1-7b', apiKey: '', note: '' },
+        { id: 'qwenx', name: 'QWENX', type: 'local', baseUrl: 'http://127.0.0.1:9081/v1', model: 'qwen2.5-7b-instruct', apiKey: '', note: '' },
+        { id: 'cloudy', name: '帅给的', type: 'cloud', baseUrl: 'http://192.0.2.77:9/v1', model: 'qwen3.5', apiKey: '', note: '' },
+      ],
+      activeModelId: 'cloudy',
+      autoRoute: false,
+      autoManage: true,
+    });
+    const r = await fetch(`${t.base}/api/local/ensure`, { method: 'POST', headers: J, body: '{}' }).then((x) => x.json());
+    assert.equal(r.ok, true);
+    const st = await statusOf(t);
+    assert.equal(st.qwen, false, '本地千问不该被拉起');
+    assert.equal(st.chat, false, '本地 R1 不该被拉起');
+    assert.equal(st.coder, false, '本地编程模型不该被拉起');
+    assert.ok(!r.started.some((s) => s.includes('聊天')), 'started 里不该有聊天模型');
+    // 视觉照常（CPU，与云端聊天不冲突）
+    assert.ok(r.started.some((s) => s.includes('视觉')), '视觉仍应就位');
+  } finally {
+    await teardown(t);
+  }
+});

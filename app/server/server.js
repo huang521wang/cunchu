@@ -2928,7 +2928,10 @@ export function createApp(store) {
     const started = [];
     const errors = [];
     const anyChat = (await Promise.all(CHAT_KINDS.map((k) => probePort(MODEL_DEFS[k].port)))).some(Boolean);
-    if (!anyChat) {
+    // 当前激活的是云端模型（地址不在本机）→ 不拉任何本地聊天模型，省显存
+    const activeEntry = (store.db.settings.models || []).find((m) => m.id === store.db.settings.activeModelId);
+    const activeIsCloud = !!activeEntry && !/127\.0\.0\.1|localhost|\[::1\]/i.test(String(activeEntry.baseUrl || ''));
+    if (!anyChat && !activeIsCloud) {
       let prefer = ['qwen', 'chat', 'coder'];
       if (store.db.settings.autoRoute === false) {
         const active = (store.db.settings.models || []).find((m) => m.id === store.db.settings.activeModelId);
