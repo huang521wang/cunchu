@@ -18,3 +18,6 @@ app/tools/qqbot/*.log
 app/tools/qqbot/bridge-state.json
 # 本机 frp 隧道目录（二进制+含 token 配置，不进仓库）
 tools/frp/
+
+# GitHub 发布工作区（独立仓，内容来自发布工具生成）
+.github-release/
