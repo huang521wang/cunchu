@@ -1501,12 +1501,17 @@ export function createApp(store) {
         } catch {
           /* 超时也继续读已渲染部分 */
         }
+        // 新版学习通首页把课程列表放在内嵌 iframe 里渲染（主框架 HTML 没有 courseid）：
+        // 等子框架加载后，把主框架+所有子框架的 HTML 合并返回
+        await page.waitForTimeout(6000);
+        let html = '';
         try {
-          await page.waitForSelector('[href*="courseid"], [href*="courseId"], .coltitle, .overHidden2', { timeout: 8000 });
+          for (const f of page.frames()) {
+            html += await f.content().catch(() => '');
+          }
         } catch {
-          /* 页面本来就没这些元素（异常/未登录）也要拿到 html 供判定 */
+          html = await page.content().catch(() => '');
         }
-        const html = await page.content().catch(() => '');
         return { html, finalUrl: page.url(), status: 200 };
       };
       return { loadPage, done: async () => { try { await browser.close(); } catch { /* 已关 */ } } };
