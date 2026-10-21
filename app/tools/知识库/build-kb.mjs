@@ -152,7 +152,7 @@ online（在线陪聊）→ daze 发呆 / chatty 话痨 / hungry 喊饿 → nap 
 
 ## 拓扑与凭证
 - 服务器：阿里云杭州 Windows Server 2022，2核2G，公网 112.124.14.84（学生机，**只当入口，永远跑不了模型**）。
-- 服务器端：C:\\aiworkbench-entry（frps 7000 控制口 + Caddy 18787 密码门 → 反代 18788 隧道口）；计划任务 AIWB-frps/AIWB-caddy 开机自启；当前入口密码 755538006mb（可让他换：改 Caddyfile 后重启 caddy 任务）。
+- 服务器端：C:\\aiworkbench-entry（frps 7000 控制口 + Caddy 18787 密码门 → 反代 18788 隧道口）；计划任务 AIWB-frps/AIWB-caddy 开机自启；入口密码不落脚本不落仓库——见本机知识库 05 条目/问阿珑本人；换密码=云助手改 Caddyfile 后重启 caddy 任务。
 - 家里端：D:\\long.app\\tools\\frp（frpc.toml：token 认证 + loginFailExit=false 永久重试 + 开机自启）。
 - 依赖条件：家里电脑开机 + 阿里云安全组放行 7000/18787/18788。
 - 部署通道：只能走阿里云**云助手**（服务器 22 端口拒绝，无 SSH）；执行脚本存档 D:\\long.app\\app\\tools\\外网访问-云服务器\\frps-windows.ps1。`),
