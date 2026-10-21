@@ -60,7 +60,7 @@ test('同步引擎：课程→作业列表→onItem 上报（带去重 ID）', a
   const r = await syncXxt({
     cookie: 'UID=7; fid=x',
     fetchImpl: fakeServer([
-      [/i\.chaoxing\.com\/base$/, { status: 200, body: '<a href="x?courseid=1&clazzid=2" title="高数">' }],
+      [/i\.chaoxing\.com\/base/, { status: 200, body: '<a href="x?courseid=1&clazzid=2" title="高数">' }],
       [/mooc2\/work\/list/, { status: 200, body: '<li><p class="coltitle">作业A</p><span>截止 10月30日</span><a id="aa1"></a></li>' }],
       [/exam-front\/paper\/list/, { status: 200, body: '<li><p class="coltitle">期中</p></li>' }],
     ]),
@@ -112,4 +112,32 @@ test('同步引擎：网络异常只 error 不抛', async () => {
   });
   assert.equal(r.ok, false);
   assert.equal(r.status, 'error');
+});
+
+test('同步引擎：注入浏览器 loadPage（JS 渲染页面）能拉到课程与作业', async () => {
+  const pages = [];
+  const items = [];
+  const loadPage = async (url) => {
+    pages.push(url);
+    if (/i\.chaoxing/.test(url)) {
+      return {
+        html: '<div class="card-list"><a href="https://mooc2-ans.chaoxing.com/mooc2-ans/course/studycourse?courseId=501&classId=601&uid=9" title="形势与政策"></a></div>',
+        finalUrl: url,
+        status: 200,
+      };
+    }
+    if (/work\/list/.test(url)) {
+      return { html: '<li><a id="w9527"><p class="coltitle">第一章讨论帖</p><span>截止时间：11月3日 22:00</span></a></li>', finalUrl: url, status: 200 };
+    }
+    return { html: '', finalUrl: url, status: 200 };
+  };
+  const r = await syncXxt({ cookie: 'x', loadPage, onItem: async (it) => { items.push(it); return true; } });
+  assert.equal(r.ok, true);
+  assert.equal(r.courses, 1);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].course, '形势与政策');
+  assert.equal(items[0].title, '第一章讨论帖');
+  assert.equal(items[0].due, '2026-11-03');
+  assert.ok(items[0].extId.includes('9527'));
+  assert.ok(pages.some((p) => /courseId=501/.test(p)));
 });

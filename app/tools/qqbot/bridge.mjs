@@ -325,11 +325,14 @@ export function rememberTarget(st, e, msgSeq) {
   const key = `${e.kind}:${e.target}`;
   const old = (st.targets || []).find((t) => `${t.kind}:${t.target}` === key);
   const list = (st.targets || []).filter((t) => `${t.kind}:${t.target}` !== key);
+  const newMsgId = e.msgId || (old && old.msgId) || '';
   list.push({
     kind: e.kind,
     target: e.target,
-    msgId: e.msgId || (old && old.msgId) || '',
-    seq: Math.max((old && old.seq) || 0, msgSeq || 0),
+    msgId: newMsgId,
+    // QQ 规则：同一 msg_id 的 msg_seq 从 1 递增；换了新 msgId 必须重新从 0 起算，
+    // 沿用旧 seq 会被官方 400 拒收——这就是"突然不回消息"的根因
+    seq: old && old.msgId === newMsgId ? Math.max(old.seq || 0, msgSeq || 0) : 0,
     at: Date.now(),
   });
   st.targets = list.slice(-6);
@@ -355,13 +358,33 @@ async function sendToTarget(cfg, t, content) {
   }
 }
 
+/** 超过 90 分钟的排队消息已错过被动回复窗口，直接作废销号（防积压轰炸） */
+async function pruneStale(cfg, queue) {
+  const list = Array.isArray(queue) ? queue : [];
+  const alive = [];
+  const staleIds = [];
+  for (const x of list) {
+    if (Date.now() - (x.at || 0) > 90 * 60 * 1000) staleIds.push(x.id);
+    else alive.push(x);
+  }
+  if (staleIds.length) {
+    log(`丢弃 ${staleIds.length} 条过期推送（超 90 分钟窗口）`);
+    try {
+      await wbJSON(cfg, '/api/qq/notified', 'POST', { ids: staleIds });
+    } catch {
+      /* 下轮再清 */
+    }
+  }
+  return alive;
+}
+
 /** 送达工作台队列：每条发给"所有最近聊过的 QQ 号"（两个号都收到），任一成功即销号 */
 async function deliverPushQueue(cfg, e, msgSeq) {
   const st = loadPushState();
   rememberTarget(st, e, msgSeq);
   savePushState(st);
   const q = await wbJSON(cfg, '/api/qq/pending', 'GET');
-  const items = (q.queue || []).slice(0, 2);
+  const items = (await pruneStale(cfg, q.queue)).slice(0, 2);
   const done = [];
   for (const it of items) {
     let okAny = false;
@@ -473,15 +496,22 @@ async function sendReply(cfg, e, content, msgSeq) {
     body: JSON.stringify({ content, msg_type: 0, msg_id: e.msgId, msg_seq: msgSeq }),
   });
   if (!res.ok) {
-    console.error(`[机器人] 回复失败 HTTP ${res.status}：${(await res.text()).slice(0, 200)}`);
+    log(`✗ 回复被拒 HTTP ${res.status}：${(await res.text()).slice(0, 200)}`);
     return false;
   }
   log(`已回复（${content.split('\n')[0].slice(0, 40)}…）`);
   return true;
 }
 
+// 日志直接落文件（管道 stdout 有缓冲，崩溃时啥都看不到——之前"无日志"就是这么丢的）
 function log(msg) {
-  console.log(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${msg}`);
+  const line = `[${new Date().toLocaleString('zh-CN', { hour12: false })}] ${msg}\n`;
+  console.log(msg);
+  try {
+    fs.appendFileSync(path.join(__dirname, 'bridge.log'), line);
+  } catch {
+    /* 磁盘问题不拦运行 */
+  }
 }
 
 /** 等确认的记录动作（按会话存，重连不丢） */
@@ -544,7 +574,7 @@ export async function run() {
         const fresh = st.targets.filter((t) => Date.now() - (t.at || 0) <= 55 * MINUTE_MS && pushPathOf(t) && t.msgId);
         if (!fresh.length) return;
         const q = await wbJSON(cfg, '/api/qq/pending', 'GET');
-        const items = (q.queue || []).slice(0, 2);
+        const items = (await pruneStale(cfg, q.queue)).slice(0, 2);
         if (!items.length) return;
         const done = [];
         for (const it of items) {
@@ -599,6 +629,7 @@ export async function run() {
         .trim();
       log(`收到消息（${e.kind}）：${clean.slice(0, 40) || '(空)'}`);
       const key = `${e.kind}:${e.target}`;
+      msgSeq = 0; // 官方规则：每条新消息的回复序号从 1 重新数（沿用累计值会被 400 拒收）
       // 把工作台攒的主动消息（拟人化/作业）送达所有最近聊过的 QQ 号（两个号都收到）
       try {
         const stAfter = await deliverPushQueue(cfg, e, msgSeq);

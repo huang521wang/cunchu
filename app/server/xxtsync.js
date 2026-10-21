@@ -66,40 +66,45 @@ export function parseTaskList(html, kind) {
  * 一轮同步：课程列表 → 逐课程拉作业/考试列表 → 新条目交给 onItem。
  * 返回 { ok, status: 'synced'|'need_login'|'error', newCount, courses, error }
  */
-export async function syncXxt({ cookie, fetchImpl = fetch, onItem, maxCourses = 20, base = 'https://i.chaoxing.com' }) {
+export async function syncXxt({ cookie, fetchImpl = fetch, loadPage, onItem, maxCourses = 20, base = 'https://i.chaoxing.com' }) {
   const call = async (url) =>
     fetchImpl(url, {
       headers: { Cookie: cookie || '', 'User-Agent': UA, Referer: base + '/' },
       redirect: 'manual',
       signal: AbortSignal.timeout(25000),
     });
+  // 页面加载器：生产环境注入无头浏览器的 loadPage（新版学习通是 JS 渲染，必须真实浏览器）；
+  // 未注入时退回普通 fetch（单测、无 playwright 的机器）
+  const getPage =
+    loadPage ||
+    (async (url) => {
+      const r = await call(url);
+      const loc = (r.headers && r.headers.get('location')) || '';
+      if (r.status >= 300 && r.status < 400) return { html: '', finalUrl: loc, status: r.status };
+      if (!r.ok) return { html: '', finalUrl: url, status: r.status };
+      return { html: await r.text().catch(() => ''), finalUrl: url, status: 200 };
+    });
 
-  let res;
+  let home;
   try {
-    res = await call(`${base}/base`);
+    home = await getPage(`${base}/base?t=${Date.now()}`);
   } catch (e) {
     return { ok: false, status: 'error', newCount: 0, courses: 0, error: '网络不通：' + ((e && e.message) || e) };
   }
-  // 未登录：302 去 passport / 或直接 4xx
-  const loc = res.headers.get('location') || '';
-  if (res.status >= 300 && res.status < 400) {
-    return {
-      ok: false,
-      status: /passport|login/i.test(loc) ? 'need_login' : 'error',
-      newCount: 0,
-      courses: 0,
-      error: /passport|login/i.test(loc) ? '登录态失效，需要重新扫码/登录' : '首页跳转异常',
-    };
+  if (/passport|login/i.test(String(home.finalUrl || ''))) {
+    return { ok: false, status: 'need_login', newCount: 0, courses: 0, error: '登录态失效，需要重新扫码/登录' };
   }
-  if (!res.ok) {
-    return { ok: false, status: res.status === 403 ? 'need_login' : 'error', newCount: 0, courses: 0, error: `HTTP ${res.status}` };
+  if (home.status === 403) {
+    return { ok: false, status: 'need_login', newCount: 0, courses: 0, error: 'HTTP 403：登录态可能失效' };
   }
-  const homeHtml = await res.text();
-  if (/扫码登录|请登录/.test(homeHtml) && !/courseid=/i.test(homeHtml)) {
+  if (home.status >= 400) {
+    return { ok: false, status: 'error', newCount: 0, courses: 0, error: `HTTP ${home.status}` };
+  }
+  if (/扫码登录|请登录/.test(home.html) && !/courseid=/i.test(home.html)) {
     return { ok: false, status: 'need_login', newCount: 0, courses: 0, error: '页面要求重新登录' };
   }
 
-  const courses = parseCourseList(homeHtml).slice(0, maxCourses);
+  const courses = parseCourseList(home.html).slice(0, maxCourses);
   let newCount = 0;
   for (const c of courses) {
     await sleep(jitter()); // 低频 + 抖动：不轰炸接口
@@ -108,9 +113,8 @@ export async function syncXxt({ cookie, fetchImpl = fetch, onItem, maxCourses = 
       [`https://mooc1.chaoxing.com/mooc2/exam-front/paper/list?courseId=${c.courseid}&classId=${c.clazzid}`, 'exam'],
     ]) {
       try {
-        const r = await call(path);
-        if (!r.ok) continue;
-        const items = parseTaskList(await r.text(), kind);
+        const p = await getPage(path);
+        const items = parseTaskList(p.html || '', kind);
         for (const it of items) {
           const added = await onItem({
             kind,

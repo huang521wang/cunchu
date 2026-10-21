@@ -912,6 +912,8 @@ export function createApp(store) {
       content: '请给出简洁的中文最终回答（尽量几句话内说完），不要罗列推理过程。',
     });
     // 候选模型依次尝试：选中的挂了自动试下一个（真正的"自动降级"）
+    // 全局时间预算 150s：多候选逐个长超时会把调用方（QQ 桥 200s 超时）拖爆
+    const chatDeadline = Date.now() + 150000;
     let content = '';
     let usedApi = null;
     let lastErr = null;
@@ -929,13 +931,17 @@ export function createApp(store) {
     for (const cand of route.candidates) {
       const base = (cand.baseUrl || '').replace(/\/+$/, '');
       if (!base) continue;
+      if (Date.now() > chatDeadline) {
+        lastErr = new Error('模型响应太慢（已等约 150 秒），可稍后再试或切换模型');
+        break;
+      }
       const isLocal = /127\.0\.0\.1|localhost|\[::1\]/i.test(base);
       try {
         const call = async (noThinking) => {
           const r = await fetch(`${base}/chat/completions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...modelHeaders(cand) },
-            signal: AbortSignal.timeout(180000),
+            signal: AbortSignal.timeout(Math.max(5000, chatDeadline - Date.now())),
             body: JSON.stringify({
               model: cand.model,
               messages: mergeSystemMessages(outMessages),
@@ -1468,14 +1474,67 @@ export function createApp(store) {
     };
   }
 
+  // 无头浏览器加载器：新版学习通是 JS 渲染的微前端，普通 HTTP 拿不到课程列表；
+  // 用 Playwright（本机已有，登录窗口同款）带 Cookie 渲染真实页面。整体无界面、跑完即关。
+  async function xxtMakeLoader() {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const ctx = await browser.newContext({
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+      });
+      const raw = String(store.db.settings.xxt.cookie || '');
+      const cookies = raw
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((kv) => {
+          const i = kv.indexOf('=');
+          return { name: kv.slice(0, i).trim(), value: kv.slice(i + 1).trim(), domain: '.chaoxing.com', path: '/' };
+        })
+        .filter((c) => c.name);
+      await ctx.addCookies(cookies);
+      const page = await ctx.newPage();
+      const loadPage = async (url) => {
+        try {
+          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+        } catch {
+          /* 超时也继续读已渲染部分 */
+        }
+        try {
+          await page.waitForSelector('[href*="courseid"], [href*="courseId"], .coltitle, .overHidden2', { timeout: 8000 });
+        } catch {
+          /* 页面本来就没这些元素（异常/未登录）也要拿到 html 供判定 */
+        }
+        const html = await page.content().catch(() => '');
+        return { html, finalUrl: page.url(), status: 200 };
+      };
+      return { loadPage, done: async () => { try { await browser.close(); } catch { /* 已关 */ } } };
+    } catch (e) {
+      try {
+        await browser.close();
+      } catch {
+        /* 已关 */
+      }
+      throw e;
+    }
+  }
+
   async function xxtSyncOnce() {
     if (xxtSyncBusy) return { ok: true, skipped: 'busy' };
     const x = store.db.settings.xxt;
     if (!x.cookie) return { ok: false, error: '还没连接学习通' };
     xxtSyncBusy = true;
     try {
+      let loader = null;
+      try {
+        loader = await xxtMakeLoader();
+      } catch {
+        xxtLog('无头浏览器不可用，退回普通请求（可能读不到 JS 渲染的课程）');
+      }
       const r = await syncXxt({
         cookie: x.cookie,
+        loadPage: loader ? loader.loadPage : undefined,
         onItem: async (item) => {
           try {
             return await xxtHandleNotice(item);
@@ -1484,6 +1543,7 @@ export function createApp(store) {
           }
         },
       });
+      if (loader) await loader.done();
       x.lastSyncAt = Date.now();
       if (r.status === 'need_login') {
         x.status = 'need_login'; // 熔断：不再撞接口，等用户重连

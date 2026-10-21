@@ -171,7 +171,10 @@ test('多账号推送状态：记住每个聊过的 QQ 号（去重、保最近 
   for (let i = 0; i < 5; i++) rememberTarget(st, { kind: 'c2c', target: 'userA', msgId: 'MID' + i }, i + 1);
   assert.equal(st.targets.length, 1, '同一账号反复来只留最新一条');
   assert.equal(st.targets[0].msgId, 'MID4', '锚点要刷新到最后一条消息');
-  assert.ok(st.targets[0].seq >= 5, 'seq 不低于本轮全局值');
+  assert.equal(st.targets[0].seq, 0, '换 msgId 后序号必须重置（旧 seq 沿用会被 400 拒——上次的 bug）');
+  // 同一 msgId 再来：seq 保留并取 max
+  rememberTarget(st, { kind: 'c2c', target: 'userA', msgId: 'MID4' }, 3);
+  assert.equal(st.targets[0].seq, 3, '同 msgId 续用时序号跟随全局值')
   for (let i = 0; i < 8; i++) rememberTarget(st, { kind: 'c2c', target: 'u' + i, msgId: 'X' + i }, 0);
   assert.equal(st.targets.length, 6, '最多记 6 个账号');
   assert.equal(st.targets[st.targets.length - 1].target, 'u7', '最新的排最后');
