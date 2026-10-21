@@ -160,3 +160,18 @@ test('意图位与官方定义一致', () => {
   assert.equal(INTENTS.PUBLIC_GUILD_MESSAGES, 1 << 30);
   assert.equal(INTENTS.DIRECT_MESSAGE, 1 << 12);
 });
+
+test('多账号推送状态：记住每个聊过的 QQ 号（去重、保最近 6 个、频道不可推）', async () => {
+  const { rememberTarget, pushPathOf } = await import('../tools/qqbot/bridge.mjs');
+  const st = { targets: [] };
+  for (let i = 0; i < 5; i++) rememberTarget(st, { kind: 'c2c', target: 'userA', msgId: 'MID' + i }, i + 1);
+  assert.equal(st.targets.length, 1, '同一账号反复来只留最新一条');
+  assert.equal(st.targets[0].msgId, 'MID4', '锚点要刷新到最后一条消息');
+  assert.ok(st.targets[0].seq >= 5, 'seq 不低于本轮全局值');
+  for (let i = 0; i < 8; i++) rememberTarget(st, { kind: 'c2c', target: 'u' + i, msgId: 'X' + i }, 0);
+  assert.equal(st.targets.length, 6, '最多记 6 个账号');
+  assert.equal(st.targets[st.targets.length - 1].target, 'u7', '最新的排最后');
+  assert.ok(pushPathOf({ kind: 'c2c' }).includes('/users/'));
+  assert.ok(pushPathOf({ kind: 'group' }).includes('/groups/'));
+  assert.equal(pushPathOf({ kind: 'dms' }), null, '频道类不支持被动推送，返回 null 跳过');
+});

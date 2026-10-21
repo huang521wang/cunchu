@@ -192,3 +192,47 @@ test('她：自由念头/模型梦境/每日小记——模型生成真的接通
     await new Promise((r) => stub.close(r));
   }
 });
+
+test('她主动说的话同步进 QQ 推送队列（电脑和 QQ 都能收到）', async () => {
+  const dir = tmpDir();
+  const t = await boot(dir);
+  try {
+    const nowMs = Date.now();
+    // 她在睡觉，wakeAt 已过：下一次 tick 醒来 → announce wake → 落聊天流 + 进 QQ 队列
+    await fetch(`${t.base}/api/persona`, {
+      method: 'PUT',
+      headers: J,
+      body: JSON.stringify({
+        state: 'sleep',
+        lastActiveAt: '2026-01-01T00:00:00Z',
+        wakeAt: nowMs - 1000,
+        dreamAt: null,
+        freedom: 'active',
+      }),
+    });
+    await fetch(`${t.base}/api/persona`, {
+      method: 'PUT',
+      headers: J,
+      body: JSON.stringify({ dreams: [], clearDreams: true }).valueOf(),
+    }).catch(() => {});
+    await fetch(`${t.base}/api/persona`, { method: 'PUT', headers: J, body: JSON.stringify({ clearDreams: true }) });
+    await fetch(`${t.base}/api/persona`, {
+      method: 'PUT',
+      headers: J,
+      body: JSON.stringify({ state: 'sleep', lastActiveAt: '2026-01-01T00:00:00Z', wakeAt: Date.now() - 1000, dreamAt: null }),
+    });
+    const out = await fetch(`${t.base}/api/persona/tick`, {
+      method: 'POST',
+      headers: J,
+      body: JSON.stringify({ sync: true, activeAt: '2026-01-01T00:00:00Z' }),
+    }).then((r) => r.json());
+    assert.equal(out.woke, true, '应该醒了');
+    assert.equal(out.announceSaved, true, '醒来的话该落进聊天流');
+    const q = await (await fetch(`${t.base}/api/qq/pending`)).json();
+    assert.ok(q.queue.some((x) => x.tag === 'persona'), '醒来的话也该进 QQ 推送队列');
+    const msgs = await (await fetch(`${t.base}/api/chatMessages`)).json();
+    assert.ok(msgs.some((m) => m.source === 'persona' && m.personaKind === 'wake'));
+  } finally {
+    await t.close();
+  }
+});

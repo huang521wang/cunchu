@@ -256,27 +256,96 @@ async function xxtCommand(cfg, clean) {
   return null;
 }
 
-/** 送达工作台攒下的主动推送（每次对话捎带最多 2 条，保住本轮回复额度）；发成功才销号 */
-async function deliverPushQueue(cfg, e, nextSeq) {
+/* ---- 多账号推送：记住所有聊过的 QQ 号（比如两个号），排队消息轮流送达 ---- */
+const MINUTE_MS = 60 * 1000;
+
+export function loadPushState() {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(__dirname, 'bridge-state.json'), 'utf8'));
+    if (!Array.isArray(j.targets)) {
+      const t = [];
+      if (j.lastKind && j.lastTarget) t.push({ kind: j.lastKind, target: j.lastTarget, msgId: '', seq: 0, at: j.at || 0 });
+      return { targets: t };
+    }
+    return j;
+  } catch {
+    return { targets: [] };
+  }
+}
+
+function savePushState(st) {
+  try {
+    fs.writeFileSync(path.join(__dirname, 'bridge-state.json'), JSON.stringify(st));
+  } catch {
+    /* 写不上就算了 */
+  }
+}
+
+export function pushPathOf(t) {
+  if (t.kind === 'group') return `/v2/groups/${t.target}/messages`;
+  if (t.kind === 'c2c') return `/v2/users/${t.target}/messages`;
+  return null; // 频道类不支持被动消息推送
+}
+
+/** 记录/刷新某账号的对话锚点（msgId 是官方被动回复锚，约 60 分钟窗口） */
+export function rememberTarget(st, e, msgSeq) {
+  const key = `${e.kind}:${e.target}`;
+  const old = (st.targets || []).find((t) => `${t.kind}:${t.target}` === key);
+  const list = (st.targets || []).filter((t) => `${t.kind}:${t.target}` !== key);
+  list.push({
+    kind: e.kind,
+    target: e.target,
+    msgId: e.msgId || (old && old.msgId) || '',
+    seq: Math.max((old && old.seq) || 0, msgSeq || 0),
+    at: Date.now(),
+  });
+  st.targets = list.slice(-6);
+}
+
+async function sendToTarget(cfg, t, content) {
+  const p = pushPathOf(t);
+  if (!p || !t.msgId) return false;
+  if (Date.now() - (t.at || 0) > 55 * MINUTE_MS) return false; // 被动消息窗口已过
+  t.seq = (t.seq || 0) + 1;
+  try {
+    const res = await fetch(apiBase(cfg) + p, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: await authValue(cfg) },
+      body: JSON.stringify({ content, msg_type: 0, msg_id: t.msgId, msg_seq: t.seq }),
+    });
+    if (res.ok) return true;
+    t.seq -= 1;
+    return false;
+  } catch {
+    t.seq -= 1;
+    return false;
+  }
+}
+
+/** 送达工作台队列：每条发给"所有最近聊过的 QQ 号"（两个号都收到），任一成功即销号 */
+async function deliverPushQueue(cfg, e, msgSeq) {
+  const st = loadPushState();
+  rememberTarget(st, e, msgSeq);
+  savePushState(st);
   const q = await wbJSON(cfg, '/api/qq/pending', 'GET');
   const items = (q.queue || []).slice(0, 2);
-  const sent = [];
+  const done = [];
   for (const it of items) {
-    try {
-      const seq = nextSeq();
-      await sendReply(cfg, e, clip(it.text), seq);
-      sent.push(it.id);
-    } catch {
-      break; // 送失败留着队列，下轮再试
+    let okAny = false;
+    for (const t of st.targets.slice().reverse()) {
+      if (await sendToTarget(cfg, t, clip(it.text))) okAny = true;
     }
+    if (okAny) done.push(it.id);
   }
-  if (sent.length) {
+  savePushState(st); // seq 已推进，落盘
+  if (done.length) {
     try {
-      await wbJSON(cfg, '/api/qq/notified', 'POST', { ids: sent });
+      await wbJSON(cfg, '/api/qq/notified', 'POST', { ids: done });
     } catch {
       /* 销号失败下次重发，顶多重复一条 */
     }
   }
+  return st;
 }
 
 /** 让工作台的 AI 回答（走"设置里当前选中的模型"+记忆树；顺便把这段聊天存进工作台记录） */
@@ -434,6 +503,33 @@ export async function run() {
   const ws = new WebSocket(url);
   let msgSeq = 0;
 
+  // 每分钟主动投递：只要某 QQ 号还在被动窗口内（约 60 分钟），拟人化消息直接送过去，不用等你回话
+  const pushTimer = setInterval(() => {
+    (async () => {
+      try {
+        const st = loadPushState();
+        const fresh = st.targets.filter((t) => Date.now() - (t.at || 0) <= 55 * MINUTE_MS && pushPathOf(t) && t.msgId);
+        if (!fresh.length) return;
+        const q = await wbJSON(cfg, '/api/qq/pending', 'GET');
+        const items = (q.queue || []).slice(0, 2);
+        if (!items.length) return;
+        const done = [];
+        for (const it of items) {
+          let okAny = false;
+          for (const t of st.targets.slice().reverse()) {
+            if (await sendToTarget(cfg, t, clip(it.text))) okAny = true;
+          }
+          if (okAny) done.push(it.id);
+        }
+        savePushState(st);
+        if (done.length) await wbJSON(cfg, '/api/qq/notified', 'POST', { ids: done });
+      } catch {
+        /* 静默，下轮再来 */
+      }
+    })();
+  }, 60000);
+  pushTimer.unref?.();
+
   ws.addEventListener('open', () => log('WebSocket 已连接，等待消息'));
   ws.addEventListener('message', async (ev) => {
     lastAlive = Date.now();
@@ -470,15 +566,11 @@ export async function run() {
         .trim();
       log(`收到消息（${e.kind}）：${clean.slice(0, 40) || '(空)'}`);
       const key = `${e.kind}:${e.target}`;
-      // 记下这个对话窗口（供推送/以后订阅消息用），重启不丢
+      // 把工作台攒的主动消息（拟人化/作业）送达所有最近聊过的 QQ 号（两个号都收到）
       try {
-        fs.writeFileSync(path.join(__dirname, 'bridge-state.json'), JSON.stringify({ lastKind: e.kind, lastTarget: e.target, at: Date.now() }));
-      } catch {
-        /* 记不上就算了 */
-      }
-      // 先把工作台攒的主动消息捎带送达（作业做好等），发成功才销号
-      try {
-        await deliverPushQueue(cfg, e, () => (msgSeq += 1));
+        const stAfter = await deliverPushQueue(cfg, e, msgSeq);
+        const mine = (stAfter.targets || []).find((t) => `${t.kind}:${t.target}` === key);
+        if (mine) msgSeq = Math.max(msgSeq, mine.seq || 0); // 回复接着这个 seq 往上走，避免撞号
       } catch {
         /* 投递失败不影响正常聊天 */
       }
@@ -573,6 +665,7 @@ export async function run() {
   ws.addEventListener('close', () => {
     if (hbTimer) clearInterval(hbTimer);
     clearInterval(watchdog);
+    clearInterval(pushTimer);
     log('连接断开了（可能是网络波动或 Token 失效）。稍后自动重连…');
     setTimeout(runWithRetry, 5000);
   });

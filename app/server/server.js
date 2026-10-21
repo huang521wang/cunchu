@@ -1203,6 +1203,8 @@ export function createApp(store) {
         });
         p.lastAnnounceAt = nowMs;
         out.announceSaved = true;
+        // 同步进 QQ 推送队列：电脑看到的消息，绑定的 QQ 也要收到
+        xxtPushQQ(out.announce.text, 'persona');
       }
     }
 
