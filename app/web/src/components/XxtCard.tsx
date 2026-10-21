@@ -49,6 +49,7 @@ export default function XxtCard() {
   const [user, setUser] = useState('');
   const [authCode, setAuthCode] = useState('');
   const [host, setHost] = useState('imap.qq.com');
+  const [customHost, setCustomHost] = useState('');
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState('');
   const [openDraft, setOpenDraft] = useState<string | null>(null);
@@ -254,7 +255,18 @@ export default function XxtCard() {
           <option value="imap.qq.com">QQ 邮箱</option>
           <option value="imap.163.com">163 邮箱</option>
           <option value="imap.126.com">126 邮箱</option>
+          <option value="custom">其他/学校邮箱</option>
         </select>
+        {host === 'custom' && (
+          <input
+            className="input"
+            style={{ maxWidth: 190 }}
+            placeholder="IMAP 服务器（问邮箱客服要）"
+            value={customHost}
+            onChange={(e) => setCustomHost(e.target.value)}
+            data-testid="xxt-customhost"
+          />
+        )}
         <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="绑定学习通的邮箱（如 123@qq.com）" value={user} onChange={(e) => setUser(e.target.value)} data-testid="xxt-user" />
         <input
           className="input"
@@ -267,7 +279,7 @@ export default function XxtCard() {
         />
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-        <button type="button" className="btn btn-blue btn-sm" disabled={busy} data-testid="xxt-save" onClick={() => void save({ user, host, ...(authCode.trim() ? { authCode: authCode.trim() } : {}) })}>
+        <button type="button" className="btn btn-blue btn-sm" disabled={busy} data-testid="xxt-save" onClick={() => void save({ user, host: host === 'custom' ? customHost.trim() : host, ...(authCode.trim() ? { authCode: authCode.trim() } : {}) })}>
           保存配置
         </button>
         <button
@@ -279,7 +291,7 @@ export default function XxtCard() {
         >
           {cfg?.enabled ? '关闭监听' : '开启监听'}
         </button>
-        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} data-testid="xxt-test" onClick={() => void save({ user, host, ...(authCode.trim() ? { authCode: authCode.trim() } : {}) }, true)}>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} data-testid="xxt-test" onClick={() => void save({ user, host: host === 'custom' ? customHost.trim() : host, ...(authCode.trim() ? { authCode: authCode.trim() } : {}) }, true)}>
           📶 测试收信一次
         </button>
       </div>
