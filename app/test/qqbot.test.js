@@ -135,8 +135,12 @@ test('配置校验：缺 AppID 和密钥都报出来；填好就没问题', () =
 
 test('事件解析与回复路径：群/单聊/频道/频道私信', () => {
   const g = parseEvent('GROUP_AT_MESSAGE_CREATE', { group_openid: 'G1', content: '<@!1> 今天', id: 'M1' });
-  assert.deepEqual(g, { kind: 'group', target: 'G1', text: '<@!1> 今天', msgId: 'M1' });
+  assert.deepEqual(g, { kind: 'group', target: 'G1', text: '<@!1> 今天', msgId: 'M1', attachments: [] });
   assert.equal(replyPath(g), '/v2/groups/G1/messages');
+
+  // 图片附件原样带出（QQ 收图通道用）
+  const gi = parseEvent('GROUP_AT_MESSAGE_CREATE', { group_openid: 'G2', content: '', id: 'M9', attachments: [{ url: 'http://x/1.png', content_type: 'image/png' }] });
+  assert.deepEqual(gi.attachments, [{ url: 'http://x/1.png', content_type: 'image/png' }]);
 
   const c = parseEvent('C2C_MESSAGE_CREATE', { author: { user_openid: 'U1' }, content: '今天', id: 'M2' });
   assert.equal(c.kind, 'c2c');

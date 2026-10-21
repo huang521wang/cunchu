@@ -18,6 +18,9 @@ test('学习通桥：自测邮件进通知、配置保存且授权码不回显',
   await expect(page.getByTestId('xxt-toast')).toContainText('认出来', { timeout: 10000 });
   await expect(card).toContainText('第三章课后习题');
   await expect(card).toContainText('高等数学');
+  // 直连学习通入口在位（未连接状态）
+  await expect(page.getByTestId('xxt-connect-btn')).toBeVisible();
+  await expect(card).toContainText('只读');
   // 作业自动进了学习计划
   await expect(page.getByTestId('page-study')).toContainText('第三章课后习题');
 
@@ -33,7 +36,7 @@ test('学习通桥：自测邮件进通知、配置保存且授权码不回显',
 
   // ③ 开启监听开关生效
   await page.getByTestId('xxt-toggle').click();
-  await expect(page.getByTestId('xxt-state')).toHaveText('监听中', { timeout: 8000 });
+  await expect(page.getByTestId('xxt-state')).toHaveText('邮箱监听中', { timeout: 8000 });
 
   // ④ 非法邮件不被学习通认领（自测区在①已展开，保持展开直接填）
   await page.getByTestId('xxt-sim-input').scrollIntoViewIfNeeded();

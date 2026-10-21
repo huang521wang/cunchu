@@ -42,6 +42,16 @@ const STATUS_CHIP: Record<string, { label: string; cls: string }> = {
   failed: { label: '没做成', cls: 'chip-gray' },
 };
 
+interface DirectStatus {
+  status: string;
+  connected: boolean;
+  lastSyncAt: number;
+  syncMsg: string;
+  seen: number;
+  loginBusy: boolean;
+  syncing: boolean;
+}
+
 export default function XxtCard() {
   const [cfg, setCfg] = useState<XxtCfg | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -55,6 +65,7 @@ export default function XxtCard() {
   const [openDraft, setOpenDraft] = useState<string | null>(null);
   const [redoNote, setRedoNote] = useState<Record<string, string>>({});
   const [simMail, setSimMail] = useState('');
+  const [direct, setDirect] = useState<DirectStatus | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -66,6 +77,11 @@ export default function XxtCard() {
       setHost((h) => h || j.config.host || 'imap.qq.com');
     } catch {
       /* 服务没起就静默 */
+    }
+    try {
+      setDirect(await (await pFetch('/api/xxt/status')).json());
+    } catch {
+      /* ignore */
     }
   }, []);
 
@@ -145,6 +161,52 @@ export default function XxtCard() {
     }
   };
 
+  /* ---- 直连学习通（方案 A：只读同步） ---- */
+  const doConnect = async () => {
+    setBusy(true);
+    try {
+      const r = await pFetch('/api/xxt/connect', { method: 'POST' });
+      const j = await r.json();
+      setToast(j.ok ? '🖥 ' + j.message : j.error || '打开登录窗口失败');
+      setTimeout(load, 3000);
+    } catch {
+      setToast('连不上工作台服务');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doDirectSync = async () => {
+    setBusy(true);
+    try {
+      const j = await (await pFetch('/api/xxt/sync', { method: 'POST' })).json();
+      setToast(j.ok ? `✓ 同步完成：${j.courses} 门课，新通知 ${j.newCount ?? 0} 条` : j.error || j.syncMsg || '同步失败');
+      setTimeout(load, 1200);
+    } catch {
+      setToast('同步请求失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doDisconnect = async () => {
+    try {
+      await pFetch('/api/xxt/disconnect', { method: 'POST' });
+      setToast('已退出学习通连接 ✓（已入库的作业记录保留）');
+      await load();
+    } catch {
+      setToast('退出失败');
+    }
+  };
+
+  const DIRECT_LABEL: Record<string, { t: string; cls: string }> = {
+    off: { t: '直连：未连接', cls: 'chip-gray' },
+    ready: { t: '直连：已连接', cls: 'chip-mint' },
+    synced: { t: '直连：已同步', cls: 'chip-mint' },
+    need_login: { t: '直连：登录过期，点重连', cls: 'chip-pink' },
+    error: { t: '直连：异常', cls: 'chip-gray' },
+  };
+
   const simulate = async () => {
     if (!simMail.trim()) return;
     setBusy(true);
@@ -169,12 +231,42 @@ export default function XxtCard() {
   return (
     <div className="card" data-testid="xxt-card">
       <div className="card-head">
-        <span className="card-title">🎓 学习通桥（收通知 · 做作业草稿）</span>
-        {cfg && (
-          <span className={`chip ${cfg.enabled ? 'chip-mint' : 'chip-gray'}`} data-testid="xxt-state">
-            {cfg.enabled ? '监听中' : '未开启'}
+        <span className="card-title">🎓 学习通桥（做作业草稿 · 盯通知）</span>
+        {direct && direct.status !== 'off' ? (
+          <span className={`chip ${DIRECT_LABEL[direct.status]?.cls || 'chip-gray'}`} data-testid="xxt-direct-state">
+            {DIRECT_LABEL[direct.status]?.t || direct.status}
           </span>
+        ) : (
+          cfg && (
+            <span className={`chip ${cfg.enabled ? 'chip-mint' : 'chip-gray'}`} data-testid="xxt-state">
+              {cfg.enabled ? '邮箱监听中' : '未连接'}
+            </span>
+          )
         )}
+      </div>
+
+      {/* ⓪ 直连学习通：登录一次，之后只读自动同步（推荐） */}
+      <div data-testid="xxt-direct-box" style={{ marginBottom: 8 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy || direct?.loginBusy} data-testid="xxt-connect-btn" onClick={() => void doConnect()}>
+            {direct?.loginBusy ? '⏳ 等你在浏览器里登录…' : direct?.connected ? '🔄 重连（刷新登录态）' : '🔗 连接学习通（只读）'}
+          </button>
+          {direct?.connected && (
+            <button type="button" className="btn btn-blue btn-sm" disabled={busy || direct?.syncing} data-testid="xxt-sync-btn" onClick={() => void doDirectSync()}>
+              {direct?.syncing ? '⏳ 同步中…' : '立即同步一次'}
+            </button>
+          )}
+          {direct?.connected && (
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy} data-testid="xxt-drop-btn" onClick={() => void doDisconnect()}>
+              退出连接
+            </button>
+          )}
+        </div>
+        <div className="row-sub" style={{ marginTop: 4 }}>
+          登录后每 30 分钟自动"看"一遍你的课程/作业/考试/签到通知（只读：不提交、不代签、不刷课）。密码只在你自己弹出的浏览器里输，工作台不留存。
+          {direct?.syncMsg ? ` · ${direct.syncMsg}` : ''}
+          {direct?.lastSyncAt ? ` · 上次同步 ${new Date(direct.lastSyncAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
+        </div>
       </div>
 
       <div className="row-sub" style={{ lineHeight: 1.9, marginBottom: 8 }}>

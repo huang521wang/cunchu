@@ -10,11 +10,13 @@ import { Store, COLLECTIONS, THEMES, normalizeModelEntry } from './store.js';
 import {
   buildDraftPrompt,
   looksLikeXxt,
+  noticeFromPlainText,
   noticeToLine,
   parseXxtNotice,
   redact,
 } from './xuexitong.js';
 import { pollMailbox, makeImapFetcher } from './mailwatch.js';
+import { syncXxt } from './xxtsync.js';
 import {
   buildPersonaSystem,
   PERSONA_OUTLINE,
@@ -1312,10 +1314,15 @@ export function createApp(store) {
   // 一条解析过的通知进系统：去重 → 通知流水 → 作业入计划+排草稿 / 其余走提醒
   async function xxtHandleNotice(n) {
     const s = store.db.settings;
+    // 永久去重（直连同步的稳定 ID）+ 24h 文本去重（邮箱/口令通道）
+    if (n.extId) {
+      if ((s.xxt.seenIds || []).includes(n.extId)) return false;
+      s.xxt.seenIds = [...(s.xxt.seenIds || []), n.extId].slice(-400);
+    }
     const dup = (s.xxtNotices || []).some(
       (x) => x.title === n.title && x.due === n.due && x.kind === n.kind && Date.now() - x.at < 24 * 3600000,
     );
-    if (dup) return;
+    if (dup) return false;
     s.xxtNotices = [...(s.xxtNotices || []), {
       id: crypto.randomUUID(), kind: n.kind, course: n.course, title: n.title, due: n.due, at: Date.now(),
     }].slice(-60);
@@ -1352,7 +1359,7 @@ export function createApp(store) {
       );
       store.save();
       xxtMakeDraft(h, '').catch((e) => xxtLog('草稿生成异常：' + (e && e.message)));
-      return;
+      return true;
     }
     if (n.kind === 'checkin') {
       xxtPushQQ(`⏰ 学习通签到通知（《${n.course || '课'}》）！快回 App 点一下，错过麻烦`, 'checkin');
@@ -1362,6 +1369,7 @@ export function createApp(store) {
       xxtPushQQ(`🔔 学习通通知：${noticeToLine(n)}`, 'notice');
     }
     store.save();
+    return true;
   }
 
   const xxtFetchMail = makeImapFetcher(xxtLog);
@@ -1390,6 +1398,168 @@ export function createApp(store) {
     } finally {
       xxtPollBusy = false;
     }
+  }
+
+  /* ================= 学习通直连（方案 A：登录态只读同步） =================
+     原则：只读（不提交/不签到/不刷课）、低频+抖动、登录态失效即熔断、Cookie 只存本机。 */
+
+  let xxtLoginBusy = false;
+  let xxtSyncBusy = false;
+
+  // 开一个真浏览器让用户自己登录（密码由用户亲手输入，工作台只提取登录后的 Cookie）
+  async function xxtOpenLogin() {
+    if (xxtLoginBusy) return { ok: false, error: '上一个登录窗口还开着，请先去完成登录' };
+    xxtLoginBusy = true;
+    (async () => {
+      let browser = null;
+      try {
+        const { chromium } = await import('playwright');
+        browser = await chromium.launch({ headless: false });
+        const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 } });
+        const page = await ctx.newPage();
+        await page.goto('https://i.chaoxing.com/', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+        const deadline = Date.now() + 5 * 60 * 1000;
+        let cookieStr = '';
+        while (Date.now() < deadline) {
+          await page.waitForTimeout(2000).catch(() => {});
+          try {
+            const all = await ctx.cookies();
+            const cs = all.filter((c) => /(^|\.)chaoxing\.com$/i.test(c.domain));
+            const url = page.url();
+            if (cs.some((c) => c.name === 'UID' && c.value) && !/passport/i.test(url)) {
+              cookieStr = cs.map((c) => `${c.name}=${c.value}`).join('; ');
+              break;
+            }
+          } catch {
+            /* 用户提前关了窗口会抛错，按未登录处理 */
+          }
+        }
+        const x = store.db.settings.xxt;
+        if (cookieStr) {
+          x.cookie = cookieStr;
+          x.status = 'ready';
+          x.syncMsg = '已连接（只读）';
+          store.save();
+          xxtLog('登录态已取得，开始首轮只读同步');
+          xxtSyncOnce().catch(() => {});
+        } else {
+          x.syncMsg = x.cookie ? '这次没等到新登录，现有连接保持不变' : '5 分钟内没完成登录，连接未建立';
+          store.save();
+        }
+      } catch (e) {
+        const x = store.db.settings.xxt;
+        x.status = 'error';
+        x.syncMsg = '登录窗口打开失败：' + String((e && e.message) || e).slice(0, 100);
+        store.save();
+      } finally {
+        if (browser) {
+          try {
+            await browser.close();
+          } catch {
+            /* 已关 */
+          }
+        }
+        xxtLoginBusy = false;
+      }
+    })();
+    return {
+      ok: true,
+      message: '浏览器窗口已弹出：请在里面登录学习通（扫码或输账号密码——工作台不存密码，只取登录后的 Cookie），登录成功会自动关闭并接入',
+    };
+  }
+
+  async function xxtSyncOnce() {
+    if (xxtSyncBusy) return { ok: true, skipped: 'busy' };
+    const x = store.db.settings.xxt;
+    if (!x.cookie) return { ok: false, error: '还没连接学习通' };
+    xxtSyncBusy = true;
+    try {
+      const r = await syncXxt({
+        cookie: x.cookie,
+        onItem: async (item) => {
+          try {
+            return await xxtHandleNotice(item);
+          } catch {
+            return false;
+          }
+        },
+      });
+      x.lastSyncAt = Date.now();
+      if (r.status === 'need_login') {
+        x.status = 'need_login'; // 熔断：不再撞接口，等用户重连
+        x.syncMsg = r.error || '登录态失效，请重新连接';
+        xxtPushQQ('🔌 学习通登录态过期了，在工作台点一下「连接学习通」重新扫码就好', 'xxt');
+      } else if (r.ok) {
+        x.status = 'synced';
+        x.syncMsg = `同步完成：${r.courses} 门课，新通知 ${r.newCount} 条`;
+      } else {
+        x.status = 'error';
+        x.syncMsg = String(r.error || '同步失败').slice(0, 200);
+      }
+      store.save();
+      return { ok: r.ok, status: x.status, newCount: r.newCount, courses: r.courses };
+    } catch (e) {
+      const x2 = store.db.settings.xxt;
+      x2.status = 'error';
+      x2.syncMsg = '同步异常：' + String((e && e.message) || e).slice(0, 160);
+      store.save();
+      return { ok: false, error: x2.syncMsg };
+    } finally {
+      xxtSyncBusy = false;
+    }
+  }
+
+  app.get('/api/xxt/status', (req, res) => {
+    const x = store.db.settings.xxt;
+    res.json({
+      status: x.cookie ? x.status : 'off',
+      connected: !!x.cookie,
+      lastSyncAt: x.lastSyncAt || 0,
+      syncMsg: x.syncMsg || '',
+      seen: (x.seenIds || []).length,
+      loginBusy: xxtLoginBusy,
+      syncing: xxtSyncBusy,
+    });
+  });
+
+  app.post('/api/xxt/connect', async (req, res) => {
+    const r = await xxtOpenLogin();
+    res.status(r.ok ? 200 : 409).json(r);
+  });
+
+  app.post('/api/xxt/sync', async (req, res) => {
+    const x = store.db.settings.xxt;
+    if (!x.cookie) return res.status(409).json({ error: '还没连接学习通' });
+    if (['error', 'synced', 'ready'].includes(x.status) || x.cookie) {
+      const r = await xxtSyncOnce();
+      res.json(r);
+      return;
+    }
+    res.status(409).json({ error: x.syncMsg || '当前状态不能同步' });
+  });
+
+  // 一键退出：删 Cookie（已入库的计划/草稿保留）
+  app.post('/api/xxt/disconnect', (req, res) => {
+    const x = store.db.settings.xxt;
+    x.cookie = '';
+    x.status = 'off';
+    x.syncMsg = '已退出学习通连接';
+    store.save();
+    res.json({ ok: true });
+  });
+
+  // 自轮询：每 30 分钟只读同步一轮；连上 45 秒后先跑首轮。测试环境不自动跑。
+  if (process.env.NO_AUTOSTART !== '1') {
+    const xxtSyncTimer = setInterval(() => {
+      const x = store.db.settings.xxt;
+      if (x.cookie && ['ready', 'synced', 'error'].includes(x.status)) xxtSyncOnce().catch(() => {});
+    }, 30 * 60 * 1000);
+    if (xxtSyncTimer.unref) xxtSyncTimer.unref();
+    const xxtFirstSync = setTimeout(() => {
+      const x = store.db.settings.xxt;
+      if (x.cookie) xxtSyncOnce().catch(() => {});
+    }, 45000);
+    if (xxtFirstSync.unref) xxtFirstSync.unref();
   }
 
   app.get('/api/mailwatch', (req, res) => {
@@ -1452,6 +1622,47 @@ export function createApp(store) {
     }
     const after = (store.db.settings.xxtNotices || []).length;
     res.json({ ok: true, added: after - before, filtered: after === before, notices: (store.db.settings.xxtNotices || []).slice(-3).reverse() });
+  });
+
+  // 截图桥：把"学习通页面读出来的文字"（QQ 截图/屏幕 OCR/自测粘贴）整理成通知，走同一条作业流水线
+  app.post('/api/xxt/ingest-text', async (req, res) => {
+    const b = req.body;
+    if (!isObject(b) || typeof b.text !== 'string' || b.text.trim().length < 6) {
+      return res.status(400).json({ error: '文字太少，认不出这是学习通的什么信息（多截点内容再发）' });
+    }
+    const n = noticeFromPlainText(b.text);
+    const before = (store.db.settings.xxtNotices || []).length;
+    await xxtHandleNotice(n);
+    const after = (store.db.settings.xxtNotices || []).length;
+    res.json({
+      ok: true,
+      added: after - before,
+      kind: n.kind,
+      course: n.course,
+      title: n.title,
+      due: n.due,
+    });
+  });
+
+  // 识图取字（OCR 模式）：把图里所有文字原样抄出来——给学习通截图桥用
+  app.post('/api/vision/ocr', async (req, res) => {
+    const b = req.body;
+    if (!isObject(b) || typeof b.image !== 'string' || !b.image) {
+      return res.status(400).json({ error: '缺少图片内容' });
+    }
+    try {
+      const r = await visionChat(
+        [
+          { type: 'image_url', image_url: { url: `data:${b.mime || 'image/png'};base64,${b.image}` } },
+          { type: 'text', text: '请把图片里出现的所有文字逐行原样抄写出来（中文保留中文、数字保留数字），不要翻译、不要解释、不要描述画面；如果没有任何文字，只输出「空」。' },
+        ],
+        700,
+      );
+      const text = String(r.text || '').trim();
+      res.json({ text: text === '空' ? '' : text, engine: r.engine });
+    } catch (e) {
+      res.status(502).json({ error: '识别失败：' + (e && e.message ? e.message : e) });
+    }
   });
 
   app.post('/api/xxt/confirm', (req, res) => {

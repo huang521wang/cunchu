@@ -76,6 +76,14 @@ export function defaultSettings() {
       lastError: '',
       lastPollAt: 0,
     },
+    // 学习通直连（方案 A）：登录态只读同步。cookie 只存本机；need_login=登录失效待重连
+    xxt: {
+      cookie: '',
+      status: 'off', // off | ready | synced | need_login | error
+      lastSyncAt: 0,
+      syncMsg: '',
+      seenIds: [],
+    },
     // 学习通通知流水（作业/考试/签到/成绩），最近 60 条
     xxtNotices: [],
     // 作业草稿队列：new → drafted（QQ 已通知）→ confirmed；可 redo
@@ -320,6 +328,17 @@ function normalizeSettings(raw) {
         lastUid: Number.isFinite(mw.lastUid) && mw.lastUid >= 0 ? Math.floor(mw.lastUid) : 0,
         lastError: typeof mw.lastError === 'string' ? mw.lastError.slice(0, 200) : '',
         lastPollAt: Number.isFinite(mw.lastPollAt) ? mw.lastPollAt : 0,
+      };
+    }
+    // ---- 学习通直连（只读同步）----
+    if (raw.xxt && typeof raw.xxt === 'object') {
+      const x = raw.xxt;
+      s.xxt = {
+        cookie: typeof x.cookie === 'string' ? x.cookie.slice(0, 8000) : '',
+        status: ['off', 'ready', 'synced', 'need_login', 'error'].includes(x.status) ? x.status : 'off',
+        lastSyncAt: Number.isFinite(x.lastSyncAt) ? x.lastSyncAt : 0,
+        syncMsg: typeof x.syncMsg === 'string' ? x.syncMsg.slice(0, 200) : '',
+        seenIds: Array.isArray(x.seenIds) ? x.seenIds.filter((v) => typeof v === 'string').slice(-400) : [],
       };
     }
     if (Array.isArray(raw.xxtNotices)) {

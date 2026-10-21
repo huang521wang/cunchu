@@ -181,19 +181,52 @@ export async function authValue(cfg) {
 
 /** 从网关事件里取出（会话类型、会话 id、消息文本、消息 id） */
 export function parseEvent(type, d) {
+  const atts = Array.isArray(d.attachments) ? d.attachments : [];
   if (type === 'GROUP_AT_MESSAGE_CREATE') {
-    return { kind: 'group', target: d.group_openid, text: d.content, msgId: d.id };
+    return { kind: 'group', target: d.group_openid, text: d.content, msgId: d.id, attachments: atts };
   }
   if (type === 'C2C_MESSAGE_CREATE') {
-    return { kind: 'c2c', target: d.author?.user_openid, text: d.content, msgId: d.id };
+    return { kind: 'c2c', target: d.author?.user_openid, text: d.content, msgId: d.id, attachments: atts };
   }
   if (type === 'AT_MESSAGE_CREATE') {
-    return { kind: 'channel', target: d.channel_id, text: d.content, msgId: d.id };
+    return { kind: 'channel', target: d.channel_id, text: d.content, msgId: d.id, attachments: atts };
   }
   if (type === 'DIRECT_MESSAGE_CREATE') {
-    return { kind: 'dms', target: d.guild_id, text: d.content, msgId: d.id };
+    return { kind: 'dms', target: d.guild_id, text: d.content, msgId: d.id, attachments: atts };
   }
   return null;
+}
+
+/** QQ 收到图片：下载 → 工作台 OCR → 学习通作业流水线；返回给用户的回话（无图返回 null） */
+export async function handleImageAttachment(cfg, e, auth) {
+  const img = (e.attachments || []).find(
+    (a) => String(a.content_type || '').startsWith('image/') || /\.(jpg|jpeg|png|gif|webp)/i.test(String(a.url || '')),
+  );
+  if (!img || !img.url) return null;
+  try {
+    const dl = await fetch(img.url, { headers: { Authorization: auth }, signal: AbortSignal.timeout(30000) });
+    if (!dl.ok) return '图片下载失败了（QQ 侧接口限制），再发一次试试；或把截图发给电脑上的工作台';
+    const buf = Buffer.from(await dl.arrayBuffer());
+    if (buf.length > 8 * 1024 * 1024) return '这张图太大了（>8MB），截个作业列表页就好';
+    const ocr = await wbJSON(cfg, '/api/vision/ocr', 'POST', {
+      image: buf.toString('base64'),
+      mime: img.content_type || 'image/png',
+    });
+    const text = String((ocr && ocr.text) || '');
+    if (text.trim().length < 6) return '图里没看到文字信息～下次截「作业/考试列表」那一页，我就能认出题目和截止时间了';
+    const ing = await wbJSON(cfg, '/api/xxt/ingest-text', 'POST', { text });
+    if (ing.added) {
+      const label = { homework: '作业', exam: '考试', checkin: '签到', grade: '成绩', other: '通知' }[ing.kind] || '通知';
+      if (ing.kind === 'homework') {
+        return `收到！认出【${label}】：「${ing.title}」${ing.due ? '，截止 ' + ing.due : ''}。已写进学习计划，草稿做好我在 QQ 喊你（随时回「作业」看进度）`;
+      }
+      return `认出【${label}】：「${ing.title}」${ing.due ? '，相关时间 ' + ing.due : ''}，记下啦 ✓`;
+    }
+    return '这条刚记过了（24 小时内同样的内容不重复记）✓';
+  } catch (err) {
+    console.error('[机器人] 图片处理失败：', (err && err.message) || err);
+    return '这张图处理出了点小问题，再发一次试试，或发给电脑上的工作台';
+  }
 }
 
 export function replyPath(e, msgSeq) {

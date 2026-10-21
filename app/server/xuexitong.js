@@ -94,6 +94,36 @@ export function buildDraftPrompt(persona, notice) {
   ].join('\n');
 }
 
+/** 从截图文字（OCR 结果）里猜作业标题/内容：取含关键词的一行 */
+export function pickTitleLine(text) {
+  const lines = String(text || '')
+    .split(/\n+/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const hit = lines.find((l) => /作业|考试|测验|签到|截止|提交/.test(l)) || lines[0] || '';
+  return hit.slice(0, 60);
+}
+
+/**
+ * 把一段"截图读出来的文字"整理成通知（视觉模型/OCR 的输出格式五花八门）。
+ * 规则先行（不依赖模型），标题取最有信息量的一行。
+ */
+export function noticeFromPlainText(text) {
+  const t = String(text || '');
+  const s = t.replace(/\s+/g, ' ');
+  let kind = 'other';
+  if (/作业/.test(s)) kind = 'homework';
+  else if (/签到/.test(s)) kind = 'checkin';
+  else if (/考试|测验/.test(s)) kind = 'exam';
+  else if (/成绩/.test(s)) kind = 'grade';
+  const course = parseCourse('', t) || parseCourse(pickTitleLine(t), '');
+  let due = parseDueDate((s.match(/(截止|之前|前)[^。;]{0,30}/) || [''])[0]) || parseDueDate(s);
+  if (kind !== 'homework' && kind !== 'exam') due = due || '';
+  const title = pickTitleLine(t) || '学习通截图通知';
+  const requirement = t.replace(/\s+/g, ' ').trim().slice(0, 800);
+  return { kind, course, title: title.slice(0, 60), due, requirement, from: 'screenshot' };
+}
+
 /** 日志脱敏：授权码等敏感值不入库不进日志 */
 export function redact(s, secrets = []) {
   let out = String(s == null ? '' : s);
