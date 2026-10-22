@@ -572,12 +572,12 @@ export default function Assistant() {
         await create('chatMessages', { role: 'user', content: text });
         setChatInput('');
         const want = (chM[1] || '').trim().toLowerCase();
-        const map: Record<string, 'auto' | 'zhipu' | 'pollinations' | 'ollama' | ''> = { '': '', auto: 'auto', 自动: 'auto', 智谱: 'zhipu', zhipu: 'zhipu', 免费: 'pollinations', 免密钥: 'pollinations', pollinations: 'pollinations', 本地: 'ollama', ollama: 'ollama' };
+        const map: Record<string, 'auto' | 'zhipu' | 'pollinations' | ''> = { '': '', auto: 'auto', 自动: 'auto', 智谱: 'zhipu', zhipu: 'zhipu', 免费: 'pollinations', 免密钥: 'pollinations', pollinations: 'pollinations' };
         try {
           if (want) {
             const p = map[want];
             if (!p) {
-              await create('chatMessages', { role: 'assistant', content: '没听清这个通道名～可选：`画图通道：auto`（自动，推荐）/ `智谱`（你接入的那个，画质好）/ `免费`（零密钥兜底）/ `本地`（Ollama，还没装）' });
+              await create('chatMessages', { role: 'assistant', content: '没听清这个通道名～可选：`画图通道：auto`（自动，推荐）/ `智谱`（你接入的那个，画质好）/ `免费`（零密钥兜底）——或者直接在输入框旁点 🎨/⭐/🆓 图标切换' });
               return;
             }
             await updateSettings({ imagineProvider: p });
@@ -837,6 +837,25 @@ export default function Assistant() {
   };
 
   const stopChat = () => abortRef.current?.abort();
+
+  // 画图引擎可视化切换（点图标即换；本地档按阿珑要求不设，也永不接）
+  const [savingEngine, setSavingEngine] = useState('');
+  const pickEngine = async (p: 'auto' | 'zhipu' | 'pollinations') => {
+    setSavingEngine(p);
+    try {
+      await updateSettings({ imagineProvider: p });
+      setToast({
+        msg:
+          p === 'auto'
+            ? '🎨 画图引擎＝自动：优先你接的智谱「生成图片」，失灵自动换免费，永不落空'
+            : p === 'zhipu'
+              ? '⭐ 已锁定智谱「生成图片」（画质好、无第三方水印）'
+              : '🆓 已锁定免费云端（带 AI 生成小水印，不耗智谱额度）',
+      });
+    } finally {
+      setSavingEngine('');
+    }
+  };
 
   // 挑图即上传+预识别：她"看图中"和用户打字并行，发送时服务端多半已缓存描述，秒回
   const preUploaded = useRef(new Map<File, { file: string; mime: string; name: string }>());
@@ -1773,6 +1792,25 @@ export default function Assistant() {
                     onChange={handleVideoPick}
                   />
                 </label>
+                <span className="engine-switch" data-testid="draw-engine-switch" title="画图引擎：点一下就换">
+                  {([
+                    ['auto', '🎨自动', '自动：优先智谱「生成图片」，失灵换免费兜底（推荐）'],
+                    ['zhipu', '⭐智谱', '固定用你接入的「生成图片」模型：画质好、无第三方水印'],
+                    ['pollinations', '🆓免费', '固定零密钥云端：不耗智谱额度，图带 AI 生成水印'],
+                  ] as const).map(([val, label, tip]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={`btn btn-sm engine-pill${(settings.imagineProvider || 'auto') === val ? ' on' : ''}`}
+                      data-testid={`draw-engine-${val}`}
+                      title={tip}
+                      disabled={savingEngine === val}
+                      onClick={() => void pickEngine(val)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </span>
                 <input
                   className="input"
                   placeholder={status?.online ? '说点什么…（回车发送）' : warming ? '⏳ 模型正在启动，稍等一下…' : '先启动本地模型…'}

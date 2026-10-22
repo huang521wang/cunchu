@@ -3301,3 +3301,30 @@ input[data-testid='chat-input']::placeholder { color: #a0717f; opacity: 1; }
   color: #f4ecf0;
 }
 [data-theme='dark'] input[data-testid='chat-input']::placeholder { color: #b795a8; }
+
+/* ---------- 画图引擎可视化切换（输入框旁三颗药丸） ---------- */
+.engine-switch {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.engine-pill {
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 12px;
+  opacity: 0.72;
+  border: 1px solid var(--line);
+  background: var(--glass-bg-strong), #fff;
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  transition: all 0.15s ease;
+}
+.engine-pill:hover { opacity: 1; transform: translateY(-1px); }
+.engine-pill.on {
+  background: var(--pink-deep);
+  color: #fff;
+  opacity: 1;
+  font-weight: 700;
+  border-color: transparent;
+  box-shadow: var(--shadow-sm);
+}
