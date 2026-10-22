@@ -41,6 +41,21 @@ const now = () => new Date().toISOString();
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isCollection = (name) => COLLECTIONS.includes(name);
 
+/* ---- 全局异常兜底（防呆）：单机进程没有守护，Node v24 起未捕获的 Promise 拒绝/异常直接崩整个工作台，
+   而 vbs 是隐藏窗口启动的——console 全看不见，崩了也没人知道。这类漏网异常一律记进 data/server-crash.log 后保进程活着。 ---- */
+function crashLog(kind, err) {
+  const detail = err instanceof Error ? (err.stack || err.message) : String(err);
+  const line = `[${now()}] ${kind}: ${detail}\n`;
+  try {
+    fs.appendFileSync(path.join(DEFAULT_DATA_DIR, 'server-crash.log'), line);
+  } catch {
+    /* 日志盘问题不拦保命 */
+  }
+  console.error(line.trim());
+}
+process.on('unhandledRejection', (reason) => crashLog('unhandledRejection', reason));
+process.on('uncaughtException', (err) => crashLog('uncaughtException', err));
+
 const MEMORY_BRANCHES = { about: '关于我', work: '工作', life: '生活', preference: '偏好', idea: '灵感' };
 
 /* ---- 局域网访问口令：本机访问免口令；同一 WiFi 下的设备需要口令 ---- */
@@ -3976,6 +3991,14 @@ export function createApp(store) {
   }
 
   syncMemoryFiles(); // 启动时与 D 盘记忆文件夹对账（外部增删改都认）
+
+  // Express 错误收口（必须放最后）：路由里同步抛出的异常到这里记日志、回 500——
+  // async 路由的 reject Express 4 不接，由上面的进程级 unhandledRejection 兜底，两下一夹服务不会崩
+  app.use((err, req, res, next) => {
+    crashLog(`路由异常 ${req.method} ${req.path}`, err);
+    if (res.headersSent) return next(err);
+    res.status(500).json({ error: '服务器内部错误，详情见 data/server-crash.log' });
+  });
 
   return app;
 }
