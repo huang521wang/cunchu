@@ -49,7 +49,7 @@ test('验收 A/L: 全程只访问本机地址（无外部请求）；深色模�
   expect(errors, `页面报错：${errors.join(' | ')}`).toEqual([]);
 });
 
-test('验收 L: 少女风配色契约（粉 #ff9ec4 / 薄荷 #7edcc6 / 浅蓝 #9dd3f5 / 米白 / 粉白）', async ({ page }) => {
+test('验收 L: 少女风配色契约（v3 温润系：藕粉 / 雾薄荷 / 雾蓝 / 暖米白 / 粉白）', async ({ page }) => {
   await page.goto('/');
   const vals = await page.evaluate(() => {
     const cs = getComputedStyle(document.documentElement);
@@ -62,11 +62,11 @@ test('验收 L: 少女风配色契约（粉 #ff9ec4 / 薄荷 #7edcc6 / 浅蓝 #9
       pinkWhite: get('--pink-white'),
     };
   });
-  expect(vals.pink).toBe('#ff9ec4');
-  expect(vals.mint).toBe('#7edcc6');
-  expect(vals.blue).toBe('#9dd3f5');
-  expect(vals.cream).toBe('#fffbf2');
-  expect(vals.pinkWhite).toBe('#fff6fa');
+  expect(vals.pink).toBe('#f5b6cc');
+  expect(vals.mint).toBe('#a8dccf');
+  expect(vals.blue).toBe('#b7d5ec');
+  expect(vals.cream).toBe('#fdf8f1');
+  expect(vals.pinkWhite).toBe('#fdf6f9');
 });
 
 test('验收 L: 空数据时每个页面都有引导语', async ({ page }) => {

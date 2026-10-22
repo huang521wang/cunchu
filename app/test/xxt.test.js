@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { looksLikeXxt, parseXxtNotice, parseDueDate, parseCourse, buildDraftPrompt, redact, noticeToLine } from '../server/xuexitong.js';
 import { pollMailbox } from '../server/mailwatch.js';
-import { startServer } from '../server/server.js';
+import { startServer, buildXxtContext, pruneXxtHomeworks } from '../server/server.js';
 
 const J = { 'Content-Type': 'application/json' };
 
@@ -243,4 +243,47 @@ test('simulate：无发件人但有学习通签名也认（真实通知常带落
   } finally {
     await t.close();
   }
+});
+
+test('学习通通道：没连接就不注入（一个字符都不给模型）', () => {
+  assert.equal(buildXxtContext({ xxt: {} }), '');
+  assert.equal(buildXxtContext({ xxt: { cookie: 'x', status: 'off' } }), '');
+  assert.equal(buildXxtContext({}), '');
+});
+
+test('学习通通道：连接后带状态、待办近况和已交计数', () => {
+  const ctx = buildXxtContext({
+    xxt: { cookie: 'x', status: 'synced', lastSyncAt: Date.now() },
+    xxtHomeworks: [
+      { course: '人工智能通识课', title: 'AI文案作业', due: '2026-10-28', status: 'drafted' },
+      { course: '摄影测量基础', title: '水准测量', status: 'submit_failed' },
+      { course: '无人机驾驶', title: '航线设计', status: 'submitted' },
+      { course: '森林调查', title: '地形图', status: 'new' },
+    ],
+    xxtNotices: [{ kind: 'exam', title: '期中测验', at: Date.now() }],
+  });
+  assert.match(ctx, /学习通近况/);
+  assert.match(ctx, /AI文案作业/);
+  assert.match(ctx, /草稿已备好/);
+  assert.match(ctx, /上次提交没成/);
+  assert.match(ctx, /期中测验/);
+  assert.match(ctx, /已交进学习通：1 份/);
+  assert.ok(!ctx.includes('- 《无人机驾驶》航线设计｜'), '已交的不再列进待办');
+});
+
+test('学习通通道：登录过期要如实告诉模型（免得它拿旧数据装在线）', () => {
+  const ctx = buildXxtContext({ xxt: { cookie: 'x', status: 'need_login' }, xxtHomeworks: [] });
+  assert.match(ctx, /登录态过期/);
+});
+
+test('作业列表修剪：没交的一条不丢；交完/失败满 30 天才清（旧版一刀切 20 条丢单）', () => {
+  const old = Date.now() - 40 * 24 * 3600000;
+  const kept = pruneXxtHomeworks([
+    { id: '1', status: 'drafted', createdAt: old, updatedAt: old },
+    { id: '2', status: 'submitted', createdAt: old, updatedAt: old },
+    { id: '3', status: 'submitted', createdAt: Date.now(), updatedAt: Date.now() },
+    { id: '4', status: 'confirmed', createdAt: old, updatedAt: old },
+    { id: '5', status: 'failed', createdAt: old, updatedAt: old },
+  ]).map((x) => x.id);
+  assert.deepEqual(kept, ['1', '3', '4'], '未了结（含已确认待交）永远保留，老死条目才清');
 });

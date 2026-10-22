@@ -121,9 +121,12 @@ export function parseTaskList(html, kind) {
 
 /**
  * 一轮同步：课程列表 → 逐课程拉作业/考试列表 → 新条目交给 onItem。
- * 返回 { ok, status: 'synced'|'need_login'|'error', newCount, courses, error }
+ * budgetMs：整轮时间预算（默认 8 分钟）——到点带着已完成的进度返回 partial，
+ * 不让一轮同步无限拖（旧版课多+网络慢时能跑半小时，和下一轮/任务操作撞车）。
+ * 返回 { ok, status: 'synced'|'partial'|'need_login'|'error', newCount, courses, fails, error }
  */
-export async function syncXxt({ cookie, fetchImpl = fetch, loadPage, onItem, maxCourses = 20, base = 'https://i.chaoxing.com' }) {
+export async function syncXxt({ cookie, fetchImpl = fetch, loadPage, onItem, maxCourses = 20, base = 'https://i.chaoxing.com', budgetMs = 8 * 60 * 1000, sleepImpl = sleep, deadlineAt = 0 }) {
+  const deadline = Number(deadlineAt) > 0 ? Number(deadlineAt) : Date.now() + Math.max(30000, Number(budgetMs) || 8 * 60 * 1000);
   const call = async (url) =>
     fetchImpl(url, {
       headers: { Cookie: cookie || '', 'User-Agent': UA, Referer: base + '/' },
@@ -142,11 +145,19 @@ export async function syncXxt({ cookie, fetchImpl = fetch, loadPage, onItem, max
       return { html: await r.text().catch(() => ''), finalUrl: url, status: 200 };
     });
 
-  let home;
-  try {
-    home = await getPage(`${base}/base?t=${Date.now()}`);
-  } catch (e) {
-    return { ok: false, status: 'error', newCount: 0, courses: 0, error: '网络不通：' + ((e && e.message) || e) };
+  // 首页：瞬时网络抖动先重试一次再判整轮失败（WiFi 闪断不该让这 30 分钟白等）
+  let home = null;
+  let homeErr = null;
+  for (let attempt = 0; attempt < 2 && !home; attempt++) {
+    try {
+      home = await getPage(`${base}/base?t=${Date.now()}`);
+    } catch (e) {
+      homeErr = e;
+      if (!attempt) await sleepImpl(5000);
+    }
+  }
+  if (!home) {
+    return { ok: false, status: 'error', newCount: 0, courses: 0, error: '网络不通（重试 1 次仍失败）：' + ((homeErr && homeErr.message) || homeErr) };
   }
   if (/passport|login/i.test(String(home.finalUrl || ''))) {
     return { ok: false, status: 'need_login', newCount: 0, courses: 0, error: '登录态失效，需要重新扫码/登录' };
@@ -163,9 +174,13 @@ export async function syncXxt({ cookie, fetchImpl = fetch, loadPage, onItem, max
 
   const courses = parseCourseList(home.html).slice(0, maxCourses);
   let newCount = 0;
+  let partial = false;
+  let doneCourses = 0;
   const fails = []; // 静默吞错是事故之源：哪门课哪个环节坏了，要能说出口
   for (const c of courses) {
-    await sleep(jitter()); // 低频 + 抖动：不轰炸接口
+    if (Date.now() > deadline) { partial = true; break; } // 时间到：带着已有进度收工，剩下的下轮
+    doneCourses += 1;
+    await sleepImpl(jitter()); // 低频 + 抖动：不轰炸接口
     // 第一步：进课程空间，现签的 enc 任务链接只在这里能拿到
     let menu = { work: null, exam: null };
     const spaceUrl = `https://mooc1-2.chaoxing.com/visit/stucoursemiddle?courseid=${c.courseid}&clazzid=${c.clazzid}&vc=1${c.cpi ? `&cpi=${c.cpi}` : ''}`;
@@ -208,5 +223,5 @@ export async function syncXxt({ cookie, fetchImpl = fetch, loadPage, onItem, max
       }
     }
   }
-  return { ok: true, status: 'synced', newCount, courses: courses.length, fails, error: '' };
+  return { ok: true, status: partial ? 'partial' : 'synced', newCount, courses: courses.length, doneCourses, fails, error: '' };
 }

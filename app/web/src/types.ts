@@ -294,6 +294,8 @@ export interface ModelEntry {
   id: string;
   name: string;
   type: 'local' | 'cloud';
+  /** 'image' = 画图专用模型：不进聊天候选、不能被设为当前聊天模型 */
+  kind?: 'image' | '';
   baseUrl: string;
   model: string;
   /** 云端模型才用；只存本机 */

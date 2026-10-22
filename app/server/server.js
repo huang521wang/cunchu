@@ -159,7 +159,7 @@ export async function resolveBestModel(store, lastUserText, preferReasoning = nu
     const manual = resolveActiveModel(s);
     // 手动模式：激活模型连不上时，依次试其它本地模型（不会卡在"没启动"）
     const others = (Array.isArray(s.models) ? s.models : [])
-      .filter((m) => m.id !== manual.id && (m.type === 'local' || !m.type))
+      .filter((m) => m.id !== manual.id && (m.type === 'local' || !m.type) && m.kind !== 'image')
       .map((m) => ({
         id: m.id,
         name: m.name || m.model,
@@ -172,7 +172,7 @@ export async function resolveBestModel(store, lastUserText, preferReasoning = nu
   }
   const codeTask = preferReasoning === null && isCodeTask(lastUserText);
   const wantReasoning = preferReasoning !== null ? preferReasoning : !codeTask && isReasoningTask(lastUserText);
-  const all = Array.isArray(s.models) ? s.models : [];
+  const all = (Array.isArray(s.models) ? s.models : []).filter((m) => m.kind !== 'image'); // 画图专用模型不参与聊天调度
   // 多选模型池：只在用户勾选的模型里调度（空 = 全部可用）
   const poolIds = Array.isArray(s.selectedModels) && s.selectedModels.length ? s.selectedModels : null;
   const list = poolIds ? all.filter((m) => poolIds.includes(m.id)) : all;
@@ -772,6 +772,38 @@ function buildMemorySystem(memories) {
   return `你是阿珑的私人助手。以下是你记得的关于 TA 的事：${parts.join(' ')}。回答时自然地用上这些记忆，不要逐条罗列出来。`;
 }
 
+/** 学习通通道：把同步到的课业近况拼成一段系统提示，注入聊天——AI 从此"看得见"学习通。
+ *  没连接就返回空串（不注入，省 token 也避免模型瞎编作业）。纯函数，可测。 */
+export function buildXxtContext(settings) {
+  const x = settings && settings.xxt;
+  if (!x || !x.cookie || x.status === 'off') return '';
+  const nowMs = Date.now();
+  const hw = settings.xxtHomeworks || [];
+  const pending = hw.filter((h) => h && h.status !== 'submitted').slice(-8).reverse();
+  const submitted = hw.filter((h) => h && h.status === 'submitted').length;
+  const lines = ['【学习通近况（工作台自动同步，学生本人视角只读拉取）】'];
+  const lastSync = x.lastSyncAt ? new Date(x.lastSyncAt).toLocaleString('zh-CN', { hour12: false }) : '从未';
+  lines.push(`连接：${x.status === 'need_login' ? '登录态过期（等他重新连接）' : '在线'}；上次同步：${lastSync}`);
+  for (const h of pending) {
+    const st = { new: '新到还没做草稿', drafted: '草稿已备好（他去核对后确认提交）', confirmed: '已确认待提交', submit_failed: '上次提交没成（草稿还在）', read_failed: '读题失败', failed: '草稿生成失败' }[h.status] || h.status;
+    lines.push(`- 《${h.course || '课'}》${h.title}${h.due ? '｜截止 ' + h.due : ''}｜${st}`);
+  }
+  if (submitted) lines.push(`已交进学习通：${submitted} 份`);
+  const notices = (settings.xxtNotices || []).filter((n) => n && ['exam', 'checkin'].includes(n.kind) && nowMs - (n.at || 0) < 7 * 24 * 3600000).slice(-4);
+  for (const n of notices) lines.push(`- ${n.kind === 'exam' ? '考试' : '签到'}：${n.title}`);
+  if (lines.length <= 2) lines.push('（近 7 天没有待办作业/考试）');
+  lines.push('回答时可以把这些当成已知近况自然带一句，别逐条背诵；他没问就别主动刷屏提。');
+  return lines.join('\n').slice(0, 1500);
+}
+
+/** 作业列表修剪：交过/失败的旧条目超 30 天可清，未了的永远保留（旧版一刀切 20 条会把没交的作业挤丢） */
+export function pruneXxtHomeworks(list) {
+  const fresh = (list || []).filter(
+    (h) => h && (!(h.status === 'submitted' || h.status === 'failed') || Date.now() - (h.updatedAt || h.createdAt || 0) <= 30 * 24 * 3600000),
+  );
+  return fresh.length > 60 ? fresh.slice(-60) : fresh;
+}
+
 export function createApp(store) {
   const app = express();
   app.use(express.json({ limit: '50mb' }));
@@ -935,6 +967,9 @@ export function createApp(store) {
       if (!list.some((m) => m.id === body.activeModelId)) {
         return res.status(400).json({ error: '这个模型不在列表里' });
       }
+      if (list.some((m) => m.id === body.activeModelId && m.kind === 'image')) {
+        return res.status(400).json({ error: '「生成图片」是画图专用模型，不能设为聊天当前模型——画图引擎在助手页的模型菜单里切换' });
+      }
       next.activeModelId = body.activeModelId;
     }
     if ('modelApi' in body) {
@@ -1024,6 +1059,9 @@ export function createApp(store) {
       const sys = buildMemorySystem(store.db.data.memories || []);
       if (sys) outMessages.unshift({ role: 'system', content: sys });
     }
+    // 学习通通道：把作业/考试近况带进 QQ 聊天（没连接则不注入）
+    const xxtSysQQ = buildXxtContext(store.db.settings);
+    if (xxtSysQQ) outMessages.unshift({ role: 'system', content: xxtSysQQ });
     // 她（柳月虹）的人设：最先注入，覆盖"我是谁/怎么说话"
     outMessages.unshift({ role: 'system', content: buildPersonaSystem(store.db.settings.persona) });
     // 让"推理型"模型别写长篇大论：QQ 里要的是能读的短回答
@@ -1443,7 +1481,7 @@ export function createApp(store) {
     // 永久去重（直连同步的稳定 ID）+ 24h 文本去重（邮箱/口令通道）
     if (n.extId) {
       if ((s.xxt.seenIds || []).includes(n.extId)) return false;
-      s.xxt.seenIds = [...(s.xxt.seenIds || []), n.extId].slice(-400);
+      s.xxt.seenIds = [...(s.xxt.seenIds || []), n.extId].slice(-2000);
     }
     const dup = (s.xxtNotices || []).some(
       (x) => x.title === n.title && x.due === n.due && x.kind === n.kind && Date.now() - x.at < 24 * 3600000,
@@ -1454,8 +1492,9 @@ export function createApp(store) {
     }].slice(-60);
 
     if (n.kind === 'homework') {
+      const siId = crypto.randomUUID();
       store.db.data.studyItems.push({
-        id: crypto.randomUUID(),
+        id: siId,
         seq: store.nextSeq(),
         createdAt: now(),
         updatedAt: now(),
@@ -1468,6 +1507,7 @@ export function createApp(store) {
       });
       const h = {
         id: crypto.randomUUID(),
+        studyItemId: siId, // 联动锚点：提交成功后把学习计划里这份翻成已完成
         status: 'new',
         extId: String(n.extId || ''), // 直连同步的稳定锚点：没有它，读题/提交找不到作业
         course: n.course,
@@ -1479,7 +1519,7 @@ export function createApp(store) {
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
-      s.xxtHomeworks = [...(s.xxtHomeworks || []).slice(-19), h];
+      s.xxtHomeworks = pruneXxtHomeworks([...(s.xxtHomeworks || []), h]);
       xxtPushQQ(
         `📕《${n.course || '课程'}》${n.title}${n.due ? '｜截止 ' + n.due : ''}，我直接做了`,
         'notice',
@@ -1653,10 +1693,17 @@ export function createApp(store) {
     xxtSyncBusy = true;
     try {
       let loader = null;
-      try {
-        loader = await xxtMakeLoader();
-      } catch {
-        xxtLog('无头浏览器不可用，退回普通请求（可能读不到 JS 渲染的课程）');
+      for (let attempt = 0; attempt < 2 && !loader; attempt++) {
+        try {
+          loader = await xxtMakeLoader();
+        } catch (e) {
+          if (attempt === 0) {
+            xxtLog(`无头浏览器拉起失败（${String((e && e.message) || e).slice(0, 80)}），10 秒后重试一次`);
+            await new Promise((r) => setTimeout(r, 10000));
+          } else {
+            xxtLog('无头浏览器仍不可用，退回普通请求（可能读不到 JS 渲染的课程）');
+          }
+        }
       }
       let r;
       try {
@@ -1688,7 +1735,7 @@ export function createApp(store) {
         xxtPushQQ('🔌 学习通登录态过期了，在工作台点一下「连接学习通」重新扫码就好', 'xxt');
       } else if (r.ok) {
         x.status = 'synced';
-        x.syncMsg = `同步完成：${r.courses} 门课，新通知 ${r.newCount} 条${(r.fails || []).length ? `（${r.fails.length} 门课没抓到：${r.fails.slice(0, 3).join('、')}${r.fails.length > 3 ? '…' : ''}）` : ''}`;
+        x.syncMsg = `${r.status === 'partial' ? `时间到只跑了 ${r.doneCourses}/${r.courses} 门课（下轮接着）` : `同步完成：${r.courses} 门课`}，新通知 ${r.newCount} 条${(r.fails || []).length ? `（${r.fails.length} 门课没抓到：${r.fails.slice(0, 3).join('、')}${r.fails.length > 3 ? '…' : ''}）` : ''}`;
         if ((r.fails || []).length) xxtLog(`本轮 ${r.fails.length} 门课抓取失败：${r.fails.join('；')}`);
       } else {
         x.status = 'error';
@@ -1746,13 +1793,28 @@ export function createApp(store) {
     res.json({ ok: true });
   });
 
-  // 自轮询：每 30 分钟只读同步一轮；连上 45 秒后先跑首轮。测试环境不自动跑。
+  // 自轮询：正常 30 分钟 ± 3 分钟随机（不掐同一个点去轰炸接口）；上一轮出错自动拉长到 60 分钟退避；
+  // need_login 状态不在轮询名单里=天然熔断，等用户重新连接。连上 45 秒后先跑首轮。测试环境不自动跑。
   if (process.env.NO_AUTOSTART !== '1') {
-    const xxtSyncTimer = setInterval(() => {
-      const x = store.db.settings.xxt;
-      if (x.cookie && ['ready', 'synced', 'error'].includes(x.status)) xxtSyncOnce().catch(() => {});
-    }, 30 * 60 * 1000);
-    if (xxtSyncTimer.unref) xxtSyncTimer.unref();
+    const xxtLoop = () => {
+      let delay = 30 * 60 * 1000;
+      try {
+        const cur = store.db.settings.xxt || {};
+        delay = (cur.status === 'error' ? 60 : 30) * 60000 + Math.floor(Math.random() * 6 * 60000) - 180000;
+      } catch {
+        /* 测试裸调 createApp（不带 store）：用默认间隔，绝不拦启动 */
+      }
+      setTimeout(() => {
+        try {
+          const x = store.db.settings.xxt || {};
+          if (x.cookie && ['ready', 'synced', 'error'].includes(x.status)) xxtSyncOnce().catch(() => {});
+        } catch {
+          /* store 不可用（测试环境）：这轮跳过 */
+        }
+        xxtLoop();
+      }, delay).unref?.();
+    };
+    xxtLoop();
     const xxtFirstSync = setTimeout(() => {
       const x = store.db.settings.xxt;
       if (x.cookie) xxtSyncOnce().catch(() => {});
@@ -1989,7 +2051,20 @@ export function createApp(store) {
         h.status = 'submitted';
         h.submittedAt = Date.now();
         h.proof = saveProof(h, r.proof);
+        // 联动学习计划：提交成功就把 studyItems 里这份翻成已完成（旧版漏翻，工作台一直显示"还没做"）
+        const si = h.studyItemId && store.db.data.studyItems.find((s2) => s2.id === h.studyItemId);
+        if (si && !si.done) {
+          si.done = true;
+          si.doneAt = now();
+          si.updatedAt = now();
+        }
         xxtPushQQ(`✅ 「${h.title}」已提交进学习通（截图留证）`, 'homework');
+      } else if (r.unverified) {
+        // 点了提交但没拿到成功回执：不冒充交过，也不报失败——状态留在 drafted 可重来，让用户先去 APP 核对
+        h.status = 'drafted';
+        h.submitHint = r.error;
+        h.proof = saveProof(h, r.proof);
+        xxtPushQQ(`⚠️ 「${h.title}」提交回执没拿到：${r.error}`, 'homework');
       } else if (r.needManual) {
         h.status = 'drafted';
         h.submitHint = r.error;
@@ -2756,6 +2831,7 @@ export function createApp(store) {
         id: m.id,
         name: m.name,
         type: m.type,
+        kind: m.kind || '',
         baseUrl: m.baseUrl,
         model: m.model,
         note: m.note || '',
@@ -2795,6 +2871,9 @@ export function createApp(store) {
       const sys = buildMemorySystem(store.db.data.memories || []);
       if (sys) outMessages.unshift({ role: 'system', content: sys });
     }
+    // 学习通通道：让工作台聊天里的 AI 看得见课程/作业/考试近况（没连接则不注入）
+    const xxtSysWeb = buildXxtContext(store.db.settings);
+    if (xxtSysWeb) outMessages.unshift({ role: 'system', content: xxtSysWeb });
     // 她（柳月虹）的人设：最先注入
     outMessages.unshift({ role: 'system', content: buildPersonaSystem(store.db.settings.persona) });
     noteChatActivity(store);

@@ -56,23 +56,47 @@ test('对话里发「画图密钥：xxx」：存 Key 且不回显，回复确认
   }
 });
 
-test('画图引擎图标切换：三颗药丸可见，点⭐智谱即锁档并持久', async ({ page, request }) => {
+test('画图引擎：输入框旁不再有药丸按钮，改用对话命令切换并持久', async ({ page, request }) => {
   await resetData(request);
   const stub = await stubModel();
   try {
     await openChat(page, request, stub.url);
-    const sw = page.getByTestId('draw-engine-switch');
-    await expect(sw).toBeVisible();
-    await expect(page.getByTestId('draw-engine-auto')).toBeVisible();
-    await expect(page.getByTestId('draw-engine-zhipu')).toBeVisible();
-    await expect(page.getByTestId('draw-engine-pollinations')).toBeVisible();
-    await expect(page.getByTestId('draw-engine-ollama')).toHaveCount(0); // 阿珑拍板：没有本地档
-    await page.getByTestId('draw-engine-zhipu').click();
-    await expect(page.getByTestId('draw-engine-zhipu')).toHaveClass(/on/);
+    await expect(page.getByTestId('draw-engine-switch')).toHaveCount(0); // 阿珑拍板：药丸按钮撤掉
+    await expect(page.getByTestId('draw-engine-auto')).toHaveCount(0);
+    await expect(page.getByTestId('draw-engine-zhipu')).toHaveCount(0);
+    await expect(page.getByTestId('draw-engine-pollinations')).toHaveCount(0);
+    await page.getByTestId('chat-input').fill('画图通道：智谱');
+    await page.getByTestId('chat-input').press('Enter');
+    await expect(page.getByTestId('chat-answer').last()).toContainText('通道设置好了', { timeout: 8000 });
     const s = await (await request.get('/api/settings')).json();
     expect(s.imagineProvider).toBe('zhipu');
     await page.reload();
-    await expect(page.getByTestId('draw-engine-zhipu')).toHaveClass(/on/, { timeout: 8000 }); // 刷新后仍是智谱
+    const s2 = await (await request.get('/api/settings')).json();
+    expect(s2.imagineProvider).toBe('zhipu'); // 刷新后仍是智谱
+  } finally {
+    stub.close();
+  }
+});
+
+test('模型菜单底部「画图引擎」段：三档可见，点⭐智谱锁档并持久', async ({ page, request }) => {
+  await resetData(request);
+  const stub = await stubModel();
+  try {
+    await openChat(page, request, stub.url);
+    // 顶栏「AI 助手」旁的模型芯片 ▾ = 一键切换处，画图引擎段就在它菜单底部
+    await page.getByTestId('model-online').click();
+    await expect(page.getByTestId('model-menu')).toBeVisible();
+    await expect(page.getByTestId('draw-engine-section')).toBeVisible();
+    await expect(page.getByTestId('draw-engine-auto')).toBeVisible();
+    await expect(page.getByTestId('draw-engine-zhipu')).toBeVisible();
+    await expect(page.getByTestId('draw-engine-pollinations')).toBeVisible();
+    await page.getByTestId('draw-engine-zhipu').click();
+    const s = await (await request.get('/api/settings')).json();
+    expect(s.imagineProvider).toBe('zhipu');
+    // 重开菜单：使用中 ✓ 落在智谱行（持久+高亮）
+    await page.reload();
+    await page.getByTestId('model-online').click();
+    await expect(page.getByTestId('draw-engine-zhipu')).toContainText('使用中', { timeout: 8000 });
   } finally {
     stub.close();
   }

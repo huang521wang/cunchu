@@ -4,30 +4,30 @@
    ============================================================ */
 
 :root {
-  --pink: #ff9ec4;
-  --pink-deep: #ef6ba4;
-  --pink-soft: #ffe6f1;
-  --pink-mist: #fff1f8;
-  --mint: #7edcc6;
-  --mint-deep: #2fae92;
-  --mint-soft: #ddf6ef;
-  --blue: #9dd3f5;
-  --blue-deep: #4d9ed6;
-  --blue-soft: #e6f3fd;
-  --cream: #fffbf2;
-  --pink-white: #fff6fa;
+  --pink: #f5b6cc;
+  --pink-deep: #d283a4;
+  --pink-soft: #fae7ef;
+  --pink-mist: #fcf2f6;
+  --mint: #a8dccf;
+  --mint-deep: #5da998;
+  --mint-soft: #e4f4ef;
+  --blue: #b7d5ec;
+  --blue-deep: #7fa8d4;
+  --blue-soft: #edf3fa;
+  --cream: #fdf8f1;
+  --pink-white: #fdf6f9;
   --card: #ffffff;
   --text: #6a575f;
-  --text-2: #a897a0;
-  --line: #f8ecf3;
-  --shadow: 0 10px 28px rgba(255, 158, 196, 0.13);
-  --shadow-sm: 0 5px 18px rgba(255, 158, 196, 0.11);
+  --text-2: #9c8a94;
+  --line: #f2e6ec;
+  --shadow: 0 10px 28px rgba(214, 164, 190, 0.12);
+  --shadow-sm: 0 5px 18px rgba(214, 164, 190, 0.1);
   --radius: 22px;
   --radius-sm: 16px;
   --radius-xs: 11px;
-  --grad: linear-gradient(120deg, #ffa8ca, #9fe2d1);
-  --grad-2: linear-gradient(120deg, #ffa8ca, #a8d9f7);
-  --grad-soft: linear-gradient(120deg, #ffb9d7, #a9e4d6, #b9def8);
+  --grad: linear-gradient(120deg, #f7bdd2, #c9e6de);
+  --grad-2: linear-gradient(120deg, #f7bdd2, #c6ddef);
+  --grad-soft: linear-gradient(120deg, #f9cfe0, #cfe9e0, #cde3f2);
   --bg-deco: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='190' height='190' viewBox='0 0 190 190'%3E%3Cg fill='%23ffb4d4' fill-opacity='0.2'%3E%3Cpath d='M30 22c-1.9-2.4-5-2.4-6.6 0-1.6 2.4.2 5.2 6.6 10.2 6.4-5 8.2-7.8 6.6-10.2-1.6-2.4-4.7-2.4-6.6 0z'/%3E%3Cpath d='M132 30l1.9 5.8 5.8 1.9-5.8 1.9-1.9 5.8-1.9-5.8-5.8-1.9 5.8-1.9z'/%3E%3Ccircle cx='92' cy='64' r='2.4'/%3E%3Cpath d='M160 108c-1.3-1.7-3.6-1.7-4.8 0-1.1 1.7.2 3.8 4.8 7.4 4.6-3.6 5.9-5.7 4.8-7.4-1.2-1.7-3.5-1.7-4.8 0z'/%3E%3Cpath d='M40 128l1.6 5.1 5.1 1.6-5.1 1.6-1.6 5.1-1.6-5.1-5.1-1.6 5.1-1.6z'/%3E%3Ccircle cx='118' cy='166' r='2'/%3E%3Ccircle cx='176' cy='70' r='1.7'/%3E%3Ccircle cx='66' cy='178' r='1.7'/%3E%3C/g%3E%3C/svg%3E");
   --danger: #e6768e;
 }
@@ -1829,7 +1829,7 @@ textarea.input::placeholder {
 
 /* 进度条：缓缓流动的渐变 */
 .progress-fill {
-  background: linear-gradient(90deg, #ff9ec4, #ffc9e0, #7edcc6, #ff9ec4);
+  background: linear-gradient(90deg, #f3b3ca, #f9d7e4, #bcded5, #f3b3ca);
   background-size: 220% 100%;
   animation: flow 3.2s linear infinite;
 }
@@ -2513,10 +2513,10 @@ textarea.input::placeholder {
   --glass-bg-strong: linear-gradient(135deg, rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.64));
   --glass-rim: linear-gradient(135deg, rgba(255, 158, 196, 0.8), rgba(255, 255, 255, 0.35) 42%, rgba(166, 206, 247, 0.6));
   --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.75), inset 0 -1px 0 rgba(255, 255, 255, 0.2);
-  --glass-shadow: 0 24px 60px -28px rgba(255, 142, 190, 0.4);
+  --glass-shadow: 0 24px 60px -28px rgba(206, 160, 190, 0.3);
   --glass-blur: blur(22px) saturate(175%);
-  --crystal: linear-gradient(145deg, #ffc3dd, #ff9ec4 38%, #ef93c0 68%, #e08ab8);
-  --grad-text: linear-gradient(120deg, #e87aa9, #b18bd9 55%, #7fa8d8);
+  --crystal: linear-gradient(145deg, #f7c9dc, #f0aecd 38%, #e59cc0 68%, #d994b6);
+  --grad-text: linear-gradient(120deg, #cf7fa1, #a98fc0 55%, #87a6c9);
 }
 
 [data-theme='dark'] {
@@ -2644,8 +2644,8 @@ body::before {
 .btn-danger {
   color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.4);
-  background: linear-gradient(145deg, #ffb3c1, #e6768e);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 22px -14px rgba(230, 118, 142, 0.6);
+  background: linear-gradient(145deg, #f4b8c2, #d97e92);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 22px -14px rgba(217, 126, 146, 0.55);
 }
 
 [data-theme='dark'] .btn {
@@ -3231,19 +3231,19 @@ body::before {
   --text-2: #4c3c47;
   --text-strong: #120e13; /* 2 · 模型区近黑 */
   /* --card 从纯白改半透：日期条、工具箱抽屉等直接引用它的地方不再是实心白块 */
-  --card: rgba(252, 243, 250, 0.6);
-  --line: rgba(220, 190, 215, 0.5);
-  /* 4 · 白粉 → 暗紫 大渐变（fixed：毛玻璃背后稳定不闪）——浅色只留顶部一线，紫调尽快压上来 */
-  --page-grad: linear-gradient(170deg, #fbe9f3 0%, #eac6e0 15%, #c69ad2 34%, #8a5fa8 54%, #4d2f6d 76%, #2a1743 100%);
-  /* 3 · 玻璃本体亮度压低：透明度加大，让背后的紫粉渐变透上来，不再是"贴纸白卡" */
-  --glass-bg: linear-gradient(135deg, rgba(252, 242, 250, 0.42), rgba(240, 224, 240, 0.22));
-  --glass-bg-strong: linear-gradient(135deg, rgba(252, 242, 250, 0.58), rgba(240, 224, 240, 0.38));
-  /* 6 · 对撞色渐变描边：暗紫↔粉硬对比，边线看得清 */
-  --glass-rim: linear-gradient(135deg, rgba(94, 58, 133, 0.98), rgba(255, 176, 209, 0.85) 34%, rgba(44, 24, 78, 0.9) 66%, rgba(240, 196, 228, 0.7));
-  --glass-blur: blur(26px) saturate(1.72);
+  --card: rgba(253, 247, 251, 0.66);
+  --line: rgba(206, 178, 200, 0.42);
+  /* 4 · 白粉 → 藕紫 大渐变（fixed：毛玻璃背后稳定不闪）——v3：紫端收亮收灰，不再压到近黑，整体温润不刺眼 */
+  --page-grad: linear-gradient(170deg, #fdf6f8 0%, #f6e8f1 30%, #e8d5e6 52%, #d2bcd6 70%, #b7a0c2 84%, #9b83ac 100%);
+  /* 3 · 玻璃本体：奶白压一档，背景透上来但别脏 */
+  --glass-bg: linear-gradient(135deg, rgba(253, 246, 250, 0.58), rgba(244, 232, 242, 0.34));
+  --glass-bg-strong: linear-gradient(135deg, rgba(254, 248, 251, 0.72), rgba(246, 236, 244, 0.48));
+  /* 6 · 对撞色渐变描边：紫↔粉保留，但降透明度换藕色系——看得清边线，不再扎眼 */
+  --glass-rim: linear-gradient(135deg, rgba(155, 116, 160, 0.55), rgba(255, 196, 220, 0.5) 34%, rgba(120, 95, 145, 0.45) 66%, rgba(240, 196, 228, 0.35));
+  --glass-blur: blur(26px) saturate(1.35);
 }
 body {
-  background-color: #ead4e4;
+  background-color: #f3e6ef;
   background-image: var(--bg-deco), var(--page-grad);
   background-attachment: fixed;
 }
@@ -3278,13 +3278,14 @@ body {
   --glass-rim: linear-gradient(135deg, rgba(255, 158, 196, 0.5), rgba(255, 255, 255, 0.12) 45%, rgba(150, 190, 240, 0.42));
 }
 [data-theme='dark'] .list-row .row-sub, [data-theme='dark'] .row-sub { color: var(--text-2); }
+[data-theme='dark'] .progress { background: rgba(255, 255, 255, 0.1); } /* 暗色空轨道：干净玻璃，不发暗红 */
 
 /* ---------- 聊天输入框：实底淡粉（不渐变不透明，聚焦也不化进背景）+ 猫抓痕 ---------- */
 input.input[data-testid='chat-input'],
 input.input[data-testid='chat-input']:focus,
 input[data-testid='chat-input'],
 input[data-testid='chat-input']:focus {
-  background-color: #ffdfee !important;
+  background-color: #fbe9f2 !important;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='122' height='44' viewBox='0 0 122 44'%3E%3Cpath d='M22 38 Q30 24 28 7' stroke='%23d86ea6' stroke-width='3' fill='none' stroke-linecap='round' opacity='0.5'/%3E%3Cpath d='M36 40 Q44 26 42 9' stroke='%23c25a96' stroke-width='2.5' fill='none' stroke-linecap='round' opacity='0.38'/%3E%3Cpath d='M50 38 Q58 24 56 7' stroke='%23b04f8a' stroke-width='2' fill='none' stroke-linecap='round' opacity='0.28'/%3E%3Cellipse cx='90' cy='30' rx='9.5' ry='7' fill='%23d86ea6' opacity='0.34'/%3E%3Ccircle cx='78' cy='17' r='3.4' fill='%23d86ea6' opacity='0.34'/%3E%3Ccircle cx='89' cy='12' r='3.4' fill='%23d86ea6' opacity='0.34'/%3E%3Ccircle cx='100' cy='17' r='3.4' fill='%23d86ea6' opacity='0.34'/%3E%3C/svg%3E") !important;
   background-repeat: no-repeat !important;
   background-position: right 16px center !important;
@@ -3302,29 +3303,19 @@ input[data-testid='chat-input']::placeholder { color: #a0717f; opacity: 1; }
 }
 [data-theme='dark'] input[data-testid='chat-input']::placeholder { color: #b795a8; }
 
-/* ---------- 画图引擎可视化切换（输入框旁三颗药丸） ---------- */
-.engine-switch {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
+
+/* ---------- 模型菜单里的「画图引擎」分段 ---------- */
+.model-engine-title {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
 }
-.engine-pill {
-  border-radius: 999px;
-  padding: 5px 11px;
-  font-size: 12px;
-  opacity: 0.72;
-  border: 1px solid var(--line);
-  background: var(--glass-bg-strong), #fff;
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  transition: all 0.15s ease;
+.model-engine-item {
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
 }
-.engine-pill:hover { opacity: 1; transform: translateY(-1px); }
-.engine-pill.on {
-  background: var(--pink-deep);
-  color: #fff;
-  opacity: 1;
-  font-weight: 700;
-  border-color: transparent;
-  box-shadow: var(--shadow-sm);
+.model-engine-item.active {
+  background: var(--pink-soft);
+  border-radius: var(--radius-xs);
 }

@@ -125,8 +125,67 @@ export async function readTask({ open }) {
 }
 
 /**
- * 提交文本答案：找答案输入区（textarea / contenteditable / UEditor iframe）→ 填 → 点"提交/保存"。
- * 返回 { ok, proof }；任何一步失败都带截图。
+ * 提交结果判定（纯函数，可测）：必须看到明确回执才算成功。
+ * 旧判据「页面没出现『未提交』就 = 成功」太宽，造成"点了提交、显示已交、学习通里其实没做"的假成功（实测事故）。
+ */
+export function judgeSubmitResult(afterText, pageClosed = false) {
+  const t = String(afterText || '');
+  if (/答案?不能为空|内容为空|请填写答案/.test(t)) return 'empty';
+  if (/提交成功|操作成功|保存成功|已提交/.test(t)) return 'success';
+  if (pageClosed) return 'success'; // 超星提交成功后常直接关掉详情窗回列表
+  if (/提交失败|系统繁忙|网络繁忙|登录超时|登录失效|登录状态失效|会话已?过期/.test(t)) return 'failed';
+  return 'unknown';
+}
+
+/**
+ * 找「真正可见的」答案输入区。UEditor 类富文本页面上，隐藏的源码 textarea 在 DOM 里排最前，
+ * 先抓 textarea 会把草稿写进看不见的盒子里、可见编辑器仍是空的（上晚事故）。
+ * 优先级：可见的 contenteditable（富文本正文）→ 可见的 textarea（纯文本输入框）。
+ */
+export async function findAnswerEditor(page) {
+  for (const f of page.frames()) {
+    try {
+      const ce = f.locator('[contenteditable="true"], [contenteditable=""]').first();
+      if ((await ce.count()) && (await ce.isVisible())) return { kind: 'ce', loc: ce };
+    } catch {
+      /* frame 已脱离 */
+    }
+  }
+  for (const f of page.frames()) {
+    try {
+      const ta = f.locator('textarea').first();
+      if ((await ta.count()) && (await ta.isVisible())) return { kind: 'textarea', loc: ta };
+    } catch {
+      /* frame 已脱离 */
+    }
+  }
+  return null;
+}
+
+/** 点完「提交」后，超星常弹「确认提交吗？」小窗——不点掉它这次提交根本不会发生。轮询几秒等它出现 */
+export async function clickConfirmModal(page) {
+  for (let i = 0; i < 7; i++) {
+    await page.waitForTimeout(i ? 600 : 1300);
+    for (const f of page.frames()) {
+      for (const sel of ['.layui-layer-btn0', '.d_box a.red', 'a:has-text("确 定")', 'a:has-text("确定")', 'button:has-text("确定")']) {
+        try {
+          const btn = f.locator(sel).first();
+          if ((await btn.count()) && (await btn.isVisible())) {
+            await btn.click({ timeout: 4000 }).catch(() => {});
+            return true;
+          }
+        } catch {
+          /* 弹窗可能瞬间消失 */
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * 提交文本答案：定位可见输入区 → 填 → 写回校验 → 点提交 → 点确认弹窗 → 按回执严格判定。
+ * 返回 { ok } / { ok:false, needManual } / { ok:false, unverified }；任何一步失败都带截图。
  */
 export async function submitTask({ open, text }) {
   const shot = async (page) => { try { return (await page.screenshot({ type: 'png' })).toString('base64'); } catch { return ''; } };
@@ -134,14 +193,7 @@ export async function submitTask({ open, text }) {
     const { page, cleanup } = open;
     await page.waitForTimeout(2000);
 
-    // 定位答案输入区（按常见三种结构轮询）
-    let editor = null;
-    for (const f of page.frames()) {
-      const ta = f.locator('textarea').first();
-      if (await ta.count().catch(() => 0)) { editor = { kind: 'textarea', loc: ta }; break; }
-      const ce = f.locator('[contenteditable="true"]').first();
-      if (await ce.count().catch(() => 0)) { editor = { kind: 'ce', loc: ce }; break; }
-    }
+    const editor = await findAnswerEditor(page);
     if (!editor) {
       const proof = await shot(page);
       await cleanup();
@@ -158,36 +210,61 @@ export async function submitTask({ open, text }) {
         return true;
       }
       el.focus();
-      const ok = document.execCommand('insertText', false, t);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      return ok;
+      return document.execCommand('insertText', false, t);
     }, String(text)).catch(() => false);
     if (!filled) {
       const proof = await shot(page);
       await cleanup();
       return { ok: false, error: '答案写不进输入框（编辑器结构不认识），请手动粘贴提交', needManual: true, proof };
     }
-    await page.waitForTimeout(600);
+    await page.waitForTimeout(400);
+    // 写回校验：读回输入区里的字数。上晚就是"填"进了隐藏盒子、可见编辑器空着交白卷
+    const landed = await editor.loc
+      .evaluate((el) => String((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' ? el.value : el.innerText) || '').trim().length)
+      .catch(() => 0);
+    const want = Math.min(String(text).trim().length, 40);
+    if (landed < Math.max(10, Math.floor(want * 0.6))) {
+      const proof = await shot(page);
+      await cleanup();
+      return { ok: false, error: '草稿没写进可见的答案框（读回来几乎是空的），请手动粘贴提交', needManual: true, proof };
+    }
 
-    // 点提交按钮（"提交"或"确认提交"；找不到就交人工，绝不盲点）
+    // 点提交按钮（角色按钮 → 常见类名 → 整格文字"提 交"的链接；找不到就交人工，绝不盲点）
     let clicked = false;
     for (const f of page.frames()) {
-      const btn = f.getByRole('button', { name: /提\s*交|确\s*认\s*提\s*交/ }).first();
-      if (await btn.count().catch(() => 0)) { await btn.click({ timeout: 8000 }).catch(() => {}); clicked = true; break; }
-      const a = f.locator('a.btn, .submit, [class*=submit]').filter({ hasText: /提交/ }).first();
-      if (await a.count().catch(() => 0)) { await a.click({ timeout: 8000 }).catch(() => {}); clicked = true; break; }
+      try {
+        const btn = f.getByRole('button', { name: /提\s*交|确\s*认\s*提\s*交/ }).first();
+        if (await btn.count()) { await btn.click({ timeout: 8000 }).catch(() => {}); clicked = true; break; }
+        const a = f.locator('a.btn, .submit, [class*=submit]').filter({ hasText: /提交/ }).first();
+        if (await a.count()) { await a.click({ timeout: 8000 }).catch(() => {}); clicked = true; break; }
+        const ax = f.locator('a').filter({ hasText: /^\s*提\s*交\s*$/ }).first();
+        if (await ax.count()) { await ax.click({ timeout: 8000 }).catch(() => {}); clicked = true; break; }
+      } catch {
+        /* frame 脱离就换下一个 */
+      }
     }
     if (!clicked) {
       const proof = await shot(page);
       await cleanup();
       return { ok: false, error: '答案填好了，但没找到"提交"按钮——别担心草稿还在，去详情页点一下提交就行', needManual: true, proof };
     }
-    await page.waitForTimeout(3000);
-    const after = await grab(page);
-    const proof = await shot(page);
+    await clickConfirmModal(page); // 超星的"确认提交吗"弹窗——不点等于没交
+    await page.waitForTimeout(1500);
+
+    let closed = false;
+    try {
+      closed = page.isClosed ? page.isClosed() : false;
+    } catch {
+      closed = true;
+    }
+    const after = closed ? '' : await grab(page);
+    const proof = closed ? '' : await shot(page);
     await cleanup();
-    const done = /提交成功|已提交|操作成功|保存成功/.test(after) || !/未提交|去提交/.test(after);
-    return { ok: done, proof, error: done ? '' : '点了提交但页面没回"成功"，去 APP 里核对一下状态（截图已留证）' };
+    const verdict = judgeSubmitResult(after, closed);
+    if (verdict === 'success') return { ok: true, proof };
+    if (verdict === 'empty') return { ok: false, needManual: true, proof, error: '学习通提示答案是空的——草稿没真正填进去，去详情页手动粘贴提交（截图已留证）' };
+    if (verdict === 'failed') return { ok: false, proof, error: '提交被学习通拒绝，页面有失败提示（截图已留证，草稿还在可重试）' };
+    return { ok: false, unverified: true, proof, error: '点了提交但没看到成功回执——先别重复提交，去 APP 里核对这份交了没有（截图已留证）' };
   } catch (e) {
     try { await open.cleanup(); } catch { /* 忽略 */ }
     return { ok: false, error: String((e && e.message) || e).slice(0, 140) };

@@ -201,16 +201,58 @@ test('同步引擎：首页出现登录墙文案也判 need_login', async () => 
   assert.equal(r.status, 'need_login');
 });
 
-test('同步引擎：网络异常只 error 不抛', async () => {
+test('同步引擎：网络异常只 error 不抛（重试一次仍不通才认输）', async () => {
+  let calls = 0;
   const r = await syncXxt({
     cookie: 'x',
+    sleepImpl: async () => {},
     fetchImpl: async () => {
+      calls += 1;
       throw new Error('网络挂了');
     },
     onItem: async () => true,
   });
   assert.equal(r.ok, false);
   assert.equal(r.status, 'error');
+  assert.equal(calls, 2, '首页瞬时抖动会重试一次');
+});
+
+test('同步引擎：首页第一次抖、第二次通 → 整轮照常跑完', async () => {
+  let calls = 0;
+  const okServer = fakeServer([
+    [/i\.chaoxing\.com\/base/, { status: 200, body: '<a href="x?courseid=1&clazzid=2" title="高数"></a>' }],
+    [/stucoursemiddle/, { status: 200, body: '<div>只有课件没有作业菜单</div>' }],
+  ]);
+  const r = await syncXxt({
+    cookie: 'x',
+    sleepImpl: async () => {},
+    fetchImpl: async (...a) => {
+      calls += 1;
+      if (calls === 1) throw new Error('socket hang up');
+      return okServer(...a);
+    },
+    onItem: async () => true,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.status, 'synced');
+  assert.equal(r.fails.length, 1, '课程本身的小问题照常记入 fails');
+});
+
+test('同步引擎：到时间预算带进度返回 partial（不是错误，下轮接着跑）', async () => {
+  const r = await syncXxt({
+    cookie: 'x',
+    deadlineAt: Date.now() + 50, // 注入绝对截止时间：第一门课跑完就"时间到"
+    sleepImpl: async () => { await new Promise((res) => setTimeout(res, 60)); },
+    fetchImpl: fakeServer([
+      [/i\.chaoxing\.com\/base/, { status: 200, body: '<a href="x?courseid=1&clazzid=1" title="甲"></a><a href="x?courseid=2&clazzid=2" title="乙"></a><a href="x?courseid=3&clazzid=3" title="丙"></a>' }],
+      [/stucoursemiddle/, { status: 200, body: '<div>只有课件没有作业菜单</div>' }],
+    ]),
+    onItem: async () => true,
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.status, 'partial');
+  assert.equal(r.courses, 3, '总课数照报');
+  assert.ok(r.doneCourses >= 1 && r.doneCourses < 3, '只跑了一部分就收工');
 });
 
 test('同步引擎：注入浏览器 loadPage（JS 渲染页面）走通两跳', async () => {

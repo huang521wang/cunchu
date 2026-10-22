@@ -571,7 +571,11 @@ export default function SettingsPage() {
                       {m.note ? ` · ${m.note}` : ''}
                     </span>
                   </span>
-                  {active ? (
+                  {m.kind === 'image' ? (
+                    <span className="chip chip-pink" data-testid={`model-image-only-${m.id}`} title="画图专用：不参与聊天切换，引擎在助手页模型菜单的「画图引擎」段">
+                      🎨 画图专用
+                    </span>
+                  ) : active ? (
                     <span className="chip chip-mint" data-testid={`model-active-${m.id}`}>
                       当前
                     </span>

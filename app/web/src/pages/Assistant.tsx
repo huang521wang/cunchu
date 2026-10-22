@@ -389,7 +389,7 @@ export default function Assistant() {
   const [sel, setSel] = useState<string[]>([]); // 菜单里勾选的模型 id
   const [conflict, setConflict] = useState(false); // 勾了多个聊天模型：共用显卡位的提示
   const [models, setModels] = useState<
-    Array<{ id: string; name: string; type: string; online: boolean; active: boolean; slot: 'chat' | 'other'; note: string }>
+    Array<{ id: string; name: string; type: string; kind?: string; online: boolean; active: boolean; slot: 'chat' | 'other'; note: string }>
   >([]);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -402,12 +402,14 @@ export default function Assistant() {
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'instant' });
   };
 
-  // 打开小下拉时拉一次各模型的状态
+  // 打开小下拉时拉一次各模型的状态（画图专用模型不进聊天菜单，它只在下方"画图引擎"段出现）
   useEffect(() => {
     if (!modelMenu) return;
     pFetch('/api/models/status')
       .then((r) => r.json())
-      .then(setModels)
+      .then((rows: Array<{ id: string; name: string; type: string; kind?: string; online: boolean; active: boolean; slot: 'chat' | 'other'; note: string }>) =>
+        setModels((rows || []).filter((m) => m.kind !== 'image')),
+      )
       .catch(() => setModels([]));
   }, [modelMenu]);
 
@@ -577,7 +579,7 @@ export default function Assistant() {
           if (want) {
             const p = map[want];
             if (!p) {
-              await create('chatMessages', { role: 'assistant', content: '没听清这个通道名～可选：`画图通道：auto`（自动，推荐）/ `智谱`（你接入的那个，画质好）/ `免费`（零密钥兜底）——或者直接在输入框旁点 🎨/⭐/🆓 图标切换' });
+              await create('chatMessages', { role: 'assistant', content: '没听清这个通道名～可选：`画图通道：auto`（自动，推荐）/ `智谱`（你接入的那个，画质好）/ `免费`（零密钥兜底）' });
               return;
             }
             await updateSettings({ imagineProvider: p });
@@ -838,7 +840,7 @@ export default function Assistant() {
 
   const stopChat = () => abortRef.current?.abort();
 
-  // 画图引擎可视化切换（点图标即换；本地档按阿珑要求不设，也永不接）
+  // 画图引擎切换（模型菜单底部"画图引擎"段；本地档按阿珑要求不设）
   const [savingEngine, setSavingEngine] = useState('');
   const pickEngine = async (p: 'auto' | 'zhipu' | 'pollinations') => {
     setSavingEngine(p);
@@ -847,7 +849,7 @@ export default function Assistant() {
       setToast({
         msg:
           p === 'auto'
-            ? '🎨 画图引擎＝自动：优先你接的智谱「生成图片」，失灵自动换免费，永不落空'
+            ? '🎨 画图引擎＝自动：优先智谱「生成图片」，失灵换免费兜底，永不落空'
             : p === 'zhipu'
               ? '⭐ 已锁定智谱「生成图片」（画质好、无第三方水印）'
               : '🆓 已锁定免费云端（带 AI 生成小水印，不耗智谱额度）',
@@ -1323,6 +1325,33 @@ export default function Assistant() {
                                   还没有模型，去「数据与设置」里添加
                                 </div>
                               )}
+                              {/* 画图引擎：聊天模型一键切换处管聊天，这里管画笔（本地不做，按阿珑令） */}
+                              <div className="model-menu-title model-engine-title" data-testid="draw-engine-section">
+                                🎨 画图引擎
+                              </div>
+                              {(
+                                [
+                                  ['auto', '🎨 自动（推荐）', '优先智谱「生成图片」，失灵自动换免费兜底'],
+                                  ['zhipu', '⭐ 智谱「生成图片」', '你接入的云端画图模型：画质好、无第三方水印'],
+                                  ['pollinations', '🆓 免费云端', '零密钥兜底通道：图带 AI 生成小水印'],
+                                ] as const
+                              ).map(([val, label, tip]) => (
+                                <button
+                                  key={val}
+                                  type="button"
+                                  className={`model-menu-item model-engine-item${(settings.imagineProvider || 'auto') === val ? ' active' : ''}`}
+                                  data-testid={`draw-engine-${val}`}
+                                  title={tip}
+                                  disabled={savingEngine === val}
+                                  onClick={() => void pickEngine(val)}
+                                >
+                                  <span className="grow model-col">
+                                    <span className="model-name">{label}</span>
+                                    <span className="model-note">{tip}</span>
+                                  </span>
+                                  {(settings.imagineProvider || 'auto') === val ? <span className="row-sub">✓ 使用中</span> : null}
+                                </button>
+                              ))}
                               {settings.autoRoute !== false && (
                                 <button type="button" className="btn btn-blue btn-block" data-testid="model-confirm" onClick={confirmSelection}>
                                   确定
@@ -1792,25 +1821,6 @@ export default function Assistant() {
                     onChange={handleVideoPick}
                   />
                 </label>
-                <span className="engine-switch" data-testid="draw-engine-switch" title="画图引擎：点一下就换">
-                  {([
-                    ['auto', '🎨自动', '自动：优先智谱「生成图片」，失灵换免费兜底（推荐）'],
-                    ['zhipu', '⭐智谱', '固定用你接入的「生成图片」模型：画质好、无第三方水印'],
-                    ['pollinations', '🆓免费', '固定零密钥云端：不耗智谱额度，图带 AI 生成水印'],
-                  ] as const).map(([val, label, tip]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      className={`btn btn-sm engine-pill${(settings.imagineProvider || 'auto') === val ? ' on' : ''}`}
-                      data-testid={`draw-engine-${val}`}
-                      title={tip}
-                      disabled={savingEngine === val}
-                      onClick={() => void pickEngine(val)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </span>
                 <input
                   className="input"
                   placeholder={status?.online ? '说点什么…（回车发送）' : warming ? '⏳ 模型正在启动，稍等一下…' : '先启动本地模型…'}

@@ -191,7 +191,7 @@ export function normalizeModelEntry(m, seen) {
     typeof m.name === 'string' && m.name.trim()
       ? m.name.trim().slice(0, 60)
       : `${type === 'cloud' ? '云端' : '本机'} · ${model}`;
-  return {
+  const entry = {
     id: unique,
     name,
     type,
@@ -200,6 +200,9 @@ export function normalizeModelEntry(m, seen) {
     apiKey: typeof m.apiKey === 'string' ? m.apiKey : '',
     note: typeof m.note === 'string' ? m.note.slice(0, 120) : '',
   };
+  // kind: 'image' = 画图专用模型（不进聊天候选、不能被设为当前聊天模型）；普通条目不带此字段，保持数据形状干净
+  if (m.kind === 'image') entry.kind = 'image';
+  return entry;
 }
 
 /**
