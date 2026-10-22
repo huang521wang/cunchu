@@ -862,8 +862,8 @@ export function createApp(store) {
       next.theme = body.theme;
     }
     if ('imagineProvider' in body) {
-      if (!['auto', 'zhipu', 'ollama'].includes(body.imagineProvider)) {
-        return res.status(400).json({ error: '画图通道只能是 auto / zhipu / ollama' });
+      if (!['auto', 'zhipu', 'pollinations', 'ollama'].includes(body.imagineProvider)) {
+        return res.status(400).json({ error: '画图通道只能是 auto / zhipu / pollinations / ollama' });
       }
       next.imagineProvider = body.imagineProvider;
     }
@@ -3650,13 +3650,27 @@ export function createApp(store) {
   });
 
   // ---------- AI 画图：auto（默认）有智谱 Key 走智谱、没 Key 自动走零密钥通道，永远能画 ----------
+  // Key 来源两路：①「画图密钥：xxx」存的 imagineKey；②模型列表里指向 bigmodel.cn 的条目 apiKey（他注册后装那即通用）
+  const zhipuKeyFromModels = () => {
+    const e = (store.db.settings.models || []).find(
+      (m) => m.type === 'cloud' && /open\.bigmodel\.cn/i.test(String(m.baseUrl || '')) && String(m.apiKey || '').trim().length >= 16,
+    );
+    return e ? String(e.apiKey).trim() : '';
+  };
+  const zhipuKey = () => String(store.db.settings.imagineKey || '').trim() || zhipuKeyFromModels();
   app.get('/api/imagine/status', (req, res) => {
     const s = store.db.settings;
-    const key = String(s.imagineKey || '').trim();
+    const key = zhipuKey();
     res.json({
       provider: s.imagineProvider || 'auto',
       hasKey: !!key,
-      activeChannel: s.imagineProvider === 'ollama' ? 'ollama' : s.imagineProvider === 'zhipu' ? 'zhipu' : key ? 'zhipu' : 'pollinations',
+      keySource: s.imagineKey ? 'imagineKey' : key ? 'modelEntry' : '',
+      activeChannel:
+        s.imagineProvider === 'ollama' || s.imagineProvider === 'zhipu' || s.imagineProvider === 'pollinations'
+          ? s.imagineProvider
+          : key
+            ? 'zhipu'
+            : 'pollinations',
     });
   });
   app.post('/api/imagine', async (req, res) => {
@@ -3664,8 +3678,8 @@ export function createApp(store) {
     const prompt = String((b && b.prompt) || '').trim().slice(0, 800);
     if (prompt.length < 2) return res.status(400).json({ error: '先告诉我想画什么（至少几个字）' });
     const s = store.db.settings;
-    const key = String(s.imagineKey || '').trim();
-    const provider = s.imagineProvider === 'ollama' ? 'ollama' : s.imagineProvider === 'zhipu' ? 'zhipu' : 'auto';
+    const key = zhipuKey();
+    const provider = ['ollama', 'zhipu', 'pollinations'].includes(s.imagineProvider) ? s.imagineProvider : 'auto';
     try {
       let buf = null;
       let ext = 'png';
@@ -3692,9 +3706,16 @@ export function createApp(store) {
         }
       } else if (provider === 'zhipu') {
         if (!key) {
-          return res.status(400).json({ error: '指定了智谱通道但没装 Key（发「画图密钥：xxx」装上；或把通道切回 auto 免 Key 直接画）' });
+          return res.status(400).json({ error: '指定了智谱通道但没装 Key（发「画图密钥：xxx」装上；或发「画图通道：auto」免 Key 直接画）' });
         }
         buf = await imagineViaZhipu(prompt, key);
+      } else if (provider === 'pollinations') {
+        // 显式锁定零密钥通道（不耗智谱额度；图带 AI 生成水印）
+        const pic = await imagineViaPollinations(prompt);
+        buf = pic.buf;
+        mime = pic.mime;
+        ext = pic.ext;
+        channel = 'pollinations';
       } else {
         // auto：有 Key 先智谱；没 Key 或智谱失灵 → 零密钥通道兜底，绝不让「画：」落空
         if (key) {

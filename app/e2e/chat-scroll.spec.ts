@@ -1,5 +1,13 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, useStubModel, releaseStubModel } from './helpers';
+
+test.beforeEach(async ({ request }) => {
+  await resetData(request);
+  await useStubModel(request); // 模型在线状态自带假桩，不偷依赖本机真实模型进程
+});
+test.afterEach(async () => {
+  await releaseStubModel();
+});
 
 test('聊天滚动吸底：上滑出现「回到底部」，点击回底后按钮消失，不再抢滚动条', async ({ page, request }) => {
   await resetData(request);

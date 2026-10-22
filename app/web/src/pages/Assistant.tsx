@@ -566,6 +566,33 @@ export default function Assistant() {
     let text = (customText ?? chatInput).trim();
     // ---------- 画图通道：在对话里直接"画：xxx"，成品图挂进她的回复气泡 ----------
     if (customText === undefined && !pendingImage) {
+      // 「画图通道」查询 / 「画图通道：智谱|免费|auto|本地」切换——你接入的模型和备选通道一键换
+      const chM = text.match(/^(?:画图通道|切换画图通道|切换画图模型)(?:[：:，,\s]+\s*(.{0,12}))?$/);
+      if (chM) {
+        await create('chatMessages', { role: 'user', content: text });
+        setChatInput('');
+        const want = (chM[1] || '').trim().toLowerCase();
+        const map: Record<string, 'auto' | 'zhipu' | 'pollinations' | 'ollama' | ''> = { '': '', auto: 'auto', 自动: 'auto', 智谱: 'zhipu', zhipu: 'zhipu', 免费: 'pollinations', 免密钥: 'pollinations', pollinations: 'pollinations', 本地: 'ollama', ollama: 'ollama' };
+        try {
+          if (want) {
+            const p = map[want];
+            if (!p) {
+              await create('chatMessages', { role: 'assistant', content: '没听清这个通道名～可选：`画图通道：auto`（自动，推荐）/ `智谱`（你接入的那个，画质好）/ `免费`（零密钥兜底）/ `本地`（Ollama，还没装）' });
+              return;
+            }
+            await updateSettings({ imagineProvider: p });
+          }
+          const st = await (await pFetch('/api/imagine/status')).json();
+          const names: Record<string, string> = { zhipu: '智谱「生成图片」（你接入的模型）', pollinations: '零密钥云端（免费兜底）', ollama: '本地 Ollama', auto: '自动挑选' };
+          await create('chatMessages', {
+            role: 'assistant',
+            content: `${want ? '✓ 通道设置好了。' : ''}当前策略：${names[st.provider] || st.provider}；实际生效：**${names[st.activeChannel] || st.activeChannel}**${st.hasKey ? '（Key 已就位 ✓）' : '（还没装智谱 Key）'}。说「画：什么东西」就开工。`,
+          });
+        } catch {
+          await create('chatMessages', { role: 'assistant', content: '通道没答话——工作台服务在跑吗？' });
+        }
+        return;
+      }
       const keyM = text.match(/^(?:画图密钥|设画图密钥)[：:，,\s]*(\S+)$/);
       if (keyM) {
         await create('chatMessages', { role: 'user', content: text });

@@ -1,10 +1,14 @@
 import { test, expect } from '@playwright/test';
-import { resetData } from './helpers';
+import { resetData, useStubModel, releaseStubModel } from './helpers';
 
 const TOOLS = ['overview', 'today', 'study', 'fitness', 'diet', 'games', 'media', 'dev', 'consulting', 'design', 'materials', 'memory', 'screen', 'settings'];
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
+  await useStubModel(request); // 聊天区渲染需模型在线：自带假桩，与本机真实模型解耦
+});
+test.afterEach(async () => {
+  await releaseStubModel();
 });
 
 test('M1: 应用能加载，顶栏与工具箱 14 个入口都在（v3 纯助手布局）', async ({ page }) => {

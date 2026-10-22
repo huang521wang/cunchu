@@ -84,6 +84,12 @@ test('画图端点护栏：空描述/缺密钥/Ollama未就绪/GET掩码，全�
     // status 报出真实生效通道：无 Key 的 auto = pollinations 零密钥兜底（永远能画）
     let st = await (await fetch(`${B}/api/imagine/status`)).json();
     assert.equal(st.activeChannel, 'pollinations');
+    // 通道切换四态：pollinations 显式档可通过校验并生效
+    const cp = await fetch(`${B}/api/settings`, { method: 'PUT', headers: J, body: JSON.stringify({ imagineProvider: 'pollinations' }) });
+    assert.equal(cp.status, 200);
+    st = await (await fetch(`${B}/api/imagine/status`)).json();
+    assert.equal(st.activeChannel, 'pollinations', '显式锁定零密钥通道后不再碰智谱');
+    await fetch(`${B}/api/settings`, { method: 'PUT', headers: J, body: JSON.stringify({ imagineProvider: 'auto' }) });
     // 显式指定 zhipu 但没 Key → 400 教装 Key（不碰外网）
     await fetch(`${B}/api/settings`, { method: 'PUT', headers: J, body: JSON.stringify({ imagineProvider: 'zhipu' }) });
     r = await fetch(`${B}/api/imagine`, { method: 'POST', headers: J, body: JSON.stringify({ prompt: '一只橘猫' }) });
