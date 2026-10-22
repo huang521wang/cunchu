@@ -182,3 +182,19 @@ test('多账号推送状态：记住每个聊过的 QQ 号（去重、保最近 
   assert.ok(pushPathOf({ kind: 'group' }).includes('/groups/'));
   assert.equal(pushPathOf({ kind: 'dms' }), null, '频道类不支持被动推送，返回 null 跳过');
 });
+
+test('回复与主动推送共用 seq 账本（400 去重风暴的回归测试）', async () => {
+  const { rememberTarget, bumpTargetSeq } = await import('../tools/qqbot/bridge.mjs');
+  const st = { targets: [] };
+  rememberTarget(st, { kind: 'c2c', target: 'uA', msgId: 'N1' }, 0); // 新 msgId：账本清零
+  const e = { kind: 'c2c', target: 'uA', msgId: 'N1' };
+  assert.equal(bumpTargetSeq(st, e, 0), 1, '第一号从 1 起');
+  assert.equal(bumpTargetSeq(st, e, 1), 2);
+  // 关键：推送先把号推到 2 后，回复路径哪怕拿着过期的内存值 0，也必须接账本走 3，不能撞回去
+  assert.equal(bumpTargetSeq(st, e, 0), 3, '内存值过期时以账本为准');
+  assert.equal(bumpTargetSeq(st, e, 10), 11, '内存值领先时取 max 再前进');
+  assert.equal(st.targets[0].seq, 11, '账本跟随最新分配的号');
+  // 换了新 msgId（下一条用户消息）：不碰旧账本，回到调用方计数器
+  assert.equal(bumpTargetSeq(st, { kind: 'c2c', target: 'uA', msgId: 'N2' }, 0), 1);
+  assert.equal(st.targets[0].seq, 11, 'msgId 不匹配时账本不动');
+});

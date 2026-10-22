@@ -343,11 +343,44 @@ function who(t) {
   return String(t || '?').slice(-6);
 }
 
+/** seq 唯一账本在 bridge-state.json：回复路径和主动推送必须共用。
+ *  之前各数各的——回复的 seq 只走内存不落盘，推送读盘里的旧值，一撞就是官方 400 去重，
+ *  失败还把号退回去、下一分钟拿同一个号再撞 → 风暴。取号+落盘之间不跨 await，单线程插不进来。 */
+export function bumpTargetSeq(st, e, cur) {
+  const t = (st.targets || []).find((x) => `${x.kind}:${x.target}` === `${e.kind}:${e.target}`);
+  if (t && t.msgId === e.msgId) {
+    t.seq = Math.max(t.seq || 0, cur || 0) + 1;
+    return t.seq;
+  }
+  return (cur || 0) + 1; // 账本锚的 msgId 对不上（换新消息了）：不动账本，按调用方计数器走
+}
+
+/** 回复路径取号：读账本取 max 后推进并当场落盘；账本读写异常就退回纯内存递增，不拦聊天 */
+function nextSeq(e, cur) {
+  try {
+    const st = loadPushState();
+    const n = bumpTargetSeq(st, e, cur);
+    savePushState(st);
+    return n;
+  } catch {
+    return (cur || 0) + 1;
+  }
+}
+
 async function sendToTarget(cfg, t, content) {
   const p = pushPathOf(t);
   if (!p || !t.msgId) return false;
   if (Date.now() - (t.at || 0) > 55 * MINUTE_MS) return false; // 被动消息窗口已过
-  t.seq = (t.seq || 0) + 1;
+  try {
+    const st = loadPushState();
+    const acct = st.targets.find((x) => `${x.kind}:${x.target}` === `${t.kind}:${t.target}`);
+    if (acct && acct.msgId === t.msgId) t.seq = Math.max(acct.seq || 0, t.seq || 0);
+    t.seq = (t.seq || 0) + 1;
+    if (acct && acct.msgId === t.msgId) acct.seq = t.seq;
+    savePushState(st);
+  } catch {
+    t.seq = (t.seq || 0) + 1; // 账本读写异常：按内存值推进，不拦投递
+  }
   try {
     const res = await fetch(apiBase(cfg) + p, {
       method: 'POST',
@@ -357,12 +390,10 @@ async function sendToTarget(cfg, t, content) {
     if (res.ok) return true;
     const body = await res.text().catch(() => '');
     log(`✗ 推送被拒（${who(t.target)}）HTTP ${res.status}：${body.slice(0, 150)}`);
-    t.seq -= 1;
-    return false;
+    return false; // 号不回滚：撞过 400 的 seq 再用一遍还是去重（风暴就是这么来的），跳号只烧一个被动额度
   } catch (err) {
     log(`✗ 推送异常（${who(t.target)}）：${err.message}`);
-    t.seq -= 1;
-    return false;
+    return false; // 同理不回滚：账本单调递增，宁可跳号不撞号
   }
 }
 
@@ -401,7 +432,6 @@ async function deliverPushQueue(cfg, e, msgSeq) {
     }
     if (okAny) done.push(it.id);
   }
-  savePushState(st); // seq 已推进，落盘
   if (done.length) {
     try {
       await wbJSON(cfg, '/api/qq/notified', 'POST', { ids: done });
@@ -596,7 +626,6 @@ export async function run() {
           }
           if (okAny) done.push(it.id);
         }
-        savePushState(st);
         if (done.length) await wbJSON(cfg, '/api/qq/notified', 'POST', { ids: done });
       } catch {
         /* 静默，下轮再来 */
@@ -672,13 +701,13 @@ export async function run() {
           const c = parseConfirm(clean);
           if (c === 'yes') {
             pendingActions.delete(key);
-            msgSeq += 1;
+            msgSeq = nextSeq(e, msgSeq);
             await sendReply(cfg, e, await executeAction(cfg, pending, data), msgSeq);
             return;
           }
           if (c === 'no') {
             pendingActions.delete(key);
-            msgSeq += 1;
+            msgSeq = nextSeq(e, msgSeq);
             await sendReply(cfg, e, '好的，不记了 ✓', msgSeq);
             return;
           }
@@ -688,7 +717,7 @@ export async function run() {
         // 2) 快捷命令（秒回）
         const cmd = commandAnswer(clean, data);
         if (cmd) {
-          msgSeq += 1;
+          msgSeq = nextSeq(e, msgSeq);
           await sendReply(cfg, e, clip(wakeLine ? `${wakeLine}\n\n${cmd}` : cmd), msgSeq);
           return;
         }
@@ -696,7 +725,7 @@ export async function run() {
         // 2b) 学习通命令：作业 / 确认 xxx / 重做 xxx 方向
         const xcmd = await xxtCommand(cfg, clean);
         if (xcmd) {
-          msgSeq += 1;
+          msgSeq = nextSeq(e, msgSeq);
           await sendReply(cfg, e, clip(xcmd), msgSeq);
           return;
         }
@@ -705,19 +734,19 @@ export async function run() {
         const act = await fetchAction(cfg, clean);
         if (act) {
           pendingActions.set(key, act);
-          msgSeq += 1;
+          msgSeq = nextSeq(e, msgSeq);
           await sendReply(cfg, e, `要${act.describe || '记这条'}吗？\n回复「1」确认，「2」取消`, msgSeq);
           return;
         }
 
         // 4) 普通聊天：交给工作台的 AI（用你设置里选的模型，带记忆）
-        msgSeq += 1;
+        msgSeq = nextSeq(e, msgSeq);
         await sendReply(cfg, e, '🤔 收到，我让工作台里的模型想想…（本机模型要 10~60 秒，别急）', msgSeq);
         const messages = [...historyOf(chatHist, key), { role: 'user', content: clean }];
         const answer = await chatOnce(cfg, messages, true);
         remember(chatHist, key, 'user', clean);
         remember(chatHist, key, 'assistant', answer);
-        msgSeq += 1;
+        msgSeq = nextSeq(e, msgSeq);
         await sendReply(
           cfg,
           e,
@@ -728,7 +757,7 @@ export async function run() {
         const m = String((err && err.message) || err);
         console.error('[机器人] 处理消息出错：', m);
         try {
-          msgSeq += 1;
+          msgSeq = nextSeq(e, msgSeq);
           await sendReply(
             cfg,
             e,
