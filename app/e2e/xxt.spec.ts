@@ -44,3 +44,88 @@ test('学习通桥：自测邮件进通知、配置保存且授权码不回显',
   await page.getByTestId('xxt-sim-run').click();
   await expect(page.getByTestId('xxt-toast')).toContainText('没认出', { timeout: 8000 });
 });
+
+test('学习通新通道 UI：选课勾选按 courseids 同步、作业清单展开、提交要按两下', async ({ page, request }) => {
+  await resetData(request);
+  const HW = {
+    id: 'a1b2c3d4-0000-0000-0000-000000000001',
+    title: '第三章课后习题',
+    course: '高等数学',
+    due: '10月30日',
+    status: 'drafted',
+    needUpload: false,
+    hasDraft: true,
+    readAt: 0,
+    draftLen: 120,
+    requirementLen: 15,
+    hasProof: false,
+    submitHint: '',
+    submittedAt: 0,
+    updatedAt: 1,
+  };
+  const syncBodies: string[] = [];
+  const submitBodies: string[] = [];
+  await page.route('**/api/xxt/**', async (route) => {
+    const url = route.request().url();
+    const method = route.request().method();
+    if (url.includes('/api/xxt/status')) {
+      return route.fulfill({ json: { status: 'synced', connected: true, lastSyncAt: Date.now() - 60000, syncMsg: '', seen: 2, loginBusy: false, syncing: false } });
+    }
+    if (url.includes('/api/xxt/courses')) {
+      return route.fulfill({
+        json: {
+          coursesAt: Date.now(),
+          courses: [
+            { name: '高等数学', courseid: 'c1', clazzid: 'z1', stats: { total: 1, pending: 1, submitted: 0 } },
+            { name: '人工智能通识', courseid: 'c2', clazzid: '', stats: { total: 0, pending: 0, submitted: 0 } },
+          ],
+        },
+      });
+    }
+    if (method === 'POST' && url.includes('/api/xxt/sync')) {
+      syncBodies.push(route.request().postData() || '');
+      return route.fulfill({ json: { ok: true, courses: 1, newCount: 0 } });
+    }
+    if (method === 'POST' && url.includes('/homework/submit')) {
+      submitBodies.push(route.request().postData() || '');
+      return route.fulfill({ json: { ok: true, status: 'submitting' } });
+    }
+    if (url.includes(`/api/xxt/homeworks/${HW.id}`)) {
+      return route.fulfill({ json: { homework: { ...HW, requirement: '做完第三章课后习题 1-10，写过程。', draft: '一、高差计算……（草稿全文）', extId: 'x:y' } } });
+    }
+    if (url.includes('/api/xxt/homeworks')) {
+      return route.fulfill({ json: { homeworks: [HW] } });
+    }
+    return route.fallback();
+  });
+  await page.goto('/');
+  await openModule(page, 'study');
+  const card = page.getByTestId('xxt-card');
+  await expect(card).toBeVisible();
+
+  // ① 选课勾选：两门课、勾一门 → 同步只带勾了的 courseids
+  await expect(page.getByTestId('xxt-course-cb-c1:z1')).toBeVisible();
+  await expect(page.getByTestId('xxt-course-cb-c2')).toBeVisible();
+  await expect(card).toContainText('作业 1 待办/1');
+  await page.getByTestId('xxt-course-cb-c1:z1').check();
+  await page.getByTestId('xxt-sync-btn').click();
+  await expect.poll(() => syncBodies.length, { timeout: 5000 }).toBe(1);
+  expect(JSON.parse(syncBodies[0])).toEqual({ courseids: ['c1:z1'] });
+
+  // ② 作业清单：状态 chip + "题干只有一句话"提示；展开按需拉全文
+  const row = page.getByTestId(`xxt-hw-${HW.id}`);
+  await expect(row).toContainText('第三章课后习题');
+  await expect(row.getByTestId(`xxt-hw-status-${HW.id}`)).toHaveText('草稿好了');
+  await expect(row.getByTestId(`xxt-hw-unread-${HW.id}`)).toHaveText('题干只有一句话');
+  await page.getByTestId(`xxt-hw-view-${HW.id}`).click();
+  await expect(page.getByTestId(`xxt-hw-draft-${HW.id}`)).toContainText('草稿全文', { timeout: 5000 });
+  await expect(card).toContainText('做完第三章课后习题 1-10');
+
+  // ③ 提交按钮：第一下只是问「真交？」，第二下才打接口
+  await page.getByTestId(`xxt-hw-submit-${HW.id}`).click();
+  await expect(page.getByTestId('xxt-toast')).toContainText('再点一次', { timeout: 5000 });
+  expect(submitBodies.length).toBe(0);
+  await page.getByTestId(`xxt-hw-submit-${HW.id}`).click();
+  await expect.poll(() => submitBodies.length, { timeout: 5000 }).toBe(1);
+  expect(JSON.parse(submitBodies[0])).toEqual({ id: HW.id });
+});
