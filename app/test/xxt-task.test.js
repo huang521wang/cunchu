@@ -31,7 +31,7 @@ test('xxttask：附件/拍照类作业判定（这类只读不代交）', () => 
 test('提交结果判定：必须看到明确回执，禁止宽松放行（假成功回归）', () => {
   assert.equal(judgeSubmitResult('…提交成功…'), 'success');
   assert.equal(judgeSubmitResult('页面：已提交，等待老师批改'), 'success');
-  assert.equal(judgeSubmitResult('', true), 'success', '详情窗被关掉=超星提交成功的常见回执');
+  assert.equal(judgeSubmitResult(''), 'unknown', '没有可见回执（包括详情窗被关掉）不算成功——宁可让用户核对');
   assert.equal(judgeSubmitResult('答案不能为空'), 'empty');
   assert.equal(judgeSubmitResult('会话已过期，请重新登录'), 'failed');
   assert.equal(judgeSubmitResult('登录超时'), 'failed');

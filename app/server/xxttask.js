@@ -125,14 +125,14 @@ export async function readTask({ open }) {
 }
 
 /**
- * 提交结果判定（纯函数，可测）：必须看到明确回执才算成功。
- * 旧判据「页面没出现『未提交』就 = 成功」太宽，造成"点了提交、显示已交、学习通里其实没做"的假成功（实测事故）。
+ * 提交结果判定（纯函数，可测）：必须看到明确的成功回执才算交上。
+ * 两条红线：页面没写"未提交"≠成功（旧判据的假成功事故）；详情窗被关掉也不算成功——
+ * 关窗的原因太多（超时/被踢/前端跳转），宁可报"未确认"让用户核对，也不冒充已交。
  */
-export function judgeSubmitResult(afterText, pageClosed = false) {
+export function judgeSubmitResult(afterText) {
   const t = String(afterText || '');
   if (/答案?不能为空|内容为空|请填写答案/.test(t)) return 'empty';
   if (/提交成功|操作成功|保存成功|已提交/.test(t)) return 'success';
-  if (pageClosed) return 'success'; // 超星提交成功后常直接关掉详情窗回列表
   if (/提交失败|系统繁忙|网络繁忙|登录超时|登录失效|登录状态失效|会话已?过期/.test(t)) return 'failed';
   return 'unknown';
 }
@@ -218,12 +218,12 @@ export async function submitTask({ open, text }) {
       return { ok: false, error: '答案写不进输入框（编辑器结构不认识），请手动粘贴提交', needManual: true, proof };
     }
     await page.waitForTimeout(400);
-    // 写回校验：读回输入区里的字数。上晚就是"填"进了隐藏盒子、可见编辑器空着交白卷
+    // 写回校验：读回输入区里的字数。上晚就是"填"进了隐藏盒子、可见编辑器空着交白卷。
+    // 阈值按草稿长度成比例（短答案也放行，一刀切 10 字会把"344毫米"这类短答误判成没填上）
     const landed = await editor.loc
       .evaluate((el) => String((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' ? el.value : el.innerText) || '').trim().length)
       .catch(() => 0);
-    const want = Math.min(String(text).trim().length, 40);
-    if (landed < Math.max(10, Math.floor(want * 0.6))) {
+    if (landed < Math.max(1, Math.floor(String(text).trim().length * 0.6))) {
       const proof = await shot(page);
       await cleanup();
       return { ok: false, error: '草稿没写进可见的答案框（读回来几乎是空的），请手动粘贴提交', needManual: true, proof };
@@ -260,7 +260,7 @@ export async function submitTask({ open, text }) {
     const after = closed ? '' : await grab(page);
     const proof = closed ? '' : await shot(page);
     await cleanup();
-    const verdict = judgeSubmitResult(after, closed);
+    const verdict = judgeSubmitResult(after);
     if (verdict === 'success') return { ok: true, proof };
     if (verdict === 'empty') return { ok: false, needManual: true, proof, error: '学习通提示答案是空的——草稿没真正填进去，去详情页手动粘贴提交（截图已留证）' };
     if (verdict === 'failed') return { ok: false, proof, error: '提交被学习通拒绝，页面有失败提示（截图已留证，草稿还在可重试）' };

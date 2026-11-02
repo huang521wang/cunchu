@@ -287,3 +287,77 @@ test('作业列表修剪：没交的一条不丢；交完/失败满 30 天才清
   ]).map((x) => x.id);
   assert.deepEqual(kept, ['1', '3', '4'], '未了结（含已确认待交）永远保留，老死条目才清');
 });
+
+/* ---------- 学习通读 API（工作台可见性）：预置 db 直接验返回形状 ---------- */
+
+async function bootWithXxt() {
+  const dir = tmpDir();
+  fs.mkdirSync(path.join(dir, 'xxt-proof'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'xxt-proof', 'hw-0001.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+  fs.writeFileSync(
+    path.join(dir, 'db.json'),
+    JSON.stringify({
+      version: 1,
+      seq: 0,
+      settings: {
+        xxt: {
+          cookie: 'UID=1',
+          status: 'synced',
+          coursesAt: 1,
+          courses: [{ courseid: '501', clazzid: '601', name: '高等数学', cpi: '7', seenAt: 1 }],
+        },
+        xxtHomeworks: [
+          { id: 'hw-0001', extId: 'homework:991', course: '高等数学', title: '第三章习题', due: '2026-11-01', status: 'submitted', draft: '答案答案答案', requirement: '课本P88第1-3题，写出计算过程', readAt: 123, submittedAt: 456, proof: 'D:\somewhere\hw-0001.png', createdAt: 1, updatedAt: 2 },
+          { id: 'hw-0002', extId: 'homework:992', course: '高等数学', title: '第四章习题', due: '', status: 'new', draft: '', requirement: '第四章习题', createdAt: 3, updatedAt: 4 },
+        ],
+      },
+      data: { tasks: [], memos: [], memories: [], chatMessages: [], studyItems: [], lessonNotes: [], files: [], documents: [], ideas: [], contentItems: [], publishStats: [], projects: [], projectTasks: [], devLogs: [], clients: [], followUps: [], commLogs: [], timeEntries: [], workoutLogs: [], weightLogs: [], mealDays: [], gameItems: [], playLogs: [] },
+    }),
+  );
+  return boot(dir);
+}
+
+test('学习通读API：课程目录带作业统计；摘要不带全文、详情带；留证能看图', async () => {
+  const { base, close } = await bootWithXxt();
+  try {
+    const courses = await (await fetch(base + '/api/xxt/courses')).json();
+    assert.equal(courses.courses[0].name, '高等数学');
+    assert.deepEqual(courses.courses[0].stats, { total: 2, pending: 1, submitted: 1 });
+    const list = (await (await fetch(base + '/api/xxt/homeworks')).json()).homeworks;
+    assert.equal(list.length, 2);
+    const h1 = list.find((x) => x.id === 'hw-0001');
+    assert.equal(h1.hasProof, true);
+    assert.equal(h1.readAt, 123, '读过题干的时间戳透传给前端');
+    assert.equal('requirement' in h1, false, '摘要绝不带题干全文');
+    assert.equal('draft' in h1, false, '摘要绝不带草稿全文');
+    const detail = (await (await fetch(base + '/api/xxt/homeworks/hw-0001')).json()).homework;
+    assert.match(detail.requirement, /计算过程/);
+    assert.match(detail.draft, /答案/);
+    assert.equal(detail.proof, 'hw-0001.png', '绝对路径不外泄，只给文件名');
+    assert.equal(detail.status, 'submitted', '提交状态必须活过重启（旧版归一化把它洗成 new：交了却显示没做的持久层根因）');
+    assert.equal(detail.extId, 'homework:991', '作业锚点活过重启（读题/提交全靠它）');
+    assert.equal(detail.submittedAt, 456, '提交时间活过重启');
+    const proofRes = await fetch(base + '/api/xxt/proof/hw-0001');
+    assert.equal(proofRes.status, 200);
+    assert.match(String(proofRes.headers.get('content-type')), /png/);
+    assert.equal((await fetch(base + '/api/xxt/proof/hw-0002')).status, 404, '没留证 = 404');
+    assert.equal((await fetch(base + '/api/xxt/proof/no-such-id')).status, 404);
+    assert.equal((await fetch(`${base}/api/xxt/proof/${encodeURIComponent('../../etc/passwd')}`)).status, 404, '穿越路径进不了文件系统');
+  } finally {
+    await close();
+  }
+});
+
+test('学习通同步端点：courseids 坏参数先挡下（绝不带着坏参数去碰网络）', async () => {
+  const { base, close } = await bootWithXxt();
+  try {
+    const r1 = await fetch(base + '/api/xxt/sync', { method: 'POST', headers: J, body: JSON.stringify({ courseids: '101' }) });
+    assert.equal(r1.status, 400, '不是数组→400');
+    const r2 = await fetch(base + '/api/xxt/sync', { method: 'POST', headers: J, body: JSON.stringify({ courseids: new Array(50).fill('x') }) });
+    assert.equal(r2.status, 400, '超过 40 门→400');
+    const r3 = await fetch(base + '/api/xxt/sync', { method: 'POST', headers: J, body: JSON.stringify({ courseids: ['../../etc'] }) });
+    assert.equal(r3.status, 400, '非法字符→400');
+  } finally {
+    await close();
+  }
+});

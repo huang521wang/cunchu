@@ -83,6 +83,8 @@ export function defaultSettings() {
       lastSyncAt: 0,
       syncMsg: '',
       seenIds: [],
+      courses: [], // 课程目录（同步落库，工作台勾选同步用）：{courseid,clazzid,name,cpi,seenAt}
+      coursesAt: 0,
     },
     // 学习通通知流水（作业/考试/签到/成绩），最近 60 条
     xxtNotices: [],
@@ -341,7 +343,18 @@ function normalizeSettings(raw) {
         status: ['off', 'ready', 'synced', 'need_login', 'error'].includes(x.status) ? x.status : 'off',
         lastSyncAt: Number.isFinite(x.lastSyncAt) ? x.lastSyncAt : 0,
         syncMsg: typeof x.syncMsg === 'string' ? x.syncMsg.slice(0, 200) : '',
-        seenIds: Array.isArray(x.seenIds) ? x.seenIds.filter((v) => typeof v === 'string').slice(-400) : [],
+        seenIds: Array.isArray(x.seenIds) ? x.seenIds.filter((v) => typeof v === 'string').slice(-2000) : [],
+        courses: Array.isArray(x.courses)
+          ? x.courses
+              .map((c) =>
+                c && typeof c === 'object'
+                  ? { courseid: String(c.courseid || ''), clazzid: String(c.clazzid || ''), name: typeof c.name === 'string' ? c.name.slice(0, 40) : '', cpi: String(c.cpi || ''), seenAt: Number.isFinite(c.seenAt) ? c.seenAt : 0 }
+                  : null,
+              )
+              .filter((c) => c && c.courseid && c.clazzid)
+              .slice(-80)
+          : [],
+        coursesAt: Number.isFinite(x.coursesAt) ? x.coursesAt : 0,
       };
     }
     if (Array.isArray(raw.xxtNotices)) {
@@ -360,16 +373,24 @@ function normalizeSettings(raw) {
     if (Array.isArray(raw.xxtHomeworks)) {
       s.xxtHomeworks = raw.xxtHomeworks
         .filter((h) => h && typeof h.title === 'string' && h.title)
-        .slice(-20)
+        .slice(-120) // 上限只是防爆库；"没交的不能丢"由 server 的 pruneXxtHomeworks 管（30 天内老单全留）
         .map((h) => ({
           id: String(h.id || '').slice(0, 36),
-          status: ['new', 'drafted', 'confirmed', 'failed'].includes(h.status) ? h.status : 'new',
+          // 状态全集：读题/提交流程的状态必须能活过重启，旧版把 submitted 洗成 new 是"交了却显示没做"的持久层根因
+          status: ['new', 'drafted', 'confirmed', 'reading', 'read_failed', 'submitting', 'submitted', 'submit_failed', 'failed'].includes(h.status) ? h.status : 'new',
+          extId: String(h.extId || '').slice(0, 60), // 作业锚点：洗掉就没法读题/提交了
+          studyItemId: String(h.studyItemId || '').slice(0, 36),
           course: String(h.course || '').slice(0, 30),
           title: String(h.title).slice(0, 60),
           due: String(h.due || '').slice(0, 20),
-          requirement: String(h.requirement || '').slice(0, 900),
+          requirement: String(h.requirement || '').slice(0, 2000),
           note: String(h.note || '').slice(0, 200),
           draft: String(h.draft || '').slice(0, 4000),
+          needUpload: !!h.needUpload,
+          readAt: typeof h.readAt === 'number' ? h.readAt : 0,
+          submittedAt: typeof h.submittedAt === 'number' ? h.submittedAt : 0,
+          proof: String(h.proof || '').slice(0, 200),
+          submitHint: String(h.submitHint || '').slice(0, 200),
           createdAt: typeof h.createdAt === 'number' ? h.createdAt : Date.now(),
           updatedAt: typeof h.updatedAt === 'number' ? h.updatedAt : Date.now(),
         }));

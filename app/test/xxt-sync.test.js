@@ -283,3 +283,27 @@ test('同步引擎：注入浏览器 loadPage（JS 渲染页面）走通两跳',
   assert.ok(items[0].extId.includes('88001'));
   assert.ok(pages.some((p) => /courseId=501|courseid=501/.test(p)));
 });
+
+test('同步引擎：按勾选 courseids 只跑选中的课；onCourses 导出完整目录', async () => {
+  const HOME = '<a href="x?courseid=101&clazzid=201" title="甲课"></a><a href="x?courseid=102&clazzid=202" title="乙课"></a>';
+  let catalog = null;
+  const seenCourses = [];
+  const r = await syncXxt({
+    cookie: 'x',
+    sleepImpl: async () => {},
+    onlyCourseIds: ['102'],
+    onCourses: (list) => {
+      catalog = list;
+    },
+    loadPage: async (url) => {
+      if (/i\.chaoxing/.test(url)) return { html: HOME, finalUrl: url, status: 200 };
+      const m = String(url).match(/courseid=(\d+)/);
+      if (m) seenCourses.push(m[1]);
+      return { html: '<div>只有课件没有作业菜单</div>', finalUrl: url, status: 200 };
+    },
+    onItem: async () => true,
+  });
+  assert.ok(catalog && catalog.length === 2, '目录回调拿到全部 2 门课（含没勾的）');
+  assert.equal(r.courses, 1, '只处理勾选的那门');
+  assert.deepEqual(seenCourses, ['102'], '没勾的课一次请求都不发');
+});
