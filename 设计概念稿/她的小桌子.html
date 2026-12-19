@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>她的小桌子</title>
+<style>
+  :root { --deep:#d16a9c; --bg:#fff7fb; --ink:#5a3d4d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--ink); padding:18px 14px 60px; }
+  .wrap { max-width:760px; margin:0 auto; }
+  h1 { font-size:20px; color:var(--deep); margin:4px 0 2px; }
+  .sub { font-size:12px; opacity:.7; margin-bottom:14px; }
+  .bar { display:flex; gap:10px; align-items:center; margin-bottom:16px; flex-wrap:wrap; }
+  button { border:0; border-radius:12px; padding:10px 16px; font-size:14px; background:linear-gradient(135deg,#ffb3d1,#ff8fb8); color:#fff; font-weight:600; cursor:pointer; transition:transform .12s; touch-action:manipulation; }
+  button:active { transform:scale(.94); }
+  .meta { font-size:12px; opacity:.65; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:12px; }
+  .card { background:#fff; border:1px solid #f6d8e8; border-radius:16px; padding:14px; cursor:pointer; transition:transform .12s, box-shadow .12s; }
+  .card:active { transform:scale(.97); }
+  .card:hover { box-shadow:0 6px 18px rgba(255,140,180,.18); }
+  .em { font-size:26px; }
+  .ti { font-weight:700; margin:6px 0 2px; }
+  .say { font-size:12px; opacity:.7; line-height:1.6; }
+  .when { font-size:11px; opacity:.45; margin-top:8px; }
+  .tag { display:inline-block; font-size:10px; background:#ffe3ee; color:var(--deep); border-radius:6px; padding:1px 7px; margin-left:6px; }
+  .empty { opacity:.6; font-size:13px; text-align:center; padding:40px 0; }
+  #viewer { display:none; position:fixed; inset:0; background:rgba(60,20,40,.35); z-index:10; padding:4vh 4vw; }
+  #viewer .inner { width:100%; height:100%; background:#fff; border-radius:16px; overflow:hidden; display:flex; flex-direction:column; }
+  #viewer .vhead { display:flex; justify-content:space-between; align-items:center; padding:10px 14px; border-bottom:1px solid #f6d8e8; font-size:14px; color:var(--deep); font-weight:700; }
+  #viewer iframe { flex:1; width:100%; border:0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🛠️ 她的小桌子</h1>
+  <div class="sub">柳月虹空闲时自己做的小玩意——沙盒在 D:\月虹的小桌子，安全无外链</div>
+  <div class="bar">
+    <button id="make">催她现做一个</button>
+    <span class="meta" id="count"></span>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+<div id="viewer"><div class="inner"><div class="vhead"><span id="vt"></span><button onclick="closeV()">收起</button></div><iframe id="vf" sandbox="allow-scripts"></iframe></div></div>
+<script>
+function api(p, opt) { return fetch(p, opt).then(function (r) { return r.json(); }); }
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]});}
+function load() {
+  api('/api/creations').then(function (rows) {
+    var today = new Date().toISOString().slice(0, 10);
+    var n = rows.filter(function (r) { return String(r.createdAt || '').slice(0, 10) === today; }).length;
+    document.getElementById('count').textContent = '今天已做 ' + n + ' 件 · 共 ' + rows.length + ' 件';
+    if (!rows.length) { document.getElementById('grid').innerHTML = '<div class="empty">桌子还空着——点上面催她一个</div>'; return; }
+    document.getElementById('grid').innerHTML = rows.slice().reverse().map(function (r) {
+      return '<div class="card" data-f="' + esc(r.file) + '" data-t="' + esc(r.title) + '"><span class="em">' + r.emoji + '</span><span class="tag">' + (r.auto ? '她自觉做的' : '被催的') + '</span><div class="ti">' + esc(r.title) + '</div><div class="say">' + esc(r.say) + '</div><div class="when">' + new Date(r.createdAt).toLocaleString('zh-CN') + '</div></div>';
+    }).join('');
+    [].forEach.call(document.querySelectorAll('.card'), function (c) {
+      c.onclick = function () {
+        document.getElementById('viewer').style.display = 'block';
+        document.getElementById('vt').textContent = c.getAttribute('data-t');
+        document.getElementById('vf').src = '/api/creations/file/' + c.getAttribute('data-f');
+      };
+    });
+  });
+}
+function closeV() { document.getElementById('viewer').style.display = 'none'; document.getElementById('vf').src = 'about:blank'; }
+document.getElementById('make').onclick = function () {
+  var b = this; b.disabled = true; b.textContent = '她正在做…';
+  api('/api/creations/make', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    .then(function (j) { if (j.error) alert(j.error); load(); })
+    .catch(function () { alert('失败了'); })
+    .finally(function () { b.disabled = false; b.textContent = '催她现做一个'; });
+};
+load();
+</script>
+</body>
+</html>

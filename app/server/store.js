@@ -6,6 +6,8 @@ export const COLLECTIONS = [
   'memos',
   'memories',
   'chatMessages',
+  'screenQueue',
+  'creations',
   'studyItems',
   'lessonNotes',
   'files',
@@ -36,6 +38,10 @@ export function defaultSettings() {
     weeklyPlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
     gamePlan: ['休息', '休息', '休息', '休息', '休息', '休息', '休息'],
     waterGoal: 8,
+    // 高德地图面板三钥匙：Web服务 Key（后端代理用）、JS API Key + 安全密钥（前端渲染用）
+    amapKey: '',
+    amapJsKey: '',
+    amapJsCode: '',
     // AI 模型列表：可以加多个（本机/以后接云端），当前激活其中一个
     models: [
       {
@@ -85,6 +91,12 @@ export function defaultSettings() {
       seenIds: [],
       courses: [], // 课程目录（同步落库，工作台勾选同步用）：{courseid,clazzid,name,cpi,seenAt}
       coursesAt: 0,
+      schedule: null, // 1882 门户官方课表（parsePortalLessons 结构）
+      scheduleAt: 0,
+      schoolFid: '1882', // 机构白名单：只认这个超星机构号（1882=广西生态工程职业技术学院），别校内容一律丢
+      portalStatus: '',
+      portalMsg: '',
+      noticeCount: 0, // 门户公告：1=有未读
     },
     // 学习通通知流水（作业/考试/签到/成绩），最近 60 条
     xxtNotices: [],
@@ -98,6 +110,10 @@ export function defaultSettings() {
       addressAs: '阿珑',
       freedom: 'free',
       traits: [],
+      // 交班制：auto=按空闲自动交接 / her=她值班（爱干嘛干嘛）/ watch=主人办事（只看不闹）
+      shift: 'auto',
+      // 成长档案：自学/玩耍/观察沉淀出的自我（事件流+兴趣+口头禅）
+      growth: { events: [], interests: [], catchwords: [], lastAt: '', debug: '' },
       thoughts: [],
       dreams: [],
       lastActiveAt: new Date().toISOString(),
@@ -131,6 +147,7 @@ export function normalizePersona(raw) {
   if (typeof raw.name === 'string' && raw.name.trim()) p.name = raw.name.trim().slice(0, 20);
   if (typeof raw.addressAs === 'string' && raw.addressAs.trim()) p.addressAs = raw.addressAs.trim().slice(0, 20);
   if (['quiet', 'free', 'active'].includes(raw.freedom)) p.freedom = raw.freedom;
+  if (['auto', 'her', 'watch'].includes(raw.shift)) p.shift = raw.shift;
   if (Array.isArray(raw.traits)) {
     p.traits = raw.traits
       .filter((t) => t && typeof t.text === 'string' && t.text.trim())
@@ -138,9 +155,26 @@ export function normalizePersona(raw) {
       .map((t) => ({
         text: String(t.text).trim().slice(0, 60),
         weight: Math.max(1, Math.min(5, Number(t.weight) || 1)),
-        source: ['reflect', 'feedback', 'manual'].includes(t.source) ? t.source : 'reflect',
+        source: ['reflect', 'feedback', 'manual', 'growth'].includes(t.source) ? t.source : 'reflect',
         updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : new Date().toISOString(),
       }));
+  }
+  if (raw.growth && typeof raw.growth === 'object' && !Array.isArray(raw.growth)) {
+    const g = raw.growth;
+    p.growth = {
+      events: Array.isArray(g.events)
+        ? g.events
+            .filter((e) => e && typeof e.kind === 'string')
+            .slice(-80)
+            .map((e) => ({ kind: String(e.kind).slice(0, 16), data: String(e.data || '').slice(0, 160), at: typeof e.at === 'string' ? e.at : new Date().toISOString() }))
+        : [],
+      interests: Array.isArray(g.interests)
+        ? g.interests.slice(-6).map((i) => (typeof i === 'string' ? { kw: i.slice(0, 20), why: '' } : { kw: String((i && i.kw) || '').slice(0, 20), why: String((i && i.why) || '').slice(0, 40) })).filter((i) => i.kw)
+        : [],
+      catchwords: Array.isArray(g.catchwords) ? g.catchwords.filter((c) => typeof c === 'string' && c.trim()).slice(-4).map((c) => c.slice(0, 12)) : [],
+      lastAt: typeof g.lastAt === 'string' ? g.lastAt : '',
+      debug: typeof g.debug === 'string' ? g.debug.slice(0, 420) : '',
+    };
   }
   if (Array.isArray(raw.thoughts)) {
     p.thoughts = raw.thoughts
@@ -284,6 +318,9 @@ function normalizeSettings(raw) {
       s.gamePlan = raw.gamePlan;
     }
     if (typeof raw.waterGoal === 'number' && raw.waterGoal > 0) s.waterGoal = raw.waterGoal;
+    for (const amapField of ['amapKey', 'amapJsKey', 'amapJsCode']) {
+      if (typeof raw[amapField] === 'string') s[amapField] = raw[amapField].trim().slice(0, 120);
+    }
     if (raw.modelApi && typeof raw.modelApi === 'object') {
       if (typeof raw.modelApi.baseUrl === 'string') s.modelApi.baseUrl = raw.modelApi.baseUrl.trim();
       if (typeof raw.modelApi.model === 'string') s.modelApi.model = raw.modelApi.model.trim();
@@ -355,6 +392,13 @@ function normalizeSettings(raw) {
               .slice(-80)
           : [],
         coursesAt: Number.isFinite(x.coursesAt) ? x.coursesAt : 0,
+        // 1882 门户：官方课表（按天分组）+ 公告计数。字段必须进白名单，否则重启即丢（同 submitted 被洗的坑）
+        schedule: x.schedule && typeof x.schedule === 'object' ? x.schedule : null,
+        scheduleAt: Number.isFinite(x.scheduleAt) ? x.scheduleAt : 0,
+        schoolFid: typeof x.schoolFid === 'string' && /^\d{1,12}$/.test(x.schoolFid) ? x.schoolFid : '1882',
+        portalStatus: typeof x.portalStatus === 'string' ? x.portalStatus : '',
+        portalMsg: typeof x.portalMsg === 'string' ? x.portalMsg.slice(0, 200) : '',
+        noticeCount: Number.isFinite(x.noticeCount) ? x.noticeCount : 0,
       };
     }
     if (Array.isArray(raw.xxtNotices)) {

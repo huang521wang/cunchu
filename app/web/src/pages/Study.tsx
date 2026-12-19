@@ -5,6 +5,7 @@ import type { StudyItem } from '../types';
 import { EmptyState, Modal, Toast } from '../components/common';
 import RecordingBox from '../components/RecordingBox';
 import XxtCard from '../components/XxtCard';
+import XxtTimetable from '../components/XxtTimetable';
 import { parseStudyText } from '../lib/parseStudy';
 import type { ParsedStudy } from '../lib/parseStudy';
 
@@ -180,6 +181,7 @@ export default function Study() {
       </div>
 
       <div className="stack">
+        <XxtTimetable />
         <XxtCard />
         <div className="card">
           <div className="card-head">

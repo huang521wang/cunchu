@@ -21,3 +21,4 @@ tools/frp/
 
 # GitHub 发布工作区（独立仓，内容来自发布工具生成）
 .github-release/
+tools/sshkeys/

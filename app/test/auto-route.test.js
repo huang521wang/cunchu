@@ -261,3 +261,38 @@ test('多选模型池：只在勾选的模型里调度，没勾的绝不参与�
     await coder.close();
   }
 });
+
+/* ---------- 换脑迟滞：信号强度分级 ---------- */
+import { wantStrength } from '../server/server.js';
+
+test('wantStrength：实锤代码/数学=强（值得花一分钟换脑），沾边词=弱（现脑照答）', () => {
+  assert.equal(wantStrength('帮我写个 python 爬虫', 'code'), 'strong');
+  assert.equal(wantStrength('这段代码有个 bug 帮我看看', 'code'), 'strong');
+  assert.equal(wantStrength('Traceback (most recent call last) …', 'code'), 'strong');
+  assert.equal(wantStrength('今天天气怎么样', 'code'), 'weak');
+  assert.equal(wantStrength('帮我解方程 3x+5=20', 'reasoning'), 'strong');
+  assert.equal(wantStrength('这游戏什么脑筋急转弯', 'reasoning'), 'strong');
+  assert.equal(wantStrength('帮我记一下明天交方案', 'reasoning'), 'weak');
+  assert.equal(wantStrength('随便聊聊', 'fast'), 'strong', 'fast 不需要专门脑，由迟滞层保持现脑');
+  assert.equal(wantStrength('贴了 600 字的报错日志在前半段', 'code'), 'strong', '长文本尾判也认');
+});
+
+test('isCodeTask：超长文本不再免判（取尾部继续分类）', () => {
+  const long = 'x'.repeat(480) + '帮我修个 bug';
+  assert.equal(isCodeTask(long), true);
+});
+
+/* ---------- 本地上下文裁剪 ---------- */
+import { shrinkForLocalCtx } from '../server/server.js';
+
+test('shrinkForLocalCtx：system 保 1200，对话留最近 6 条各 500——本地 4096 上下文不再溢出', () => {
+  const big = '啊'.repeat(5000);
+  const msgs = [{ role: 'system', content: '你是柳月虹' }, ...Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: i + '-' + big }))];
+  const out = shrinkForLocalCtx(msgs);
+  assert.equal(out[0].role, 'system');
+  assert.ok(out[0].content.length < 100);
+  const chats = out.filter((m) => m.role !== 'system');
+  assert.equal(chats.length, 6, '只留最近 6 条');
+  assert.ok(chats.every((m) => m.content.length <= 500));
+  assert.match(String(chats[chats.length - 1].content), /^19-/, '留的是最新的');
+});

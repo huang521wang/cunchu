@@ -56,6 +56,16 @@ export function buildPersonaSystem(persona) {
   if (traits.length) {
     parts.push(`相处中你又慢慢养成了这些特点：${traits.map((t) => `「${t.text}」`).join('；')}。和上面的大纲一起自然地体现在话里。`);
   }
+  // 成长档案：她自己学习、玩耍、观察世界长出来的"第二层性格"
+  const g = p.growth || {};
+  const gLines = [];
+  if (Array.isArray(g.interests) && g.interests.length) {
+    gLines.push('你自己处出来的兴趣：' + g.interests.slice(-5).map((i) => (typeof i === 'string' ? i : i.kw + (i.why ? `（${i.why}）` : ''))).join('、') + '——这些话题是你自己找乐子找出来的，聊到会有点小得意。');
+  }
+  if (Array.isArray(g.catchwords) && g.catchwords.length) {
+    gLines.push('你最近自己冒出来的口头禅：' + g.catchwords.slice(-3).map((c) => `「${c}」`).join('、') + '，偶尔自然带上，别每句都用。');
+  }
+  if (gLines.length) parts.push(gLines.join('\n'));
   if (p.freedom === 'active') {
     parts.push('今天你特别有精神，话更多一点，主动得多一点。');
   }

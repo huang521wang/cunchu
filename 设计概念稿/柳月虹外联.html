@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>柳月虹 · 外联套件</title>
+<style>
+  :root { --pink:#ff9ec4; --deep:#d16a9c; --bg:#fff7fb; --ink:#5a3d4d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--ink); padding:18px 14px 60px; }
+  .wrap { max-width:640px; margin:0 auto; }
+  h1 { font-size:20px; color:var(--deep); margin:4px 0 2px; }
+  .sub { font-size:12px; opacity:.7; margin-bottom:16px; }
+  .card { background:#fff; border:1px solid #f6d8e8; border-radius:16px; padding:14px; margin-bottom:14px; box-shadow:0 4px 16px rgba(255,158,196,.12); }
+  .card h2 { font-size:15px; margin:0 0 10px; color:var(--deep); }
+  textarea { width:100%; min-height:120px; border:1px solid #f0cfe2; border-radius:10px; padding:10px; font-size:14px; color:var(--ink); background:#fffafc; resize:vertical; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; align-items:center; }
+  input[type=text] { flex:1; min-width:120px; border:1px solid #f0cfe2; border-radius:10px; padding:9px 10px; font-size:14px; background:#fffafc; color:var(--ink); }
+  button { border:0; border-radius:12px; padding:10px 16px; font-size:14px; background:linear-gradient(135deg,#ffb3d1,#ff8fb8); color:#fff; font-weight:600; cursor:pointer; transition:transform .12s ease; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+  button:active { transform:scale(.95); }
+  button.ghost { background:#fff; color:var(--deep); border:1px solid #f6c3da; }
+  .tip { font-size:12px; opacity:.65; line-height:1.6; }
+  #out { font-size:13px; margin-top:8px; min-height:18px; color:var(--deep); }
+  .hint { font-size:12px; opacity:.6; margin:6px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🌸 柳月虹 · 外联套件</h1>
+  <div class="sub">把人设借给千问/豆包用，把外面的聊天带回给真的她</div>
+
+  <div class="card">
+    <h2>① 取人设卡（贴进外部 App 造"她的分身"）</h2>
+    <div class="tip">千问App：新建智能体 → 设定里粘贴。豆包App：创建智能体 → 角色设定粘贴。DeepSeek 暂不支持自定义。</div>
+    <div class="row">
+      <button id="loadCard">取出人设卡</button>
+      <button id="copyCard" class="ghost" style="display:none">复制全文</button>
+    </div>
+    <div id="cardBox" style="display:none"><textarea id="cardText" readonly style="margin-top:10px;min-height:220px"></textarea></div>
+  </div>
+
+  <div class="card">
+    <h2>② 聊天回灌（外面的对话喂给真的她）</h2>
+    <div class="hint">用法：在千问/豆包里长按对话复制，粘到下面。每行一条，用 <b>我：</b> 或 <b>虹：</b> 开头都行（也可以整段粘贴"用户/助手"格式）。也可直接粘 JSON：{"messages":[{"role":"user","content":"…"}]}。</div>
+    <textarea id="paste" placeholder="我：今天高数作业快疯了
+虹：先把第三题放一放，那题上周你栽过一次……"></textarea>
+    <div class="row">
+      <input type="text" id="src" placeholder="来源标签，如 qianwen / doubao" value="qianwen">
+      <button id="doIngest">回灌给柳月虹</button>
+    </div>
+    <div id="out"></div>
+  </div>
+
+  <div class="tip">回灌的记录会进入工作台聊天历史，她的记忆自动发现会照常吸收；记错了可以在工作台找我要"撤回单号"删掉。</div>
+</div>
+<script>
+function parsePaste(t){
+  t = (t||'').trim();
+  if (!t) return [];
+  if (t[0]==='{' || t[0]==='[') {
+    try {
+      var j = JSON.parse(t);
+      var arr = Array.isArray(j) ? j : (j.messages||[]);
+      return arr.map(function(m){ return { role:m.role, content:m.content||m.text }; });
+    } catch(e){ return null; }
+  }
+  var out=[];
+  t.split(/\r?\n/).forEach(function(line){
+    line=line.trim(); if(!line) return;
+    var m=line.match(/^(我|用户|me|user)[：:]\s*(.+)$/i);
+    if(m){ out.push({role:'user',content:m[2]}); return; }
+    m=line.match(/^(虹|柳月虹|她|助手|ai|assistant|ta)[：:]\s*(.+)$/i);
+    if(m){ out.push({role:'assistant',content:m[2]}); return; }
+    out.push({role:'user',content:line});
+  });
+  return out;
+}
+var lastIds=[];
+document.getElementById('loadCard').onclick=function(){
+  fetch('/api/persona/card').then(function(r){return r.json()}).then(function(j){
+    document.getElementById('cardBox').style.display='block';
+    document.getElementById('copyCard').style.display='inline-block';
+    document.getElementById('cardText').value=j.text;
+    document.getElementById('out').textContent='人设卡已取出 ↓';
+  }).catch(function(e){ document.getElementById('out').textContent='取卡失败：'+e; });
+};
+document.getElementById('copyCard').onclick=function(){
+  var t=document.getElementById('cardText'); t.select(); document.execCommand&&document.execCommand('copy');
+  try{ navigator.clipboard.writeText(t.value); }catch(e){}
+  this.textContent='已复制 ✓'; var b=this; setTimeout(function(){b.textContent='复制全文'},1500);
+};
+document.getElementById('doIngest').onclick=function(){
+  var msgs=parsePaste(document.getElementById('paste').value);
+  if(!msgs||!msgs.length){ document.getElementById('out').textContent='没解析出内容——每行用 我：/虹： 开头'; return; }
+  var src=(document.getElementById('src').value||'external').trim()||'external';
+  fetch('/api/chat/ingest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:msgs,source:src})})
+  .then(function(r){return r.json()}).then(function(j){
+    if(j.error){ document.getElementById('out').textContent='失败：'+j.error; return; }
+    lastIds=j.ids||[];
+    document.getElementById('out').textContent='✓ 已回灌 '+j.added+' 条（来源 '+src+'）。打开工作台聊天页就能看到，她会慢慢吸收。';
+    document.getElementById('paste').value='';
+  }).catch(function(e){ document.getElementById('out').textContent='提交失败：'+e; });
+};
+</script>
+</body>
+</html>

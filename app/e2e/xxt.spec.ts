@@ -129,3 +129,60 @@ test('学习通新通道 UI：选课勾选按 courseids 同步、作业清单展
   await expect.poll(() => submitBodies.length, { timeout: 5000 }).toBe(1);
   expect(JSON.parse(submitBodies[0])).toEqual({ id: HW.id });
 });
+
+test('本周课表：官方课表渲染成节次×天网格、今天列高亮、手动刷新走 portal/refresh', async ({ page, request }) => {
+  await resetData(request);
+  // 假"今天"=2026-10-22 周四 → 本周一 10-19
+  const sched = {
+    currentWeek: 5,
+    schoolYear: '2026-2027学年 第1学期',
+    days: {
+      '2026-10-21': [
+        { name: '心理健康教育', teacher: '袁长东', location: '职教202', begin: 5, length: 2, dayOfWeek: 3, courseNo: 'psy101' },
+        { name: '实训与职业能力等级', teacher: '李圣梅', location: '实训室', begin: 7, length: 1, dayOfWeek: 3, courseNo: 'prac202' },
+      ],
+      '2026-10-22': [{ name: '高等数学', teacher: '王芳', location: '职教207', begin: 3, length: 2, dayOfWeek: 4, courseNo: 'math1' }],
+    },
+  };
+  const refreshCalls: string[] = [];
+  let scheduleAt = Date.now() - 3600_000;
+  await page.route('**/api/xxt/portal/refresh', async (route) => {
+    refreshCalls.push('hit');
+    scheduleAt = Date.now();
+    return route.fulfill({ json: { ok: true, portalStatus: 'ok', scheduleAt } });
+  });
+  await page.route('**/api/xxt/portal', (route) =>
+    route.fulfill({
+      json: { connected: true, portalStatus: 'ok', portalMsg: '', scheduleAt, schedule: sched, today: '2026-10-22', todayLessons: sched.days['2026-10-22'], noticeCount: 0 },
+    }),
+  );
+  await page.goto('/');
+  await openModule(page, 'study');
+
+  const tt = page.getByTestId('xxt-tt-card');
+  await expect(tt).toBeVisible();
+  await expect(tt).toContainText('2026-2027学年 第1学期 · 第5周');
+  // 周三 10-21 的两个块 + 周四 10-22 一块（今天列）
+  await expect(page.getByTestId('xxt-tt-2026-10-21-5')).toContainText('心理健康教育');
+  await expect(page.getByTestId('xxt-tt-2026-10-21-5')).toContainText('职教202');
+  await expect(page.getByTestId('xxt-tt-2026-10-21-7')).toContainText('实训与职业能力等级');
+  await expect(page.getByTestId('xxt-tt-2026-10-22-3')).toContainText('高等数学');
+  // 今天列=周四（周一为 0 → 3）
+  await expect(page.getByTestId('xxt-tt-day-3')).toHaveClass(/tt-col-today/);
+  await expect(page.getByTestId('xxt-tt-foot')).toContainText('今天：第3节 高等数学@职教207');
+
+  // 手动刷新：第一下真发 POST，回来给 toast
+  await page.getByTestId('xxt-tt-refresh').click();
+  await expect.poll(() => refreshCalls.length, { timeout: 5000 }).toBe(1);
+  await expect(page.getByTestId('xxt-tt-toast')).toContainText('课表已刷新', { timeout: 5000 });
+});
+
+test('本周课表：课表还没拉到时给引导而不是白屏', async ({ page, request }) => {
+  await resetData(request);
+  await page.route('**/api/xxt/portal', (route) =>
+    route.fulfill({ json: { connected: true, portalStatus: 'error', portalMsg: '', scheduleAt: 0, schedule: null, today: '2026-10-22', todayLessons: [], noticeCount: 0 } }),
+  );
+  await page.goto('/');
+  await openModule(page, 'study');
+  await expect(page.getByTestId('xxt-tt-empty')).toContainText('立即刷新');
+});

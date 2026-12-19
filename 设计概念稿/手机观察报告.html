@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手机观察报告</title>
+<style>
+  :root { --pink:#ff9ec4; --deep:#d16a9c; --bg:#fff7fb; --ink:#5a3d4d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--ink); padding:18px 14px 60px; }
+  .wrap { max-width:640px; margin:0 auto; }
+  h1 { font-size:20px; color:var(--deep); margin:4px 0 2px; }
+  .sub { font-size:12px; opacity:.7; margin-bottom:14px; }
+  .card { background:#fff; border:1px solid #f6d8e8; border-radius:16px; padding:14px; margin-bottom:14px; box-shadow:0 4px 16px rgba(255,158,196,.12); }
+  .card h2 { font-size:14px; margin:0 0 6px; color:var(--deep); }
+  .when { font-size:11px; opacity:.6; margin-bottom:8px; }
+  label.it { display:flex; gap:8px; align-items:flex-start; font-size:13px; padding:7px 2px; border-top:1px dashed #f3d7e6; cursor:pointer; }
+  .kind { flex:none; font-size:10px; color:#fff; background:#ffb3d1; border-radius:6px; padding:2px 6px; margin-top:1px; }
+  .sum { font-size:11px; opacity:.55; margin:8px 0; line-height:1.5; }
+  .row { margin-top:10px; display:flex; gap:8px; }
+  button { border:0; border-radius:12px; padding:9px 15px; font-size:13px; background:linear-gradient(135deg,#ffb3d1,#ff8fb8); color:#fff; font-weight:600; cursor:pointer; transition:transform .12s; touch-action:manipulation; }
+  button:active { transform:scale(.95); }
+  button.ghost { background:#fff; color:var(--deep); border:1px solid #f6c3da; }
+  .out { font-size:12px; color:var(--deep); min-height:16px; margin-top:8px; }
+  .empty { text-align:center; opacity:.55; font-size:13px; padding:30px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>📱 手机观察报告</h1>
+  <div class="sub">电脑关机期间，手机眼替她记下的东西——勾选后入账，不勾不动</div>
+  <div id="list"></div>
+  <div class="out" id="out"></div>
+</div>
+<script>
+var PIN = localStorage.getItem('moli-pin-cache') || '';
+function api(p, opt) {
+  opt = opt || {};
+  opt.headers = Object.assign({ 'Content-Type': 'application/json' }, opt.headers || {});
+  return fetch(p, opt).then(function (r) { return r.json(); });
+}
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function load() {
+  api('/api/screenQueue').then(function (rows) {
+    var host = document.getElementById('list');
+    if (!Array.isArray(rows) || !rows.length) { host.innerHTML = '<div class="card"><div class="empty">暂无观察报告<br>（手机眼同步整理后会出现）</div></div>'; return; }
+    host.innerHTML = rows.slice().reverse().map(function (r) {
+      var items = (r.items || []).map(function (it, i) {
+        return '<label class="it"><input type="checkbox" data-r="' + r.id + '" data-i="' + i + '" checked><span class="kind">' + { task: '任务', memo: '备忘', study: '学习', memory: '记忆' }[it.kind] + '</span><span>' + esc(it.text) + (it.date ? ' · ' + esc(it.date) : '') + '</span></label>';
+      }).join('');
+      var sum = r.summary ? '<div class="sum">原始画面摘要：' + esc(String(r.summary).slice(0, 160)) + '…</div>' : '';
+      var body = items || '<div class="sum">这场没提炼出事项（可点丢弃清掉）</div>';
+      return '<div class="card"><h2>🌙 ' + new Date(r.at).toLocaleString('zh-CN') + '</h2>' + body + sum +
+        '<div class="row"><button data-ok="' + r.id + '">确认入账所选</button><button class="ghost" data-drop="' + r.id + '">丢弃</button></div></div>';
+    }).join('');
+    host.querySelectorAll('button[data-ok]').forEach(function (b) { b.onclick = function () { confirmIn(b.getAttribute('data-ok')); }; });
+    host.querySelectorAll('button[data-drop]').forEach(function (b) { b.onclick = function () { drop(b.getAttribute('data-drop')); }; });
+  }).catch(function (e) { document.getElementById('out').textContent = '读取失败：' + e; });
+}
+function confirmIn(id) {
+  var byId = {}; load.cache.forEach(function (r) { byId[r.id] = r; });
+  var rep = byId[id]; if (!rep) return;
+  var picks = [].filter.call(document.querySelectorAll('input[data-r="' + id + '"]'), function (c) { return c.checked; })
+    .map(function (c) { return rep.items[+c.getAttribute('data-i')]; });
+  if (!picks.length) { out('没勾选任何条'); return; }
+  var jobs = picks.map(function (it) {
+    if (it.kind === 'task') return api('/api/tasks', { method: 'POST', body: JSON.stringify({ title: it.text, date: it.date || '', priority: 'none', done: false, doneAt: null }) });
+    if (it.kind === 'memo') return api('/api/memos', { method: 'POST', body: JSON.stringify({ text: it.text }) });
+    if (it.kind === 'study') return api('/api/studyItems', { method: 'POST', body: JSON.stringify({ title: it.text, course: '手机眼', kind: '观察', due: it.date || '', done: false }) });
+    return api('/api/chat/ingest', { method: 'POST', body: JSON.stringify({ messages: [{ role: 'user', content: '（手机眼观察到的）' + it.text }], source: 'phone-eye' }) });
+  });
+  Promise.all(jobs).then(function () { return api('/api/screenQueue/' + id, { method: 'DELETE' }); }).then(function () { out('✓ 已入账 ' + picks.length + ' 条'); load(); });
+}
+function drop(id) { api('/api/screenQueue/' + id, { method: 'DELETE' }).then(function () { out('已丢弃'); load(); }); }
+function out(t) { document.getElementById('out').textContent = t; setTimeout(function () { document.getElementById('out').textContent = ''; }, 3000); }
+var _origLoad = load;
+load = function () { api('/api/screenQueue').then(function (rows) { load.cache = rows || []; _origLoad(); }); };
+load();
+</script>
+</body>
+</html>
