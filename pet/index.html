@@ -1,0 +1,361 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+html,body{margin:0;background:transparent;overflow:hidden;user-select:none;font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+#stage{position:relative;width:290px;height:330px;zoom:1.3}
+/* 小气泡 */
+/* 小气泡：贴在鱼头顶，尾巴对她；菜单打开时自动让位 */
+#bubble{position:absolute;bottom:156px;left:10px;right:10px;background:#fff;border:1.5px solid #7fb7ff;border-radius:11px;padding:6px 9px;font-size:11.5px;color:#3d4f66;line-height:1.5;box-shadow:0 3px 10px rgba(90,140,230,.22);opacity:0;transition:opacity .3s,transform .3s;transform:translateY(6px);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+#bubble::after{content:"";position:absolute;bottom:-7px;left:50%;transform:translateX(-50%);border:6px solid transparent;border-top-color:#fff}
+#bubble.show{opacity:1;transform:translateY(0)}
+#stage.open #bubble{opacity:0;pointer-events:none}
+#fishWrap{position:absolute;bottom:44px;left:50%;transform:translateX(-50%);width:148px;height:168px;cursor:grab}
+#fishWrap.dragging{cursor:grabbing}
+#fish{width:100%;height:100%;object-fit:contain}
+#memeflash{position:absolute;bottom:44px;left:50%;transform:translateX(-50%);width:148px;height:168px;object-fit:contain;display:none;border-radius:16px}
+#lvchip{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:10px;background:#eaf3ff;border:1px solid #b8d4ff;color:#4a72b8;border-radius:8px;padding:1px 8px;white-space:nowrap}
+#crown{position:absolute;top:48px;left:50%;transform:translateX(-50%);font-size:17px;display:none;z-index:4}
+#tvchip{position:absolute;bottom:32px;left:50%;transform:translateX(-50%);font-size:10.5px;background:rgba(255,255,255,.92);border:1px solid #b8d4ff;color:#4a72b8;border-radius:9px;padding:2px 8px;display:none;white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis}
+/* 扇形菜单：圆心在她腹部，沿上弧展开（42px 大热区，pointerdown 即响应） */
+.fan{position:absolute;left:145px;top:196px;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:#fff;border:2px solid #7fb7ff;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 3px 10px rgba(90,140,230,.3);transform:translate(0,0) scale(0);opacity:0;transition:transform .32s cubic-bezier(.34,1.56,.64,1),opacity .2s;pointer-events:none;will-change:transform,opacity;z-index:5}
+#stage.open .fan{opacity:1;pointer-events:auto}
+#stage.open #f0{transform:translate(-95px,0px) scale(1);transition-delay:.02s}
+#stage.open #f1{transform:translate(-77px,-56px) scale(1);transition-delay:.06s}
+#stage.open #f2{transform:translate(-29px,-90px) scale(1);transition-delay:.1s}
+#stage.open #f3{transform:translate(29px,-90px) scale(1);transition-delay:.14s}
+#stage.open #f4{transform:translate(77px,-56px) scale(1);transition-delay:.18s}
+#stage.open #f5{transform:translate(95px,0px) scale(1);transition-delay:.22s}
+.fan:active{transform:scale(.8)!important}
+.fan{z-index:6}
+/* 按钮文字标签 */
+.fan::after{content:attr(data-l);position:absolute;top:calc(100% + 1px);left:50%;transform:translateX(-50%);font-size:9.5px;line-height:14px;color:#4a72b8;background:rgba(255,255,255,.94);border:1px solid #cfe1ff;border-radius:7px;padding:0 5px;white-space:nowrap;font-weight:600}
+.lv3 #fish{filter:drop-shadow(0 0 10px rgba(120,200,255,.85))}
+.lv4 #fish{filter:drop-shadow(0 0 16px rgba(255,190,80,.95))}
+.lv3 #crown,.lv4 #crown{display:block}
+</style></head><body><div id="stage">
+<div id="bubble"></div>
+<div id="fishWrap">
+  <div id="crown">👑</div>
+  <video id="fish" src="anim/idle.webm" autoplay muted playsinline loop></video>
+</div>
+<img id="memeflash" src="fish/go_to_agi.png">
+<div class="fan" id="f0" data-l="看电视" title="看电视">📺</div>
+<div class="fan" id="f1" data-l="自习" title="学习视频">📚</div>
+<div class="fan" id="f2" data-l="清单" title="报今日清单">📋</div>
+<div class="fan" id="f3" data-l="小桌子" title="小桌子">🛠️</div>
+<div class="fan" id="f4" data-l="工作台" title="工作台">🖥️</div>
+<div class="fan" id="f5" data-l="交班" title="交班">🫧</div>
+<div id="lvchip">Lv1 小肥鱼</div>
+<div id="tvchip"></div>
+</div>
+<script>
+const { ipcRenderer } = require('electron');
+const S = document.getElementById('stage');
+const V = document.getElementById('fish'), B = document.getElementById('bubble'),
+      W = document.getElementById('fishWrap'), chip = document.getElementById('tvchip'),
+      lv = document.getElementById('lvchip'), flash = document.getElementById('memeflash');
+const CLICKS = ['anim/c1.webm','anim/c2.webm','anim/c3.webm','anim/c4.webm','anim/c5.webm'];
+const MOVES = ['anim/move1.webm','anim/move2.webm','anim/move3.webm'];
+// ── 开源动作库（dsh-pet-indesktop/shenshen，16式）──
+const STUDY_ACTS = ['anim/code.webm','anim/think.webm','anim/busy.webm','anim/deepthink.webm'];
+const LEISURE = ['anim/gomoku.webm','anim/rubik.webm','anim/cat.webm','anim/flute.webm','anim/token.webm','anim/tidy.webm'];
+const MOODS = { win:'anim/sing.webm', rage:'anim/rage.webm', shock:'anim/shock.webm', yawn:'anim/yawn.webm', stretch:'anim/stretch.webm' };
+const FUN = [
+  {f:'anim/juggle.webm', line:['三球杂耍，一个都不能掉！🤹','看我的抛接绝活✨']},
+  {f:'anim/flower.webm', line:['凭空生花！这朵给你🌸','变个花戏法～🌸']},
+  {f:'anim/balloon.webm', line:['吹个大气球…要爆了！🎈','气球完成🎈不准扎！']},
+  {f:'anim/magic.webm', line:['扑克魔术，看好了🃏','牌牌去哪儿了？✨']},
+  {f:'anim/top.webm', line:['抽个陀螺～转转转🌀','陀螺转起来！']},
+  {f:'anim/dance.webm', line:['开心就跳宅舞！💃','来一段～🎵']},
+  {f:'anim/whale.webm', line:['蓝鲸现世！！！🐋','让开让开，大货出场🐋']},
+  {f:'anim/mirror.webm', line:['照照镜子～今天也好看🪞','嗯，可爱确认✔']},
+  {f:'anim/startle.webm', line:['哇啊！谁吓我！⚡','打…打盹被发现了😳']},
+  {f:'anim/brush.webm', line:['早上刷牙牙🪥','咕噜咕噜—呸!🫧']},
+  {f:'anim/firework.webm', line:['放烟花庆祝！🎆','砰——啪！✨✨']},
+  {f:'anim/dove.webm', line:['变！…我变鸽子了🕊️','扑棱扑棱～']},
+  {f:'anim/animals.webm', line:['小动物集合！🐾','今天有猫有狗🐾']},
+  {f:'anim/swing.webm', line:['荡秋千咯～起飞🎠','高一点再高一点！']},
+];
+let lastPerform = 0;
+function showPerform(){
+  const p = Math.random() < .65 ? FUN[Math.floor(Math.random()*FUN.length)]
+                                 : {f: LEISURE[Math.floor(Math.random()*LEISURE.length)]};
+  play(p.f, true);
+  if (p.line) say(p.line[Math.floor(Math.random()*p.line.length)], 5000);
+  lastPerform = Date.now();
+}
+let actTimer = null;
+function studyLoop(on){
+  clearInterval(actTimer);
+  if (on) { actTimer = setInterval(()=>{ if(!oneShot) play(STUDY_ACTS[Math.floor(Math.random()*STUDY_ACTS.length)], false); }, 26000); play('anim/code.webm', false); }
+  else play('anim/idle.webm', false);
+}
+let cur = 'anim/idle.webm', oneShot = false, ending = false;
+V.addEventListener('error', ()=>{ if (cur !== 'anim/idle.webm') { cur='anim/idle.webm'; oneShot=false; V.src='anim/idle.webm'; V.play().catch(()=>{}); } });
+function play(src, once){
+  if (src !== cur && !src.startsWith('anim/idle')) { /* 换源前预检存在性靠 error 事件兜底 */ }
+  if (cur === src && !once && !oneShot) return;
+  cur = src; oneShot = !!once; ending = false;
+  V.src = src; V.loop = !once; V.currentTime = 0; V.play().catch(()=>{});
+}
+V.addEventListener('ended', ()=>{ if (oneShot && !ending){ ending = true; play('anim/idle.webm', false); } });
+function react(){ play(CLICKS[Math.floor(Math.random()*CLICKS.length)], true); }
+// ── 扇形菜单 ──
+let menuOpen = false;
+function setMenu(open){
+  menuOpen = open;
+  S.classList.toggle('open', open);
+}
+function toggleMenu(){ setMenu(!menuOpen); if (menuOpen) react(); }
+function bindFan(el, fn){
+  let last = 0;
+  const go = e=>{ e.stopPropagation(); const n = Date.now(); if (n - last < 500) return; last = n; fn(); };
+  el.addEventListener('pointerdown', go);
+  el.addEventListener('click', e=>e.stopPropagation());
+}
+bindFan(document.getElementById('f0'), ()=>{ ipcRenderer.send('tv-go','科技',4); setMenu(false); });
+bindFan(document.getElementById('f1'), ()=>{ ipcRenderer.send('tv-go','AUTO',25); setMenu(false); });
+bindFan(document.getElementById('f2'), ()=>{ speakTasks(true); setMenu(false); });
+bindFan(document.getElementById('f3'), ()=>{ ipcRenderer.send('open-url','http://127.0.0.1:8787/concept/'+encodeURIComponent('她的小桌子.html')); setMenu(false); });
+bindFan(document.getElementById('f4'), ()=>{ ipcRenderer.send('open-url','http://127.0.0.1:8787'); setMenu(false); });
+bindFan(document.getElementById('f5'), async ()=>{
+  setMenu(false);
+  const r = await ipcRenderer.invoke('shift-toggle');
+  paintDuty(r.eff || r.shift);
+  say((r.eff === 'her' ? '📖 开工！我去学习记录啦' : '👀 好的，我就安静看着，只记不打扰'), 5000);
+});
+// 班次同步：watch 时她站定不说话不闲逛，her 时活络起来
+let duty = 'watch';
+function paintDuty(d){
+  duty = d;
+  const f5 = document.getElementById('f5');
+  if (duty === 'her') { f5.textContent = '📖'; f5.setAttribute('data-l', '在学习'); }
+  else { f5.textContent = '🫧'; f5.setAttribute('data-l', '旁观中'); }
+}
+ipcRenderer.on('shift-state', (e, s)=>{ paintDuty(s.eff); });
+// 开局对齐一次状态
+fetch('http://127.0.0.1:8787/api/shift').then(r=>r.json()).then(j=>{
+  const m = j.shift;
+  paintDuty(m === 'her' ? 'her' : (m === 'watch' ? 'watch' : duty));
+}).catch(()=>{});
+window.__toggleMenu = (v)=>setMenu(v===undefined?!menuOpen:!!v);
+window.__drag = (dx,dy)=>ipcRenderer.send('pet-move', dx, dy);
+window.speakTasks = speakTasks;
+window.__walk = goWalk;
+// ── 桌面漫步 & 大件事引擎 ──
+let walking = false, lastQuip = 0;
+ipcRenderer.on('facing', (e, dir)=>{ V.style.transform = dir < 0 ? 'scaleX(-1)' : 'none'; });
+ipcRenderer.on('pet-arrived', ()=>{ walking = false; play('anim/idle.webm', false); });
+function goWalk(){
+  const tw = (screen.availWidth || 1280) - 260;
+  const tx = Math.round(20 + Math.random() * Math.max(100, tw - 20));
+  walking = true;
+  play(['anim/move1.webm','anim/move2.webm','anim/move3.webm'][Math.floor(Math.random()*3)], false);
+  setTimeout(()=>{ if (walking) { play('anim/idle.webm', false); walking = false; } }, 14000); // 安全阀
+  ipcRenderer.send('pet-walk', tx);
+}
+async function doCreate(){
+  try{
+    const r = await fetch('http://127.0.0.1:8787/api/creations/make', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+    const j = await r.json();
+    if (j.ok) { say('我做了个《'+j.title+'》🎨'); play('anim/c4.webm', true); }
+    else if (j.error) say(j.error.slice(0,28));
+  }catch(e){}
+}
+async function readOwnWork(){
+  try{
+    const rows = await fetch('http://127.0.0.1:8787/api/creations').then(r=>r.json());
+    if (rows.length){ const w = rows[rows.length-1]; say('回看我做的《'+w.title+'》~');
+      ipcRenderer.send('open-url','http://127.0.0.1:8787/api/creations/file/'+encodeURIComponent(w.file)); }
+  }catch(e){}
+}
+// 每 4~9 分钟挑一件"自己想做的事"
+setInterval(()=>{
+  if (menuOpen || walking || oneShot || duty === 'watch') return;
+  const h = new Date().getHours(); if (h < 9 || h >= 23) return;
+  const r = Math.random();
+  if (r < .34) goWalk();
+  else if (r < .52) doCreate();
+  else if (r < .64) readOwnWork();
+  else if (r < .84) showPerform();
+  else play('anim/look.webm', true);
+}, 240000 + Math.random()*300000);
+// 主人打开了什么 App：轻互动（5分钟最多一次；只认 App 名，不碰内容）
+const QUIPS = {
+  chrome:['陪我冲浪呀🌊','浏览器开啦'], msedge:['陪我冲浪呀🌊','这个浏览器我也熟'],
+  Code:['阿珑写代码，我安静游'], python:['跑东西啦？加油'],
+  bilibili:['一起看！','B站！我知道我知道'], JianyingPro:['又要剪大片了🎬'],
+  WeChat:['（我不看内容，就哼哼两声）','哼唧'], QQ:['（我什么都不看！）','咕噜'],
+};
+ipcRenderer.on('fg-app', (e, app)=>{
+  const now = Date.now(); if (now - lastQuip < 5*60*1000) return;
+  const k = Object.keys(QUIPS).find(x => app && app.toLowerCase().includes(x.toLowerCase()));
+  if (k){ lastQuip = now; const q = QUIPS[k]; say(q[Math.floor(Math.random()*q.length)]); if (Math.random()<.5) play('anim/c2.webm', true); }
+});
+ipcRenderer.on('habit-hit', (e, app)=>{ say('发现习惯：你常开「'+app+'」，写进知识库待审啦📖', 6000); play('anim/c4.webm', true); });
+// 自主行为
+setInterval(()=>{
+  if (oneShot || walking || duty === 'watch') return;
+  const r = Math.random();
+  if (r < .38) play('anim/look.webm', true);
+  else if (r < .62) play(MOVES[Math.floor(Math.random()*3)], true);
+}, 26000 + Math.random()*8000);
+// 小气泡
+let hideT=null;
+function say(t,ms){ B.textContent=t; B.classList.add('show'); clearTimeout(hideT); hideT=setTimeout(()=>B.classList.remove('show'), ms||3800); }
+const idleCh=['咕嘟…','摇摇尾巴','想学新东西','阿珑阿珑','翻个跟头','思考AGI中'];
+setInterval(()=>{ if(duty!=='watch' && !B.classList.contains('show') && Math.random()<.5) say(idleCh[Math.floor(Math.random()*idleCh.length)]); }, 15000);
+setTimeout(()=>say('点我有菜单🐟', 4000), 900);
+// 拖拽 vs 点击
+let down=null, moved=0;
+W.addEventListener('mousedown', e=>{ down={x:e.clientX,y:e.clientY}; moved=0; W.classList.add('dragging'); play('anim/drag.webm', false); });
+addEventListener('mousemove', e=>{ if(!down)return; const dx=e.movementX, dy=e.movementY; moved+=Math.abs(dx)+Math.abs(dy); if(moved>6) ipcRenderer.send('pet-move', dx, dy); });
+addEventListener('mouseup', ()=>{
+  if(down){
+    if(moved<=6) toggleMenu();
+    else if(menuOpen) setMenu(false);
+    down=null; W.classList.remove('dragging'); play('anim/idle.webm', false);
+  }
+});
+// 点空白处收起菜单
+document.body.addEventListener('mousedown', e=>{ if(menuOpen && !e.target.closest('#fishWrap') && !e.target.closest('.fan')) setMenu(false); });
+// ── 实体化感应：像素级轮廓判定——只有碰到她画出来的身体/按钮/气泡才接收点击，透明边全部穿透 ──
+let hitOn = true, pinned = false;
+const _hc = document.createElement('canvas');
+let _hd = null, _hw = 0, _hh = 0, _hgAt = 0;
+function pixelHit(x, y) {
+  const now = Date.now();
+  if (!_hd || now - _hgAt > 130) { // ~8fps 刷新轮廓采样
+    _hgAt = now;
+    try {
+      const ar = (V.videoHeight && V.videoWidth) ? V.videoHeight / V.videoWidth : 1.3;
+      _hw = 110; _hh = Math.max(1, Math.round(_hw * ar));
+      _hc.width = _hw; _hc.height = _hh;
+      const cx = _hc.getContext('2d', { willReadFrequently: true });
+      cx.clearRect(0, 0, _hw, _hh);
+      cx.drawImage(V, 0, 0, _hw, _hh);
+      _hd = cx.getImageData(0, 0, _hw, _hh).data;
+    } catch (e) { _hd = null; } // 画布被污染→退回矩形判定，不报错
+  }
+  if (!_hd) return true;
+  const r = V.getBoundingClientRect();
+  if (!r.width || !r.height) return false;
+  const px = Math.floor((x - r.left) / r.width * _hw);
+  const py = Math.floor((y - r.top) / r.height * _hh);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const ix = px + dx, iy = py + dy;
+    if (ix < 0 || iy < 0 || ix >= _hw || iy >= _hh) continue;
+    if (_hd[(iy * _hw + ix) * 4 + 3] > 20) return true; // 3x3容差
+  }
+  return false;
+}
+function evalHit(target, x, y) {
+  let over = false;
+  if (target && target.closest) {
+    if (target.closest('.fan,#bubble,#tvchip,#lvchip')) over = true;
+    else if (target.closest('#fishWrap')) over = pixelHit(x, y); // 按她的真实轮廓
+  }
+  const on = over || pinned || menuOpen;
+  if (on !== hitOn) { hitOn = on; ipcRenderer.send('hit-set', on); }
+}
+document.addEventListener('mousemove', e => evalHit(e.target, e.clientX, e.clientY), { passive: true });
+document.addEventListener('mousedown', e => {
+  if (e.target.closest && e.target.closest('#fishWrap') && pixelHit(e.clientX, e.clientY)) pinned = true;
+}, true);
+document.addEventListener('mouseup', e => { setTimeout(() => { pinned = false; evalHit(document.elementFromPoint(e.clientX, e.clientY), e.clientX, e.clientY); }, 400); });
+ipcRenderer.on('tv-status', (e,t)=>{
+  chip.style.display='block'; chip.textContent='📺 '+t;
+  if(t.indexOf('在看')>=0 || t.indexOf('接着上次')>=0){ studyLoop(true); say('我上课去了，别偷看📖'); }
+  else if(t.indexOf('看完啦')>=0 || t.indexOf('完结')>=0){ studyLoop(false); play(MOODS.win, true); say('结课啦！🎉'); }
+  else if(t.indexOf('入账')>=0){ play(MOODS.win, true); say('观后感记进小本本📓'); }
+  else if(t.indexOf('小差')>=0 || t.indexOf('跑偏')>=0){ play(MOODS.rage, true); }
+  else if(/回来|失败|别急|继续这部/.test(t)){ studyLoop(false); setTimeout(()=>chip.style.display='none',8000); }
+  if(t) say('电视:'+t);
+});
+// ── 任务 & 记忆接入 ──
+let myTasks = [], myMems = [], lastTaskSpeak = 0, lastMemSpeak = 0, saidIdx = { t: -1, m: -1 };
+function todayStr(){ return new Date().toISOString().slice(0, 10); }
+function dueSoon(t){ const d = String(t.date || ''); if (!d) return false; return d <= todayStr(); }
+function speakTasks(force){
+  const pend = myTasks.filter(t => !t.done);
+  const urgent = pend.filter(dueSoon);
+  const now = Date.now();
+  if (force) {
+    if (!pend.length) { say('今天没有待办，轻松🌊'); }
+    else if (urgent.length) { const ts = urgent.slice(0, 2).map(t => '「' + String(t.title).slice(0, 16) + '」').join(''); say('⚠️到期:' + ts + ' 共' + pend.length + '件待办'); }
+    else { say('待办' + pend.length + '件：「' + String(pend[0].title).slice(0, 14) + '」…'); }
+    if (urgent.length) react();
+    return;
+  }
+  if (now - lastTaskSpeak < 22 * 60 * 1000) return;
+  const h = new Date().getHours(); if (h < 9 || h >= 23) return;
+  if (!pend.length) return;
+  saidIdx.t = (saidIdx.t + 1) % Math.min(pend.length, 3);
+  const pick = pend[saidIdx.t];
+  lastTaskSpeak = now;
+  if (dueSoon(pick)) { say('提醒：「' + String(pick.title).slice(0, 18) + '」到期啦'); react(); }
+  else say('还有' + pend.length + '件事，先啃「' + String(pick.title).slice(0, 12) + '」？');
+}
+function speakMem(){
+  const now = Date.now();
+  if (now - lastMemSpeak < 40 * 60 * 1000 || !myMems.length) return;
+  const h = new Date().getHours(); if (h < 10 || h >= 22) return;
+  lastMemSpeak = now;
+  saidIdx.m = Math.floor(Math.random() * Math.min(myMems.length, 8));
+  const m = myMems[saidIdx.m] || myMems[0];
+  say('我记得：' + String(m.text).slice(0, 26), 5000);
+}
+// ── 进化插件 ──
+const STAGES=[{n:0,name:'小肥鱼'},{n:6,name:'大肥鱼'},{n:15,name:'饱读诗书鱼'},{n:30,name:'AGI锦鲤'}];
+let lastLv = +(localStorage.getItem('fish-lv')||0);
+function memeFlash(src, ms){ flash.src=src; flash.style.display='block'; V.style.display='none'; setTimeout(()=>{ flash.style.display='none'; V.style.display='block'; }, ms||4000); }
+async function grow(){
+  try{
+    const [cr, msgs, scr, tk, mm] = await Promise.all([
+      fetch('http://127.0.0.1:8787/api/creations').then(r=>r.json()),
+      fetch('http://127.0.0.1:8787/api/chatMessages').then(r=>r.json()),
+      fetch('http://127.0.0.1:8787/api/screenQueue').then(r=>r.json()).catch(()=>[]),
+      fetch('http://127.0.0.1:8787/api/tasks').then(r=>r.json()).catch(()=>[]),
+      fetch('http://127.0.0.1:8787/api/memories').then(r=>r.json()).catch(()=>[]),
+    ]);
+    myTasks = Array.isArray(tk) ? tk : [];
+    myMems = (Array.isArray(mm) ? mm : []).slice().sort((a,b)=> (b.pinned?1:0)-(a.pinned?1:0) || (+b.weight||0)-(+a.weight||0));
+    const dueN = myTasks.filter(t=>!t.done && dueSoon(t)).length;
+    const xp = cr.length + msgs.filter(m=>{const c=String(m.content||'');return c.indexOf('📺')===0||c.indexOf('📖')===0||c.indexOf('⏳')===0;}).length*2 + (Array.isArray(scr)?scr.length:0);
+    let s=0; for(let i=0;i<STAGES.length;i++) if(xp>=STAGES[i].n) s=i;
+    S.classList.remove('lv1','lv2','lv3','lv4');
+    if (s >= 2) S.classList.add('lv' + (s + 1)); // Lv3起戴冠发光
+    lv.textContent = 'Lv'+(s+1)+' '+STAGES[s].name+'·'+xp+' [v9|t'+msgs.filter(m=>{const c=String(m.content||'');return c.indexOf('📺')===0||c.indexOf('📖')===0||c.indexOf('⏳')===0;}).length+']'+(dueN ? ' ⚠️'+dueN : '');
+    if (s>=1) S.classList.add('lv'+(s+1));
+    if(s>lastLv){ play('anim/firework.webm', true); say('🎆 进化！我是「'+STAGES[s].name+'」！'); }
+    localStorage.setItem('fish-lv', s); lastLv=s;
+    const asst=msgs.filter(m=>m.role==='assistant'); const la=asst[asst.length-1];
+    if(la && la.id!==window.__ls){ if(window.__ls && !B.classList.contains('show')){ const c=String(la.content||''); say(c.length>28?c.slice(0,28)+'…':c,5000); } window.__ls=la.id; }
+  }catch(e){}
+}
+grow(); setInterval(grow, 60000);
+// 深夜打盹/清晨起床气
+let napping = false;
+setInterval(()=>{
+  const h = new Date().getHours();
+  const night = h >= 23 || h < 7;
+  if (night && !napping && !oneShot && !walking) { napping = true; play('anim/nap.webm', false); }
+  else if (!night && napping) { napping = false; play(MOODS.stretch, true); say('睡饱了！'+(Math.random()<.5?'早啊🌅':'伸个懒腰～')); }
+}, 5 * 60 * 1000);
+// 连戳彩蛋：戳→撒娇，连戳2下→受惊，连戳3下→蓝鲸大招+烟花
+let poke = 0, pokeT = 0;
+const _origReact = react;
+react = function(){
+  poke = (Date.now()-pokeT < 5000) ? poke+1 : 1; pokeT = Date.now();
+  if (poke >= 3) { poke = 0; play('anim/whale.webm', true); say('看！蓝鲸现世！！🐋✨', 6000); setTimeout(()=>{ play('anim/firework.webm', true); say('🎆 惊动烟花了！'); }, 5200); }
+  else if (poke == 2) { play(MOODS.shock, true); say('呀！别乱戳😳'); }
+  else _origReact();
+};
+// 主动提醒节拍：每60秒判断一次该提醒任务还是复述记忆
+setInterval(()=>{
+  if (B.classList.contains('show') || menuOpen) return;
+  const pend = myTasks.filter(t=>!t.done);
+  if (pend.some(dueSoon)) { speakTasks(false); return; }
+  if (Math.random() < .3) speakMem();
+}, 60000);
+</script></body></html>
