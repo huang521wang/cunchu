@@ -13,7 +13,7 @@ const STATUS_LABEL: Record<LessonNote['status'], string> = {
   failed: '出错了',
 };
 
-function fmtDur(sec: number): string {
+function fmtDur(sec?: number): string {
   if (!sec) return '--';
   const m = Math.floor(sec / 60);
   const s = sec % 60;
@@ -141,7 +141,7 @@ export default function RecordingBox() {
 
   const pin = typeof localStorage !== 'undefined' ? localStorage.getItem(PIN_KEY) || '' : '';
   const audioUrl = (n: LessonNote) =>
-    `/recordings/${n.audioFile.split(/[\\/]/).pop()}${pin ? `?k=${pin}` : ''}`;
+    n.audioFile ? `/recordings/${n.audioFile.split(/[\\/]/).pop()}${pin ? `?k=${pin}` : ''}` : '';
 
   return (
     <div className="card" data-testid="recording-box">
@@ -208,10 +208,10 @@ export default function RecordingBox() {
               ) : (
                 <span className="text grow" data-testid={`rec-title-${n.id}`}>
                   {n.title}
-                  <span className="row-sub"> · {n.date.slice(5)} · 时长 {fmtDur(n.duration)}</span>
+                  <span className="row-sub"> · {(n.date || (n.createdAt || '').slice(0, 10)).slice(5)} · 时长 {fmtDur(n.duration)}</span>
                 </span>
               )}
-              <audio controls preload="none" src={audioUrl(n)} style={{ height: 30, maxWidth: 180 }} />
+              {n.audioFile && <audio controls preload="none" src={audioUrl(n)} style={{ height: 30, maxWidth: 180 }} />}
               {(n.status === 'recorded' || n.status === 'failed') && (
                 <button
                   type="button"

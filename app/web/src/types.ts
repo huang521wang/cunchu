@@ -224,14 +224,15 @@ export interface AllData {
 export interface LessonNote extends Base {
   title: string;
   course?: string;
-  date: string;
-  /** 秒数（0 = 未知，比如上传的文件） */
-  duration: number;
-  /** 相对数据目录的音频路径，如 recordings/xxx.webm */
-  audioFile: string;
+  /** 学习日期（YYYY-MM-DD）。学习通管道导入的条目可能缺失，渲染方需兜底 createdAt */
+  date?: string;
+  /** 秒数（0 或缺失 = 未知，比如上传的文件、非录音条目） */
+  duration?: number;
+  /** 相对数据目录的音频路径，如 recordings/xxx.webm（非录音条目没有） */
+  audioFile?: string;
   status: 'recorded' | 'transcribing' | 'transcribed' | 'summarizing' | 'done' | 'failed';
-  transcript: string;
-  summary: string;
+  transcript?: string;
+  summary?: string;
   error?: string;
 }
 
