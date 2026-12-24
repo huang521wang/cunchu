@@ -142,7 +142,8 @@ body:has(.assistant-toolbox) #moli-brain-toggle {
     right: 16px;
     bottom: 64px;
     width: min(560px, 44vw);
-    z-index: 70;
+    /* 必须低于 .modal-mask(50)：悬浮抽屉若压过模态，快捷弹窗按钮会被盖住（12-24 e2e 实锤） */
+    z-index: 45;
     display: flex;
     flex-direction: column;
     overflow: hidden;

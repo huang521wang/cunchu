@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server/server.js",
-    "build:web": "npm --prefix web run build",
+    "build:web": "npm --prefix web run build && node web/polish/inject.mjs",
     "e2e:serve": "npm run build:web && node server/server.js",
     "test:server": "node --test",
     "test:e2e": "playwright test",
