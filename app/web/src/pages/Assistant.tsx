@@ -1,23 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/StoreContext';
 import { today, weekdayIndex, addDays, fmtCN, fmtTime, localDay } from '../lib/date';
 import type { MealDay, PageKey } from '../types';
 import { Modal, Toast } from '../components/common';
-import MemoryTree from '../components/MemoryTree';
-import Materials from '../components/Materials';
 import PersonaCard from '../components/PersonaCard';
-import ScreenTab from '../components/ScreenTab';
-import Today from './Today';
-import Study from './Study';
-import Fitness from './Fitness';
-import Diet from './Diet';
-import Games from './Games';
-import Media from './Media';
-import Dev from './Dev';
-import Consulting from './Consulting';
-import Design from './Design';
 import Home from './Home';
-import SettingsPage from './Settings';
+// v1.70 性能：工具箱各页改懒加载分包——首屏只解析壳层，切到哪个页签才下载并执行哪一块
+const MemoryTree = lazy(() => import('../components/MemoryTree'));
+const Materials = lazy(() => import('../components/Materials'));
+const ScreenTab = lazy(() => import('../components/ScreenTab'));
+const Today = lazy(() => import('./Today'));
+const Study = lazy(() => import('./Study'));
+const Fitness = lazy(() => import('./Fitness'));
+const Diet = lazy(() => import('./Diet'));
+const Games = lazy(() => import('./Games'));
+const Media = lazy(() => import('./Media'));
+const Dev = lazy(() => import('./Dev'));
+const Consulting = lazy(() => import('./Consulting'));
+const Design = lazy(() => import('./Design'));
+const SettingsPage = lazy(() => import('./Settings'));
 import { BRANCHES } from '../lib/branches';
 import type { BranchKey } from '../lib/branches';
 import { parseStudyText } from '../lib/parseStudy';
@@ -2282,6 +2283,7 @@ export default function Assistant() {
               ))}
             </div>
             <div className="toolbox-body">
+              <Suspense fallback={<div data-testid="toolbox-loading" style={{ padding: '36px 18px', textAlign: 'center', opacity: 0.75 }}>🌸 正在打开…</div>}>
               {tool === 'overview' && <Home onNavigate={openTool} />}
               {tool === 'today' && <Today />}
               {tool === 'study' && <Study />}
@@ -2309,6 +2311,7 @@ ${text}
               {tool === 'memory' && <MemoryTree />}
               {tool === 'screen' && <ScreenTab />}
               {tool === 'settings' && <SettingsPage />}
+              </Suspense>
             </div>
           </aside>
         )}
