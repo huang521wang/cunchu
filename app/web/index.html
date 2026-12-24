@@ -21,5 +21,40 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      // 白屏自愈（防呆）：入口 JS 因旧缓存/坏SW没跑起来时，自动清一次重载；再失败给手动出口
+      (function () {
+        var HEAL_KEY = 'workbench-white-healed';
+        setTimeout(function () {
+          try {
+            var root = document.getElementById('root');
+            if (!root || root.childElementCount > 0) return; // 正常，什么都不做
+            var already = false;
+            try { already = sessionStorage.getItem(HEAL_KEY) === '1'; sessionStorage.setItem(HEAL_KEY, '1'); } catch (e) {}
+            if (!already) {
+              // 第一自救：注销所有 Service Worker + 清 CacheStorage，然后强刷一次
+              (navigator.serviceWorker && navigator.serviceWorker.getRegistrations
+                ? Promise.all(navigator.serviceWorker.getRegistrations().then(function (rs) {
+                    return Promise.all((rs || []).map(function (r) { return r.unregister(); }));
+                  }))
+                : Promise.resolve()
+              ).then(function () {
+                return window.caches ? caches.keys().then(function (ks) {
+                  return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+                }) : null;
+              }).then(function () { location.reload(); }).catch(function () { location.reload(); });
+              return;
+            }
+            // 第二出口：还是白 → 不再自动刷，告诉用户怎么办
+            root.innerHTML =
+              '<div style="max-width:420px;margin:18vh auto;padding:24px;font-size:15px;line-height:1.9;color:#5b4655;text-align:center">' +
+              '🌸 页面脚本没能加载（多半是浏览器缓存卡在旧版本）<br>' +
+              '<button onclick="location.reload(true)" style="margin-top:8px;padding:10px 22px;border-radius:12px;border:0;background:#f7a8c4;color:#fff;font-size:15px;cursor:pointer">再试一次</button>' +
+              '<div style="margin-top:14px;font-size:12px;color:#8b7684">仍不行：按 Ctrl+Shift+R 强制刷新，或地址栏左侧「查看网站信息」→ 清除数据</div>' +
+              '</div>';
+          } catch (e) {}
+        }, 6000);
+      })();
+    </script>
   </body>
 </html>
