@@ -1,7 +1,10 @@
-param([string]$Path)
+﻿param([string]$Path)
 # Windows 自带 OCR（离线）：识别图片文字，逐行输出
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File win-ocr.ps1 -Path xxx.png
 $ErrorActionPreference = 'Stop'
+# 防呆：stdout 固定 UTF-8（无 BOM）。Windows PowerShell 重定向下默认按 OEM/GBK 码页写出，
+# Node execFile 按 UTF-8 解码会把中文 OCR 永久打成 U+FFFD（2026-12-18 phone-eye 实录事故）。
+$OutputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $Path = $Path -replace '/', '\'
 [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime] | Out-Null
 [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType = WindowsRuntime] | Out-Null
