@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="工作台" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI 助手</title>
+    <title>AI 助手 v1.69.3</title>
     <script>
       // 注册 service worker（本机 localhost 下生效；局域网 http 下浏览器会静默跳过）
       if ('serviceWorker' in navigator) {
@@ -22,36 +22,46 @@
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
     <script>
-      // 白屏自愈（防呆）：入口 JS 因旧缓存/坏SW没跑起来时，自动清一次重载；再失败给手动出口
+      // 白屏自愈（防呆）：入口脚本/样式 404（旧缓存指向已删文件）或 6 秒没挂上 React → 清缓存重载一次；再失败给手动出口
       (function () {
         var HEAL_KEY = 'workbench-white-healed';
+        var healing = false;
+        function heal() {
+          if (healing) return;
+          healing = true;
+          var already = false;
+          try { already = sessionStorage.getItem(HEAL_KEY) === '1'; sessionStorage.setItem(HEAL_KEY, '1'); } catch (e) {}
+          if (already) { showFallback(); return; }
+          (navigator.serviceWorker && navigator.serviceWorker.getRegistrations
+            ? Promise.all(navigator.serviceWorker.getRegistrations().then(function (rs) {
+                return Promise.all((rs || []).map(function (r) { return r.unregister(); }));
+              }))
+            : Promise.resolve()
+          ).then(function () {
+            return window.caches ? caches.keys().then(function (ks) {
+              return Promise.all(ks.map(function (k) { return caches.delete(k); }));
+            }) : null;
+          }).then(function () { location.replace(location.pathname + '?r=' + Date.now()); }).catch(function () { location.reload(); });
+        }
+        function showFallback() {
+          var root = document.getElementById('root');
+          if (!root || root.childElementCount > 0) return;
+          root.innerHTML =
+            '<div style="max-width:420px;margin:18vh auto;padding:24px;font-size:15px;line-height:1.9;color:#5b4655;text-align:center">' +
+            '🌸 页面脚本没能加载（多半是浏览器缓存卡在旧版本）<br>' +
+            '<button onclick="location.replace(location.pathname+\'?r=\'+Date.now())" style="margin-top:8px;padding:10px 22px;border-radius:12px;border:0;background:#f7a8c4;color:#fff;font-size:15px;cursor:pointer">再试一次</button>' +
+            '<div style="margin-top:14px;font-size:12px;color:#8b7684">仍不行：按 Ctrl+Shift+R 强制刷新，或地址栏左侧「查看网站信息」→ 清除数据</div>' +
+            '</div>';
+        }
+        // 资源 404：立刻抢救，不等超时
+        window.addEventListener('error', function (e) {
+          var el = e && e.target;
+          if (el && (el.tagName === 'SCRIPT' || el.tagName === 'LINK') && /\/assets\//.test(el.src || el.href || '')) heal();
+        }, true);
         setTimeout(function () {
           try {
             var root = document.getElementById('root');
-            if (!root || root.childElementCount > 0) return; // 正常，什么都不做
-            var already = false;
-            try { already = sessionStorage.getItem(HEAL_KEY) === '1'; sessionStorage.setItem(HEAL_KEY, '1'); } catch (e) {}
-            if (!already) {
-              // 第一自救：注销所有 Service Worker + 清 CacheStorage，然后强刷一次
-              (navigator.serviceWorker && navigator.serviceWorker.getRegistrations
-                ? Promise.all(navigator.serviceWorker.getRegistrations().then(function (rs) {
-                    return Promise.all((rs || []).map(function (r) { return r.unregister(); }));
-                  }))
-                : Promise.resolve()
-              ).then(function () {
-                return window.caches ? caches.keys().then(function (ks) {
-                  return Promise.all(ks.map(function (k) { return caches.delete(k); }));
-                }) : null;
-              }).then(function () { location.reload(); }).catch(function () { location.reload(); });
-              return;
-            }
-            // 第二出口：还是白 → 不再自动刷，告诉用户怎么办
-            root.innerHTML =
-              '<div style="max-width:420px;margin:18vh auto;padding:24px;font-size:15px;line-height:1.9;color:#5b4655;text-align:center">' +
-              '🌸 页面脚本没能加载（多半是浏览器缓存卡在旧版本）<br>' +
-              '<button onclick="location.reload(true)" style="margin-top:8px;padding:10px 22px;border-radius:12px;border:0;background:#f7a8c4;color:#fff;font-size:15px;cursor:pointer">再试一次</button>' +
-              '<div style="margin-top:14px;font-size:12px;color:#8b7684">仍不行：按 Ctrl+Shift+R 强制刷新，或地址栏左侧「查看网站信息」→ 清除数据</div>' +
-              '</div>';
+            if (root && root.childElementCount === 0) heal(); // 空态才出手，正常渲染零干预
           } catch (e) {}
         }, 6000);
       })();
