@@ -5,11 +5,16 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { makeCleanup } from './cleanup.mjs';
 
 const pexec = promisify(execFile);
 const ADB = 'D:\\platform-tools\\adb.exe';
 const BASE = 'http://127.0.0.1:8787';
 const LOG = 'D:\\long.app\\app\\tools\\phone-watch\\watch.log';
+// 囤帧闭环目录：与本脚本同级的 pending/ 与 quarantine/
+const CLEAN = makeCleanup(path.dirname(fileURLToPath(import.meta.url)));
 
 const args = process.argv.slice(2);
 const ONCE = args.includes('--once');
@@ -81,6 +86,15 @@ async function finishSession() {
 
 async function main() {
   log(`手机眼睛启动：无线=${WIFI_TARGET} / USB=${USB_SERIAL} 间隔=${INTERVAL / 1000}s 会话=${WINDOW / 60000}min${ONCE ? '（试跑模式）' : ''}`);
+  // 启动兜底（第六节）：空件即删、超48h挪隔离、隔离7天过期删；然后把上次囤的帧补交出去
+  try {
+    const sw = CLEAN.sweep();
+    if (sw.removed || sw.moved) log(`清理兜底：删 ${sw.removed} 个、挪隔离 ${sw.moved} 个`);
+    if (CLEAN.pendingCount()) {
+      const d = await CLEAN.drain(pushFrame);
+      if (d.sent || d.quarantined) log(`上次囤帧补交：送出 ${d.sent}${d.quarantined ? `、隔离 ${d.quarantined}` : ''}${d.paused ? '（服务器仍不可达，继续囤着）' : ''}`);
+    }
+  } catch (e) { log(`启动清理异常（不影响本轮观察）：${String(e.message || e).slice(0, 80)}`); }
   let winStart = Date.now();
   let count = 0;
   let ticks = 0;
@@ -103,13 +117,27 @@ async function main() {
         if (skippedDup % 12 === 1) log(`画面没变化（锁屏/静止），跳过（已连续跳 ${skippedDup} 次）`);
       } else {
         lastHash = h;
-        const j = await pushFrame(buf);
-        count++;
-        if (count % 5 === 1) log(`已投喂第 ${j.frames} 帧`);
-        if (!ONCE && Date.now() - winStart > WINDOW) {
-          await finishSession();
-          winStart = Date.now();
-          skippedDup = 0;
+        let j = null;
+        try {
+          j = await pushFrame(buf);
+        } catch (e) {
+          // 投喂失败：囤本地待补交（第六节闭环：电脑断/服务崩都不丢帧）
+          CLEAN.savePending(buf, h.slice(0, 8));
+          log(`投喂失败：已囤帧（待补 ${CLEAN.pendingCount()}），恢复后自动补交——${String(e.message || e).slice(0, 60)}`);
+          try {
+            const d = await CLEAN.drain(pushFrame);
+            if (d.sent) log(`即时补交 ${d.sent} 张${d.paused ? '（服务器又断了，剩下继续囤）' : ''}`);
+            if (d.quarantined) log(`${d.quarantined} 张连续传不上，已挪进隔离夹`);
+          } catch { /* 下轮再试 */ }
+        }
+        if (j) {
+          count++;
+          if (count % 5 === 1) log(`已投喂第 ${j.frames} 帧`);
+          if (!ONCE && Date.now() - winStart > WINDOW) {
+            await finishSession();
+            winStart = Date.now();
+            skippedDup = 0;
+          }
         }
       }
     } catch (e) {

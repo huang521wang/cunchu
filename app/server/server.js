@@ -4537,7 +4537,7 @@ export function createApp(store) {
   app.post('/api/screen/finish', async (req, res) => {
     const dir = SCREEN_DIR();
     const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.png')) : [];
-    if (!files.length) return res.json({ items: [], summary: '这次没有记录到画面' });
+    if (!files.length) return res.json({ items: [], summary: '这次没有记录到画面', saved: true });
     const texts = [];
     const seen = new Set();
     for (const f of files) {
@@ -4569,7 +4569,7 @@ export function createApp(store) {
         // 删不掉下次再清
       }
     }
-    if (!texts.length) return res.json({ items: [], summary: '画面里没认出文字（换清晰一点的页面试试）' });
+    if (!texts.length) return res.json({ items: [], summary: '画面里没认出文字（换清晰一点的页面试试）', saved: true });
     const combined = texts.join('\n').slice(0, 2500);
     const answer = await quickModelText(
       store,
@@ -4615,7 +4615,7 @@ export function createApp(store) {
       while (q.length > 6) q.shift();
       store.save();
     }
-    res.json({ items, summary: combined.slice(0, 600) });
+    res.json({ items, summary: combined.slice(0, 600), saved: true });
   });
 
   // 设计概念稿（本地演示页面）：从工作台里一键打开，不联网
