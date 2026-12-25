@@ -1208,10 +1208,14 @@ export function createApp(store) {
     } catch {
       return null;
     }
+    const list = store.db.data.creations || (store.db.data.creations = []);
+    // v1.72.1 防重复量产（阿珑 2026-12-25 批示）：同名作品原地翻新（替换文件、保留 id/createdAt），
+    // 只有全新节目才新增——完善可以，堆重复不行。
+    const old = list.find((c) => c.title === made.title);
     const rec = {
-      id: crypto.randomUUID(),
-      seq: store.nextSeq(),
-      createdAt: now(),
+      id: old ? old.id : crypto.randomUUID(),
+      seq: old ? old.seq : store.nextSeq(),
+      createdAt: old ? old.createdAt : now(),
       updatedAt: now(),
       kind: made.kind,
       title: made.title,
@@ -1220,10 +1224,15 @@ export function createApp(store) {
       say: made.say,
       auto: !!auto,
     };
-    (store.db.data.creations || (store.db.data.creations = [])).push(rec);
-    while (store.db.data.creations.length > 200) {
-      const old = store.db.data.creations.shift();
-      try { fs.unlinkSync(path.join(PLAY_DIR, old.file)); } catch { /* 忽略 */ }
+    if (old) {
+      if (old.file && old.file !== made.file) { try { fs.unlinkSync(path.join(PLAY_DIR, old.file)); } catch { /* 旧件已不在 */ } }
+      list[list.indexOf(old)] = rec;
+    } else {
+      list.push(rec);
+    }
+    while (list.length > 200) {
+      const drop = list.shift();
+      try { fs.unlinkSync(path.join(PLAY_DIR, drop.file)); } catch { /* 忽略 */ }
     }
     store.db.data.chatMessages.push({
       id: crypto.randomUUID(),
@@ -1231,10 +1240,10 @@ export function createApp(store) {
       createdAt: now(),
       updatedAt: now(),
       role: 'assistant',
-      content: '🛠️ 小桌子新作《' + made.title + '》！' + made.say + '（去「她的小桌子」页面玩）',
+      content: (old ? '🔧 小桌子把《' + made.title + '》翻新了一版！' : '🛠️ 小桌子新作《' + made.title + '》！') + made.say + '（去「她的小桌子」页面玩）',
       source: 'playground',
     });
-    recordGrowthEvent('play', '她亲手做了个《' + made.title + '》玩，' + made.say);
+    recordGrowthEvent('play', old ? '她把《' + made.title + '》翻新完善了一版' : '她亲手做了个《' + made.title + '》玩，' + made.say);
     store.save();
     return rec;
   }

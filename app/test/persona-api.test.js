@@ -83,15 +83,18 @@ test('她：tick 在活跃时保持在线；聊天会刷新 lastActiveAt', async
     const out = await r.json();
     assert.equal(out.state, 'online');
 
-    // 聊天后 lastActiveAt 更新（wakeLine 应为空）
+    // 聊天后 lastActiveAt 必须前进（wakeLine 应为空）。
+    // 防呆（2026-12-25 并发压力实测）：无模型兜底时 chat-once 自身可拖 30s+，
+    // 用"距 now 的 gap"断言会把等待耗时算进去造成假失败——改为断言时间戳相对刷新前"前进"，与耗时无关。
+    const before = (await (await fetch(`${t.base}/api/persona`)).json()).persona.lastActiveAt;
     await fetch(`${t.base}/api/chat-once`, {
       method: 'POST',
       headers: J,
       body: JSON.stringify({ messages: [{ role: 'user', content: '在吗' }] }),
     });
     const g = await (await fetch(`${t.base}/api/persona`)).json();
-    const gap = Date.now() - new Date(g.persona.lastActiveAt).getTime();
-    assert.ok(gap < 10 * 1000, '聊天应该刷新 lastActiveAt');
+    assert.ok(new Date(g.persona.lastActiveAt).getTime() > new Date(before ?? 0).getTime(),
+      '聊天应该刷新 lastActiveAt（before=' + before + ' after=' + g.persona.lastActiveAt + '）');
     assert.equal(g.wakeLine, null);
   } finally {
     await t.close();
