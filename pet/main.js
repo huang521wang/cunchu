@@ -1,6 +1,7 @@
 // 月虹桌宠 · 主进程：透明置顶小人 + 托盘 + 看电视进程管理
 const { app, BrowserWindow, Tray, Menu, ipcMain, shell, powerMonitor } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const { spawn, execFile } = require('child_process');
 
 const NODE = 'C:\\Program Files\\nodejs\\New Folder\\node.exe';
@@ -122,6 +123,17 @@ async function refreshShift() {
   }
 }
 setInterval(refreshShift, 60000);
+// v1.71 工作台遥控：设置页写旗标文件，这里轮询应用（1.5s 内响应；只认变化，防抖）
+const VIS_FLAG = path.join('D:', '月虹桌宠', 'pet-vis.flag');
+let lastVis = 'show';
+setInterval(() => {
+  let v = '';
+  try { v = fs.readFileSync(VIS_FLAG, 'utf8').trim(); } catch { return; } // 没旗标=不动
+  if (!v || v === lastVis) return;
+  lastVis = v;
+  if (!win || win.isDestroyed()) return;
+  if (v === 'hide') win.hide(); else win.show();
+}, 1500);
 ipcMain.handle('shift-cycle', async () => {
   const next = { auto: 'her', her: 'watch', watch: 'auto' }[shiftMode] || 'her';
   try {

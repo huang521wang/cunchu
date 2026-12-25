@@ -1387,6 +1387,59 @@ export function createApp(store) {
     res.json({ ok: true, shift: b.shift });
   });
 
+  // ---- 桌宠遥控（v1.71）：设置页开关机/显隐；桌宠本体每 1.5s 轮询旗标文件 ----
+  const PET_DIR = 'D:\\月虹桌宠';
+  const PET_VBS = path.join(PET_DIR, 'autostart-pet.vbs');
+  const PET_FLAG = path.join(PET_DIR, 'pet-vis.flag');
+  let petStatusCache = { at: 0, pid: 0 };
+  const findPetPid = () => new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-Command', "(Get-CimInstance Win32_Process -Filter \"Name='electron.exe'\" | Where-Object { $_.CommandLine -like '*月虹桌宠*' } | Select-Object -First 1).ProcessId"],
+      { windowsHide: true, timeout: 6000, maxBuffer: 1 << 16 },
+      (err, stdout) => {
+        const pid = parseInt(String(stdout || '').trim(), 10);
+        resolve(!err && pid > 0 ? pid : 0);
+      },
+    );
+  });
+  app.get('/api/pet/status', async (req, res) => {
+    if (Date.now() - petStatusCache.at > 3000) {
+      const pid = await findPetPid();
+      petStatusCache = { at: Date.now(), pid };
+    }
+    let vis = 'show';
+    try { vis = (fs.readFileSync(PET_FLAG, 'utf8').trim() || 'show'); } catch { /* 没旗标文件视为 show */ }
+    res.json({ running: petStatusCache.pid > 0, pid: petStatusCache.pid, vis });
+  });
+  app.post('/api/pet/start', async (req, res) => {
+    if (!fs.existsSync(PET_VBS)) return res.status(503).json({ error: '找不到桌宠启动器（D 盘没挂上？）：' + PET_VBS });
+    if (await findPetPid()) return res.json({ ok: true, already: true, note: '她已经在桌上啦' });
+    try {
+      spawn('wscript.exe', [PET_VBS], { detached: true, windowsHide: true }).unref();
+    } catch (e) {
+      return res.status(500).json({ error: '拉不起来：' + e.message });
+    }
+    petStatusCache = { at: 0, pid: 0 };
+    res.json({ ok: true, waking: true, note: '已叫醒，3~5 秒后出现在桌面' });
+  });
+  app.post('/api/pet/stop', async (req, res) => {
+    const pid = await findPetPid();
+    if (!pid) return res.json({ ok: true, already: true, note: '她本来就不在' });
+    const kill = (args) => new Promise((r) => execFile('taskkill.exe', ['/PID', String(pid), ...args], { windowsHide: true, timeout: 8000 }, () => r()));
+    await kill(['/T']); // 先温和关窗（Electron 收到 close 自行退出）
+    await new Promise((r) => setTimeout(r, 1500));
+    if (await findPetPid()) await kill(['/T', '/F']); // 赖着不走才强杀
+    petStatusCache = { at: 0, pid: 0 };
+    res.json({ ok: true, note: '她睡了' });
+  });
+  app.post('/api/pet/vis', async (req, res) => {
+    const want = req.body && req.body.vis === 'hide' ? 'hide' : 'show';
+    if (!(await findPetPid())) return res.status(400).json({ error: '她现在不在桌上，先「把她叫醒」' });
+    try { fs.writeFileSync(PET_FLAG, want); } catch (e) { return res.status(500).json({ error: '旗标写不了：' + e.message }); }
+    res.json({ ok: true, vis: want, note: want === 'hide' ? '1.5 秒内打瞌睡' : '1.5 秒内出来' });
+  });
+
   // ---- 知识提案通道：模型/桌宠的观察成果直接进知识库待审区（阿珑批准才生效） ----
   const KB_PENDING_DIR = 'D:\\知识库\\_待审区';
   app.post('/api/kb/propose', (req, res) => {

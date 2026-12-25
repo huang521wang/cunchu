@@ -16,6 +16,51 @@ interface ModelStatusRow {
   note?: string;
 }
 
+/** 月虹桌宠开关（v1.71）：唤醒/去睡 + 显示/隐身，全部走本机 /api/pet/* */
+function PetCard() {
+  const [st, setSt] = useState<{ running: boolean; vis: string; pid?: number } | null>(null);
+  const [tip, setTip] = useState('');
+  const load = () => { pFetch('/api/pet/status').then((r) => r.json()).then((j) => setSt(j)).catch(() => setSt(null)); };
+  useEffect(() => { load(); const iv = setInterval(load, 5000); return () => { clearInterval(iv); }; }, []);
+  const act = async (url: string, body?: Record<string, string>) => {
+    setTip('……');
+    try {
+      const r = await pFetch(url, body
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+        : { method: 'POST' });
+      const j = await r.json().catch(() => ({} as Record<string, unknown>));
+      setTip(String(j.error || j.note || (r.ok ? '✓' : '没应答')));
+    } catch { setTip('请求失败'); }
+    setTimeout(load, 900);
+    setTimeout(() => setTip(''), 5000);
+  };
+  return (
+    <div className="card" data-testid="pet-card">
+      <div className="card-head"><span className="card-title">🐾 月虹桌宠</span></div>
+      <div className="input-row" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
+        <span data-testid="pet-state" className="row-sub" style={{ marginRight: 10 }}>
+          {st === null ? '❔ 状态未知'
+            : st.running ? `🟢 在桌上（PID ${st.pid}${st.vis === 'hide' ? '，正打瞌睡' : ''}）` : '⚪ 已关机'}
+        </span>
+        {(!st || !st.running) ? (
+          <button className="btn btn-primary btn-sm" data-testid="pet-start" onClick={() => act('/api/pet/start')}>把她叫醒</button>
+        ) : (
+          <>
+            <button className="btn btn-sm" data-testid="pet-vis" onClick={() => act('/api/pet/vis', { vis: st.vis === 'hide' ? 'show' : 'hide' })}>
+              {st.vis === 'hide' ? '👀 出来' : '😴 打瞌睡'}
+            </button>{' '}
+            <button className="btn btn-blue btn-sm" data-testid="pet-stop" onClick={() => act('/api/pet/stop')}>让她去睡</button>
+          </>
+        )}
+        {tip && <span className="row-sub" style={{ marginLeft: 8 }}>{tip}</span>}
+      </div>
+      <p className="row-sub" style={{ margin: '6px 0 0' }}>
+        全部本机操作：叫醒=静默启动桌宠进程；打瞌睡=隐身但还在值班；去睡=结束进程（托盘同样能操作）
+      </p>
+    </div>
+  );
+}
+
 /** 常用服务商预设：一击填好地址（模型名只是建议，可以改/也可以测试后拉取） */
 const MODEL_PRESETS: { id: string; label: string; type: ModelEntry['type']; baseUrl: string; model: string; hint?: string }[] = [
   {
@@ -432,6 +477,7 @@ export default function SettingsPage() {
       <h1 className="page-title">数据与设置</h1>
 
       <div className="stack">
+        <PetCard />
         <div className="card">
           <div className="card-head">
             <span className="card-title">备份</span>
