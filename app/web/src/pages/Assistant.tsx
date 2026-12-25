@@ -361,10 +361,30 @@ export default function Assistant() {
     () => [...data.chatMessages].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)),
     [data.chatMessages],
   );
+  // v1.72 首屏提速：聊天流窗口化——默认只渲染最近 80 条，点「加载更早」再往前扩，
+  // 根治 1129 条全量挂载造成的单笔 ~1.4s 主线程渲染卡顿。
+  const [historyWindow, setHistoryWindow] = useState(80);
+  const shownHistory = useMemo(
+    () => chatHistory.slice(Math.max(0, chatHistory.length - historyWindow)),
+    [chatHistory, historyWindow],
+  );
+  const hiddenEarlier = chatHistory.length - shownHistory.length;
+  const loadEarlier = () => {
+    const el = listRef.current;
+    const prevH = el ? el.scrollHeight : 0;
+    const prevTop = el ? el.scrollTop : 0;
+    setHistoryWindow((w) => w + 80);
+    // 在顶部加载更早内容会撑高上方高度，用 useLayoutEffect 下一帧补回滚动位置，视口原地不动
+    requestAnimationFrame(() => {
+      const e2 = listRef.current;
+      if (e2) e2.scrollTop = e2.scrollHeight - prevH + prevTop;
+    });
+  };
+
   /** 按"天"分组：每天一段（旧的一天在前），段头带"清除这天" */
   const chatDays = useMemo(() => {
     const map = new Map<string, typeof chatHistory>();
-    for (const m of chatHistory) {
+    for (const m of shownHistory) {
       const k = localDay(m.createdAt);
       const list = map.get(k);
       if (list) list.push(m);
@@ -373,7 +393,7 @@ export default function Assistant() {
     return [...map.entries()]
       .sort((a, b) => (a[0] < b[0] ? -1 : 1))
       .map(([key, items]) => ({ key, items }));
-  }, [chatHistory]);
+  }, [shownHistory]);
   const [clearDay, setClearDay] = useState<string | null>(null);
   const [clearAllArmed, setClearAllArmed] = useState(false);
   const [streaming, setStreaming] = useState<null | { content: string; reasoning: string }>(null);
@@ -1490,6 +1510,18 @@ export default function Assistant() {
                     <br />
                     对话记录按天分组、一直保留（存在你自己的电脑里），每段可以单独「清除这天」；完全离线，不联网。
                     </div>
+                  </div>
+                )}
+                {hiddenEarlier > 0 && (
+                  <div style={{ textAlign: 'center', padding: '8px 0 12px' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-testid="chat-load-earlier"
+                      onClick={loadEarlier}
+                    >
+                      ☝️ 加载更早的 {hiddenEarlier} 条
+                    </button>
                   </div>
                 )}
                 {chatDays.map((d, di) => (
