@@ -48,9 +48,20 @@ ipcMain.on('pet-move', (e, dx, dy) => {
   if (!win) return;
   const wa = require('electron').screen.getPrimaryDisplay().workArea;
   const [x0, y0] = win.getPosition();
-  const nx = Math.min(Math.max(x0 + dx, wa.x + 2), wa.x + wa.width - 384);
-  const ny = Math.min(Math.max(y0 + dy, wa.y + 2), wa.y + wa.height - 436);
+  const nx = Math.min(Math.max(x0 + dx, wa.x - 93), wa.x + wa.width - 289);
+  const ny = Math.min(Math.max(y0 + dy, wa.y - 157), wa.y + wa.height - 379);
   win.setPosition(nx, ny); // 只移动不缩窗（旧版 setBounds 会把窗裁回 250 宽，右侧按钮就是这么没的）
+});
+// v1.71.1 绝对锚定落位：渲染端拖起时取一次窗口原点，之后每帧直接给目标坐标——
+// 不再"读位置+加增量"，125% DPI 取整残差不累积，右下飘逸根治。
+// 夹取按鱼身（窗口内 x95..287 / y159..377）算，透明边允许越界 → 她能贴屏幕最右/最底。
+ipcMain.handle('pet-anchor', () => (win ? win.getPosition() : [0, 0]));
+ipcMain.on('pet-move-to', (e, ax, ay) => {
+  if (!win) return;
+  const wa = require('electron').screen.getPrimaryDisplay().workArea;
+  const nx = Math.min(Math.max(ax, wa.x - 93), wa.x + wa.width - 289);
+  const ny = Math.min(Math.max(ay, wa.y - 157), wa.y + wa.height - 379);
+  win.setPosition(nx, ny);
 });
 
 function startTv(kw, minutes) {
@@ -91,7 +102,7 @@ ipcMain.on('pet-walk', (e, targetX) => {
     x += step;
     const hop = Math.round(Math.sin(x / 14) * 4);
     win.setBounds({ x, y: y0 + hop, width: 382, height: 434 });
-    if ((dir > 0 && x >= targetX) || (dir < 0 && x <= targetX) || x < wa.x || x > wa.x + wa.width - 382) {
+    if ((dir > 0 && x >= targetX) || (dir < 0 && x <= targetX) || x < wa.x - 93 || x > wa.x + wa.width - 289) {
       clearInterval(walkTimer); walkTimer = null;
       ipcMain.emit('pet-arrived');
       win.webContents.send('pet-arrived');

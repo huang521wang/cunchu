@@ -11,7 +11,7 @@ html,body{margin:0;background:transparent;overflow:hidden;user-select:none;font-
 #stage.open #bubble{opacity:0;pointer-events:none}
 #fishWrap{position:absolute;bottom:44px;left:50%;transform:translateX(-50%);width:148px;height:168px;cursor:grab}
 #fishWrap.dragging{cursor:grabbing}
-#fish{width:100%;height:100%;object-fit:contain}
+#fish{width:100%;height:100%;object-fit:contain;transition:transform .28s ease,opacity .16s ease}
 #memeflash{position:absolute;bottom:44px;left:50%;transform:translateX(-50%);width:148px;height:168px;object-fit:contain;display:none;border-radius:16px}
 #lvchip{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:10px;background:#eaf3ff;border:1px solid #b8d4ff;color:#4a72b8;border-radius:8px;padding:1px 8px;white-space:nowrap}
 #crown{position:absolute;top:48px;left:50%;transform:translateX(-50%);font-size:17px;display:none;z-index:4}
@@ -91,12 +91,21 @@ function studyLoop(on){
   else play('anim/idle.webm', false);
 }
 let cur = 'anim/idle.webm', oneShot = false, ending = false;
-V.addEventListener('error', ()=>{ if (cur !== 'anim/idle.webm') { cur='anim/idle.webm'; oneShot=false; V.src='anim/idle.webm'; V.play().catch(()=>{}); } });
+V.addEventListener('error', ()=>{ if (cur !== 'anim/idle.webm') { cur='anim/idle.webm'; oneShot=false; V.src='anim/idle.webm'; V.style.opacity='1'; V.play().catch(()=>{}); } });
+let fadeT = null, swapT = null;
 function play(src, once){
-  if (src !== cur && !src.startsWith('anim/idle')) { /* 换源前预检存在性靠 error 事件兜底 */ }
   if (cur === src && !once && !oneShot) return;
   cur = src; oneShot = !!once; ending = false;
-  V.src = src; V.loop = !once; V.currentTime = 0; V.play().catch(()=>{});
+  // v1.71.1 柔切：旧帧淡出→换源→新帧淡入，消除换姿势硬跳闪断；500ms 兜底保证画面必回
+  clearTimeout(fadeT); clearTimeout(swapT);
+  V.style.opacity = '0';
+  swapT = setTimeout(() => {
+    V.src = src; V.loop = !once;
+    const show = () => { V.style.opacity = '1'; };
+    V.addEventListener('loadeddata', show, { once: true });
+    V.play().catch(show);
+    fadeT = setTimeout(show, 500);
+  }, 110);
 }
 V.addEventListener('ended', ()=>{ if (oneShot && !ending){ ending = true; play('anim/idle.webm', false); } });
 function react(){ play(CLICKS[Math.floor(Math.random()*CLICKS.length)], true); }
@@ -206,15 +215,29 @@ function say(t,ms){ B.textContent=t; B.classList.add('show'); clearTimeout(hideT
 const idleCh=['咕嘟…','摇摇尾巴','想学新东西','阿珑阿珑','翻个跟头','思考AGI中'];
 setInterval(()=>{ if(duty!=='watch' && !B.classList.contains('show') && Math.random()<.5) say(idleCh[Math.floor(Math.random()*idleCh.length)]); }, 15000);
 setTimeout(()=>say('点我有菜单🐟', 4000), 900);
-// 拖拽 vs 点击
-let down=null, moved=0;
-W.addEventListener('mousedown', e=>{ down={x:e.clientX,y:e.clientY}; moved=0; W.classList.add('dragging'); play('anim/drag.webm', false); });
-addEventListener('mousemove', e=>{ if(!down)return; const dx=e.movementX, dy=e.movementY; moved+=Math.abs(dx)+Math.abs(dy); if(moved>6) ipcRenderer.send('pet-move', dx, dy); });
+// 拖拽 vs 点击（v1.71.1 绝对锚定：按下取窗口原点，之后按光标屏幕位移直接落位，残差不累积）
+let down=null, moved=0, anchor=null, rafId=0, pending=null;
+W.addEventListener('mousedown', async e=>{
+  if (e.button !== 0) return;
+  down={x:e.clientX,y:e.clientY}; moved=0; W.classList.add('dragging'); play('anim/drag.webm', false);
+  anchor=null;
+  try { const [wx,wy]=await ipcRenderer.invoke('pet-anchor'); anchor={sx:e.screenX,sy:e.screenY,wx,wy}; } catch { /* 拿不到就退回增量法 */ }
+});
+addEventListener('mousemove', e=>{
+  if(!down) return;
+  moved+=Math.abs(e.movementX||0)+Math.abs(e.movementY||0);
+  if(moved<=6) return;
+  if (anchor) {
+    pending={x:anchor.wx+(e.screenX-anchor.sx), y:anchor.wy+(e.screenY-anchor.sy)};
+    if(!rafId) rafId=requestAnimationFrame(()=>{ rafId=0; if(pending){ ipcRenderer.send('pet-move-to', pending.x, pending.y); pending=null; } });
+  } else ipcRenderer.send('pet-move', e.movementX||0, e.movementY||0);
+});
 addEventListener('mouseup', ()=>{
   if(down){
     if(moved<=6) toggleMenu();
     else if(menuOpen) setMenu(false);
-    down=null; W.classList.remove('dragging'); play('anim/idle.webm', false);
+    down=null; anchor=null; pending=null; if(rafId){ cancelAnimationFrame(rafId); rafId=0; }
+    W.classList.remove('dragging'); play('anim/idle.webm', false);
   }
 });
 // 点空白处收起菜单
@@ -240,8 +263,14 @@ function pixelHit(x, y) {
   if (!_hd) return true;
   const r = V.getBoundingClientRect();
   if (!r.width || !r.height) return false;
-  const px = Math.floor((x - r.left) / r.width * _hw);
-  const py = Math.floor((y - r.top) / r.height * _hh);
+  // v1.71.1：#fish 是 object-fit:contain，画面在元素里居中留边——判定必须先换算
+  // 真实画面矩形（原先把采样网格直接铺满元素框，判定区整体错位=身子旁幽灵受击框）
+  const vr = (V.videoWidth && V.videoHeight) ? V.videoWidth / V.videoHeight : _hw / _hh;
+  let cw = r.width, ch = cw / vr;
+  if (ch > r.height) { ch = r.height; cw = ch * vr; }
+  const cl = r.left + (r.width - cw) / 2, ct = r.top + (r.height - ch) / 2;
+  const px = Math.floor((x - cl) / cw * _hw);
+  const py = Math.floor((y - ct) / ch * _hh);
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
     const ix = px + dx, iy = py + dy;
     if (ix < 0 || iy < 0 || ix >= _hw || iy >= _hh) continue;
