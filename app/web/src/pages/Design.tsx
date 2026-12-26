@@ -16,7 +16,8 @@ const DRAFTS: Draft[] = [
 ];
 
 export default function Design() {
-  const open = (href: string) => window.open(href, '_blank');
+  const open = (href: string) => window.open(href, '_blank', 'noopener,noreferrer');
+  const draftUrl = (file: string) => `/concept/${encodeURIComponent(file)}`;
 
   return (
     <section className="page" data-testid="page-design">
@@ -35,7 +36,7 @@ export default function Design() {
 
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="row-sub" style={{ lineHeight: 2 }}>
-          🖌 这四份是个人设计练习的"概念重设计"（非官方，不使用官方标志）。每一份都能点着玩：
+          🖌 这些是个人设计练习的"概念重设计"（非官方，不使用官方标志）。每一份都能点着玩：
           进会话聊天、发一条朋友圈、勾章节打卡、写一份文档（自动保存）……全部本地运行、不联网。
           点卡片会新开一个标签页打开。
         </div>
@@ -47,7 +48,7 @@ export default function Design() {
             key={d.key}
             className="card summary-card"
             data-testid={`draft-${d.key}`}
-            onClick={() => open(`/concept/${d.file}`)}
+            onClick={() => open(draftUrl(d.file))}
           >
             <div className="card-head">
               <span className="card-ico">{d.icon}</span>
@@ -60,7 +61,7 @@ export default function Design() {
                 className="btn btn-sm btn-primary"
                 onClick={(e) => {
                   e.stopPropagation();
-                  open(`/concept/${d.file}`);
+                  open(draftUrl(d.file));
                 }}
               >
                 打开概念稿 →

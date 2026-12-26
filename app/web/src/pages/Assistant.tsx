@@ -1,5 +1,15 @@
+/**
+ * [三端适配·主壳层] Assistant.tsx（v1.76）
+ * - 手机端（phone）：显示底部 Dock（聊天/今日/学习/全部），隐藏 dev/consulting/design/materials/screen
+ * - 平板端（pad）  ：无底部 Dock，保留 dev/consulting/design/materials，隐藏桌面专属 screen
+ * - 电脑端（pc）   ：全 14 模块开放，支持 Esc 快捷键收起右侧工具箱抽屉
+ * - 新增某端专属功能请去 lib/deviceFeatures.ts 注册，不要硬塞进本文件。
+ */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store/StoreContext';
+import { useDevice } from '../lib/device';
+import { getFeaturesForDevice } from '../lib/deviceFeatures';
+import { useAppUpdate } from '../lib/updater';
 import { today, weekdayIndex, addDays, fmtCN, fmtTime, localDay } from '../lib/date';
 import type { MealDay, PageKey } from '../types';
 import { Modal, Toast } from '../components/common';
@@ -231,8 +241,8 @@ function detectAction(text: string, day: string): PendingAction | null {  const 
   return null;
 }
 
-/** 工具箱收纳的全部功能（v3：没有左侧导航了，一切都在助手里） */
-const MODULE_TABS: { key: ToolKey; label: string; emoji: string }[] = [
+/** [三端适配·START:module-tabs] 工具箱收纳的全部功能（v3：没有左侧导航，一切都在助手里） */
+const MODULE_TABS: { key: ToolKey; label: string; emoji: string; devices?: Array<'phone' | 'pad' | 'pc'> }[] = [
   { key: 'overview', label: '总览', emoji: '🏠' },
   { key: 'today', label: '今日计划', emoji: '📋' },
   { key: 'study', label: '学习计划', emoji: '📚' },
@@ -240,17 +250,26 @@ const MODULE_TABS: { key: ToolKey; label: string; emoji: string }[] = [
   { key: 'diet', label: '饮食计划', emoji: '🍚' },
   { key: 'games', label: '游戏娱乐', emoji: '🎮' },
   { key: 'media', label: '自媒体', emoji: '📣' },
-  { key: 'dev', label: '开发工作', emoji: '💻' },
-  { key: 'consulting', label: '咨询工作', emoji: '💼' },
-  { key: 'design', label: '设计稿', emoji: '🎨' },
-  { key: 'materials', label: '素材', emoji: '📄' },
+  // [三端分流规则] 办公重镇仅电脑/平板可见；屏幕抓取仅电脑桌面可见（改这里前先看 AGENTS.md 三端规范）
+  { key: 'dev', label: '开发工作', emoji: '💻', devices: ['pc', 'pad'] },
+  { key: 'consulting', label: '咨询工作', emoji: '💼', devices: ['pc', 'pad'] },
+  { key: 'design', label: '设计稿', emoji: '🎨', devices: ['pc', 'pad'] },
+  { key: 'materials', label: '素材', emoji: '📄', devices: ['pc', 'pad'] },
   { key: 'memory', label: '记忆树', emoji: '🌳' },
-  { key: 'screen', label: '屏幕助手', emoji: '🖥' },
+  { key: 'screen', label: '屏幕助手', emoji: '🖥', devices: ['pc'] },
   { key: 'settings', label: '设置', emoji: '⚙️' },
 ];
+/** [三端适配·END:module-tabs] */
 
 export default function Assistant() {
   const { data, settings, create, update, remove, updateSettings, reload, savedAt } = useStore();
+  // [三端适配·实时端型] 自动响应窗口缩放与平板横竖屏切换
+  const deviceSnap = useDevice();
+  const activeDevice = deviceSnap.kind;
+  const deviceFeatures = useMemo(() => getFeaturesForDevice(activeDevice), [activeDevice]);
+  void deviceFeatures;
+  // [同步更新与自动更新] 切回前台/定时检测新版本，空闲或一键清缓存热更
+  const upd = useAppUpdate();
   // 保存指示：改动后几秒内出现「✓ 已保存」（原侧边栏语义）
   const [showSaved, setShowSaved] = useState(false);
   useEffect(() => {
@@ -413,6 +432,7 @@ export default function Assistant() {
     Array<{ id: string; name: string; type: string; kind?: string; online: boolean; active: boolean; slot: 'chat' | 'other'; note: string }>
   >([]);
   const abortRef = useRef<AbortController | null>(null);
+  const sendingRef = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
   const warmTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   // 智能吸底：用户手动上滑→暂停自动跟随（回复时不再被拽回底部）；回到底部附近或发新消息→恢复跟随
@@ -731,10 +751,17 @@ export default function Assistant() {
         text = text ? `${img.impression}\n\n${text}` : img.impression;
       }
     }
-    if (!text || generating || !status?.online) return;
+    if (!text || generating || sendingRef.current || !status?.online) return;
+    sendingRef.current = true;
     if (customText === undefined) setChatInput('');
     setChatError('');
     setUsedModel(null);
+    setGenerating(true);
+    setStreaming({ content: '', reasoning: '' });
+    let ctrl: AbortController | null = null;
+    let content = '';
+    let reasoning = '';
+    try {
     // 先把"我"这条存进对话记录（关机重启也不丢；图片附件一起存，气泡里能看到图）
     await create('chatMessages', {
       role: 'user',
@@ -749,13 +776,9 @@ export default function Assistant() {
       const detected = detectAction(text, today());
       if (detected) setPending(detected);
     }
-    setGenerating(true);
-    setStreaming({ content: '', reasoning: '' });
-    const ctrl = new AbortController();
+    ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    let content = '';
-    let reasoning = '';
     const flush = () => setStreaming({ content, reasoning });
     const contextMessages = [
       ...chatHistory.map((m) => ({
@@ -802,6 +825,10 @@ export default function Assistant() {
               }
               continue;
             }
+            if (j.error) {
+              setChatError(String(j.error));
+              continue;
+            }
             const d = j.choices && j.choices[0] && j.choices[0].delta;
             if (!d) continue;
             if (d.reasoning_content) reasoning += d.reasoning_content;
@@ -819,7 +846,7 @@ export default function Assistant() {
                     inThink = false;
                   }
                 } else {
-                  const open = c.indexOf(' thinking');
+                  const open = c.indexOf('<think>');
                   if (open === -1) {
                     content += c;
                     c = '';
@@ -837,6 +864,30 @@ export default function Assistant() {
           }
         }
       }
+      // 刷出流末尾残留字节与最后一行未以 \n 结尾的 SSE 数据（防偶发丢最后半句）
+      buf += dec.decode();
+      if (buf.trim().startsWith('data:')) {
+        const payload = buf.trim().slice(5).trim();
+        if (payload && payload !== '[DONE]') {
+          try {
+            const j = JSON.parse(payload);
+            const d = j.choices && j.choices[0] && j.choices[0].delta;
+            if (d?.content) content += d.content;
+            if (d?.reasoning_content) reasoning += d.reasoning_content;
+          } catch {}
+        }
+      }
+      // 思考模型若把预算全部耗在 reasoning 导致正式 content 为空：自动取思考末尾作答，杜绝空白气泡
+      if (!content.trim() && reasoning.trim()) {
+        content = reasoning
+          .trim()
+          .split(/\n+/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .slice(-5)
+          .join('\n')
+          .slice(0, 800);
+      }
       flush();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -853,9 +904,17 @@ export default function Assistant() {
       setGenerating(false);
       setStreaming(null);
       abortRef.current = null;
+      sendingRef.current = false;
       // 聊完过几秒看看她有没有"想帮你记住"的提议
       checkMemoryPending(4000);
       checkMemoryPending(9000);
+    }
+    } catch (preErr) {
+      setChatError(preErr instanceof Error ? preErr.message : String(preErr));
+      setGenerating(false);
+      setStreaming(null);
+      abortRef.current = null;
+      sendingRef.current = false;
     }
   };
 
@@ -1092,8 +1151,22 @@ export default function Assistant() {
     setToast({ msg: `✓ 已记入${action.targetName}`, target: action.target });
     // 对话↔工具联动：记完自动打开右侧对应模块（需要时才出现）
     if (action.target === 'home') setTool('overview');
-    else if (MODULE_TABS.some((m) => m.key === action.target)) setTool(action.target as ToolKey);
+    else if (MODULE_TABS.some((m) => m.key === action.target && (!m.devices || m.devices.includes(activeDevice)))) setTool(action.target as ToolKey);
   };
+
+  // [三端适配·START:pc-hotkey] 电脑端专属快捷键：按 Esc 收起右侧工具箱抽屉（在输入框打字时不抢键）
+  useEffect(() => {
+    if (activeDevice !== 'pc') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !tool) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return;
+      setTool(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeDevice, tool]);
+  // [三端适配·END:pc-hotkey]
 
   const handleSave = async () => {
     const t = today();
@@ -1231,6 +1304,24 @@ export default function Assistant() {
 
   return (
     <section className="page assistant-page" data-testid="page-assistant">
+      {/* [同步更新提示条] 检测到服务端新版本时柔和提示，不打断输入草稿 */}
+      {upd.showBanner && upd.remote && (
+        <div className="update-banner" data-testid="update-banner" role="status">
+          <span>🌸 发现新版本 <b>{upd.remote.version}</b>（当前 {upd.localVersion}）</span>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            data-testid="update-apply"
+            disabled={upd.updating}
+            onClick={() => void upd.applyNow()}
+          >
+            {upd.updating ? '更新中…' : '立即更新'}
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" data-testid="update-dismiss" onClick={upd.dismiss}>
+            稍后
+          </button>
+        </div>
+      )}
       <div className="assistant-layout">
         <div className="assistant-main">
           <div className="assistant-topbar" data-testid="assistant-topbar">
@@ -1384,6 +1475,14 @@ export default function Assistant() {
                       </span>
                     )}
             <div className="grow" />
+            {/* [三端适配·可见端标识] 一眼确认当前命中 手机端 / 平板端 / 电脑端 */}
+            <span
+              className={`device-badge device-badge-${activeDevice}`}
+              data-testid="device-badge"
+              title={`${deviceSnap.meta.label}｜${deviceSnap.reason}｜${deviceSnap.orient === 'portrait' ? '竖屏' : '横屏'} ${deviceSnap.width}×${deviceSnap.height}`}
+            >
+              {deviceSnap.meta.icon} {deviceSnap.meta.shortLabel}
+            </span>
                         <span className="row-sub" data-testid="saved-indicator">
               {showSaved && savedAt ? `✓ 已保存 ${fmtTime(savedAt)}` : ''}
             </span>
@@ -1862,7 +1961,11 @@ export default function Assistant() {
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') sendChat();
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void sendChat();
+                    }
                   }}
                 />
                 {generating ? (
@@ -2297,7 +2400,7 @@ export default function Assistant() {
               </button>
             </div>
             <div className="toolbox-tabs">
-              {MODULE_TABS.map((m) => (
+              {MODULE_TABS.filter((m) => !m.devices || m.devices.includes(activeDevice)).map((m) => (
                 <button
                   key={m.key}
                   type="button"
@@ -2348,6 +2451,24 @@ ${text}
           </aside>
         )}
       </div>
+
+      {/* [三端适配·START:phone-dock] 手机专属底部快捷导航：拇指热区，聊天/今日/学习/全部 */}
+      {activeDevice === 'phone' && (
+        <nav className="phone-dock" data-testid="phone-dock">
+          <button type="button" className={`phone-dock-btn${!tool ? ' active' : ''}`} data-testid="dock-chat" onClick={() => setTool(null)}>
+            <span className="phone-dock-ico">💬</span>聊天
+          </button>
+          <button type="button" className={`phone-dock-btn${tool === 'today' ? ' active' : ''}`} data-testid="dock-today" onClick={() => setTool('today')}>
+            <span className="phone-dock-ico">📋</span>今日
+          </button>
+          <button type="button" className={`phone-dock-btn${tool === 'study' ? ' active' : ''}`} data-testid="dock-study" onClick={() => setTool('study')}>
+            <span className="phone-dock-ico">📚</span>学习
+          </button>
+          <button type="button" className={`phone-dock-btn${tool === 'overview' ? ' active' : ''}`} data-testid="dock-all" onClick={() => setTool(tool === 'overview' ? null : 'overview')}>
+            <span className="phone-dock-ico">🧰</span>全部
+          </button>
+        </nav>
+      )}
 
       {toast && (
         <Toast

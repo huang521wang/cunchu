@@ -3,6 +3,7 @@ import { useStore } from '../store/StoreContext';
 import { fmtMD } from '../lib/date';
 import type { Project, ProjectTask } from '../types';
 import { Confirm, EmptyState, Modal } from '../components/common';
+import CognitionCard from '../components/CognitionCard';
 
 const TASK_COLS: { key: ProjectTask['status']; label: string; icon: string }[] = [
   { key: 'todo', label: '待办', icon: '📌' },
@@ -182,6 +183,7 @@ export default function Dev() {
               value={projectDraft}
               onChange={(e) => setProjectDraft(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter') addProject();
               }}
             />
@@ -443,6 +445,9 @@ export default function Dev() {
           </div>
         )}
       </div>
+
+      {/* [v1.77] 柳月虹编程能力、代码理解与搜索精读培养台 */}
+      <CognitionCard />
 
       <Modal
         open={editingTask !== null}

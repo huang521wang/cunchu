@@ -34,10 +34,23 @@ export default function RecordingBox() {
     null,
   );
 
+  const streamRef = useRef<MediaStream | null>(null);
   const mediaRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const secRef = useRef(0);
+
+  // 组件卸载时彻底释放定时器与麦克风音轨，防止切页后麦克风红灯泄漏
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      try {
+        if (mediaRef.current && mediaRef.current.state !== 'inactive') mediaRef.current.stop();
+      } catch {}
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
 
   const notes = [...data.lessonNotes].sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0));
   const inFlight = notes.some((n) => n.status === 'transcribing' || n.status === 'summarizing');
@@ -82,17 +95,27 @@ export default function RecordingBox() {
   };
 
   const startRec = async () => {
+    if (recording || busy) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
       const mr = new MediaRecorder(stream);
       chunksRef.current = [];
       mr.ondataavailable = (e) => {
         if (e.data.size) chunksRef.current.push(e.data);
       };
-      mr.onstop = async () => {
+      mr.onerror = () => {
+        if (timerRef.current) clearInterval(timerRef.current);
         stream.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        setToast('录音中途出错，请重新开始录音');
+      };
+      mr.onstop = async () => {
+        if (timerRef.current) clearInterval(timerRef.current);
+        stream.getTracks().forEach((t) => t.stop());
+        if (streamRef.current === stream) streamRef.current = null;
         const blob = new Blob(chunksRef.current, { type: mr.mimeType || 'audio/webm' });
-        await upload(blob, secRef.current);
+        if (blob.size > 0) await upload(blob, secRef.current);
       };
       mediaRef.current = mr;
       secRef.current = 0;
@@ -200,6 +223,7 @@ export default function RecordingBox() {
                   value={editText}
                   onChange={(e) => setEditText(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
                     if (e.key === 'Enter') saveTitle(n.id);
                     if (e.key === 'Escape') setEditId(null);
                   }}

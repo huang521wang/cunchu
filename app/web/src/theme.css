@@ -1932,6 +1932,49 @@ textarea.input::placeholder {
   backdrop-filter: blur(2px);
 }
 
+/* [第三章·输入与滑动稳定性 + 60fps GPU 动画过渡与联动性] */
+.chat-list,
+.assistant-toolbox,
+.assistant-nav,
+.modal-body,
+.drawer-body {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+.chat-list {
+  overflow-anchor: auto;
+  scroll-behavior: auto;
+}
+
+.chat-input,
+.input,
+textarea {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.assistant-toolbox,
+.assistant-nav,
+.modal-card,
+.drawer-panel {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+
 /* 按钮：按下去软软的 */
 .btn:active {
   transform: scale(0.97);
@@ -3612,3 +3655,218 @@ input[type='file']::file-selector-button {
     flex: 1 1 100%;
   }
 }
+
+/* ============================================================
+   [三端适配·START] v1.76 三端隔离样式总区（手机 / 平板 / 电脑）
+   修改规则：
+   - 手机端样式只写在 [data-device='phone'] 块内
+   - 平板端样式只写在 [data-device='pad'] 块内
+   - 电脑端样式只写在 [data-device='pc'] 块内
+   - 严禁删改原有旧手机兼容规则；新增端专属样式请按端归位并保留注释锚点
+   ============================================================ */
+
+/* [三端适配·通用] 顶栏实时端型徽标（📱 手机端 / 📟 平板端 / 💻 电脑端） */
+.device-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid rgba(240, 150, 180, 0.35);
+  background: rgba(255, 240, 246, 0.85);
+  color: #8a4462;
+  user-select: none;
+}
+[data-theme='dark'] .device-badge {
+  background: rgba(255, 182, 210, 0.14);
+  border-color: rgba(255, 182, 210, 0.28);
+  color: #ffd0e2;
+}
+.device-badge-pad {
+  border-color: rgba(127, 183, 255, 0.42);
+  background: rgba(234, 243, 255, 0.88);
+  color: #3b639c;
+}
+[data-theme='dark'] .device-badge-pad {
+  background: rgba(127, 183, 255, 0.16);
+  border-color: rgba(127, 183, 255, 0.32);
+  color: #c2ddff;
+}
+.device-badge-pc {
+  border-color: rgba(130, 170, 145, 0.42);
+  background: rgba(236, 248, 240, 0.88);
+  color: #356647;
+}
+[data-theme='dark'] .device-badge-pc {
+  background: rgba(130, 200, 155, 0.16);
+  border-color: rgba(130, 200, 155, 0.32);
+  color: #c8f0d6;
+}
+
+/* [三端适配·1 手机端 phone] 底部 Dock 导航 / 触控热区≥44px / 零点击延迟 */
+.phone-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 70;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  background: var(--card);
+  border-top: 1px solid var(--line);
+  padding: 4px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -6px 22px rgba(60, 40, 60, 0.14);
+}
+.phone-dock-btn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 48px;
+  border: 0;
+  background: none;
+  font-size: 11px;
+  border-radius: 12px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease, background-color 0.15s ease;
+}
+.phone-dock-btn:active {
+  transform: scale(0.94);
+}
+.phone-dock-ico {
+  font-size: 19px;
+  line-height: 1;
+}
+.phone-dock-btn.active {
+  font-weight: 700;
+  background: rgba(240, 150, 180, 0.16);
+}
+[data-device='phone'] .assistant-layout {
+  padding-bottom: 76px;
+}
+[data-device='phone'] .assistant-toolbox {
+  bottom: 76px;
+  max-height: calc(100% - 150px);
+}
+[data-device='phone'] .pin-card {
+  width: min(92vw, 380px);
+}
+[data-device='phone'] button,
+[data-device='phone'] .btn,
+[data-device='phone'] .toolbox-tab {
+  touch-action: manipulation;
+}
+/* 工具箱抽屉内开发工作看板：电脑/平板双栏紧凑不溢出，手机竖排；看板三列严格收缩不越界 */
+.assistant-toolbox .dev-layout {
+  grid-template-columns: 175px minmax(0, 1fr);
+  gap: 12px;
+}
+.assistant-toolbox .dev-main,
+.assistant-toolbox .kanban-col {
+  min-width: 0;
+}
+.assistant-toolbox .kanban-col {
+  padding: 8px;
+}
+.assistant-toolbox .kanban-new .input {
+  width: 100%;
+  min-width: 0;
+}
+[data-device='phone'] .assistant-toolbox .dev-layout {
+  grid-template-columns: 1fr;
+}
+@media (max-width: 720px) {
+  .assistant-toolbox .dev-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* [三端适配·2 平板端 pad] 红米 KPad / iPad：无底部 Dock / 浮起圆角抽屉 / 触控热区≥40px */
+[data-device='pad'] button,
+[data-device='pad'] .btn,
+[data-device='pad'] .toolbox-tab {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+[data-device='pad'] .toolbox-tab {
+  min-height: 40px;
+  padding: 6px 12px;
+}
+[data-device='pad'] .btn:not(.btn-sm) {
+  min-height: 40px;
+}
+[data-device='pad'] .pin-card {
+  width: min(88vw, 440px);
+}
+[data-device='pad'][data-orient='landscape'] .assistant-main {
+  max-width: 720px;
+}
+[data-device='pad'][data-orient='landscape'] .chat-list {
+  max-height: min(60vh, 660px);
+}
+
+/* [三端适配·3 电脑端 pc] 宽屏阅读列 + 右侧悬浮毛玻璃抽屉 + 键盘快捷键体验 */
+[data-device='pc'] .assistant-topbar {
+  scrollbar-width: none;
+}
+[data-device='pc'] .device-badge {
+  font-size: 11.5px;
+}
+
+/* [同步更新提示条] 发现新版本时顶部柔和浮条，三端通用不挡输入 */
+.update-banner {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 24px);
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1.5px solid rgba(240, 150, 180, 0.65);
+  box-shadow: 0 10px 30px rgba(96, 52, 86, 0.24);
+  font-size: 13px;
+  color: var(--text-strong);
+}
+
+/* [三端适配·4 手机端窄屏触控兜底（兼容旧手机版）] */
+@media (max-width: 600px) {
+  .btn:not(.btn-sm) {
+    min-height: 44px;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .btn-sm {
+    min-height: 36px;
+  }
+  .icon-btn,
+  .leaf-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .toolbox-tab {
+    min-height: 40px;
+  }
+  .day-clear,
+  .link-more {
+    min-height: 36px;
+    padding: 6px 10px;
+  }
+  .device-badge {
+    font-size: 10.5px;
+    padding: 1px 6px;
+  }
+}
+/* [三端适配·END] */

@@ -1,12 +1,23 @@
 import express from 'express';
 import compression from 'compression';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { exec, spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store, COLLECTIONS, THEMES, normalizeModelEntry } from './store.js';
+import {
+  safeEqual,
+  isAllowedOrigin,
+  maskSettingsPublic,
+  preserveModelApiKeys,
+  createRateLimiter,
+  newRecoveryCode,
+  ensureAuth,
+  guestAllowed,
+} from './auth.js';
 import { makeCreation, saveCreation, PLAY_DIR } from './playground.js';
 import {
   buildDraftPrompt,
@@ -18,8 +29,29 @@ import {
 } from './xuexitong.js';
 import { pollMailbox, makeImapFetcher } from './mailwatch.js';
 import { syncXxt } from './xxtsync.js';
-import { fetchPortalSchedule, fetchPortalNoticeFlag, lessonsOnDay, localDateStr } from './xxtportal.js';
+import { fetchPortalSchedule, fetchPortalNoticeFlag, diagnoseXxtConnection, lessonsOnDay, localDateStr } from './xxtportal.js';
 import { openTaskPage, readTask, submitTask } from './xxttask.js';
+import { isSafeModelDir, syncDiscoveredModels, buildAutoModelArgs, ignoreDiscoveredModel } from './model-scanner.js';
+import { recoverInterruptedState } from './recovery.js';
+import { securityHeadersMiddleware, createApiShield, auditHostSecurity } from './security-guard.js';
+import { collectSystemPerfAudit, trimWorkbenchCaches } from './perf-guard.js';
+import {
+  PROGRAMMING_CURRICULUM,
+  FRAMEWORK_BLUEPRINTS,
+  matchFrameworkBlueprint,
+  analyzeUserIntent,
+  buildCognitionSystemHint,
+  synthesizeSearchUnderstanding,
+  teachProgrammingLesson,
+  analyzeCodeDeeply,
+  loadCognitionState,
+  saveCognitionState,
+  buildCognitionSummary,
+  recordRuntimeEvent,
+  scanKnowledgeBaseAnnotated,
+  retrieveKnowledgeForTask,
+  proposeKbAnnotationFix,
+} from './cognition.js';
 import {
   buildPersonaSystem,
   PERSONA_OUTLINE,
@@ -261,17 +293,28 @@ export async function resolveBestModel(store, lastUserText, preferReasoning = nu
 }
 
 /** 本地 llama 上下文只有 -c 4096：给本机候选裁剪提示词（实测 R1/4B 收到长历史直接 500 Context exceeded）。
- *  规则：system 各留 1200 字；对话只带最近 6 条、每条 500 字——给思考+输出留出足够上下文。云端不裁。 */
+ *  规则：合并后的 system 控制在 1200 字内；对话留最近 6 条、每条 500 字；全量总字数硬封顶 2600 字，
+ *  为思考链 + 正式输出留出充足上下文，根治长对话下本地模型 500 沉默。 */
 export function shrinkForLocalCtx(messages) {
   const sys = [];
   const rest = [];
   for (const m of messages || []) {
     (m && m.role === 'system' ? sys : rest).push(m);
   }
-  return [
-    ...sys.map((m) => ({ role: 'system', content: String(m.content || '').slice(0, 1200) })),
-    ...rest.slice(-6).map((m) => ({ role: m.role, content: String(m.content || '').slice(0, 500) })),
-  ];
+  const sysOut = sys.map((m) => ({ role: 'system', content: String(m.content || '').slice(0, 1200) }));
+  const restOut = rest.slice(-6).map((m) => ({ role: m.role, content: String(m.content || '').slice(0, 500) }));
+  const out = [...sysOut, ...restOut];
+  let total = out.reduce((n, m) => n + m.content.length, 0);
+  if (total > 2600) {
+    for (let i = 0; i < out.length && total > 2600; i++) {
+      const cap = out[i].role === 'system' ? 700 : 320;
+      if (out[i].content.length > cap) {
+        total -= out[i].content.length - cap;
+        out[i] = { ...out[i], content: out[i].content.slice(0, cap) };
+      }
+    }
+  }
+  return out;
 }
 
 function modelHeaders(m) {
@@ -423,6 +466,9 @@ function whisperCommand(bin, args) {
   return { cmd: bin, argv: args };
 }
 
+// [第一章·录音后台任务防重入集合] 供 startTranscribe / runSummarize / 录音路由共用
+const activeRecJobs = new Set();
+
 /** 后台转写一段录音（fire-and-forget，状态写回记录） */
 function startTranscribe(store, note) {
   const { bin, model } = whisperPaths();
@@ -450,12 +496,14 @@ function startTranscribe(store, note) {
     errBuf = (errBuf + d.toString()).slice(-600);
   });
   child.on('error', (e) => {
+    activeRecJobs.delete(`t:${note.id}`);
     note.status = 'failed';
     note.error = `转写程序启动失败：${e.message}`;
     note.updatedAt = now();
     store.save();
   });
   child.on('close', (code) => {
+    activeRecJobs.delete(`t:${note.id}`);
     const txtFile = `${outPrefix}.txt`;
     let text = '';
     try {
@@ -555,6 +603,7 @@ async function runSummarize(store, note) {
     note.status = 'failed';
     note.error = `总结失败：${e.message}（模型要在运行中）`;
   }
+  activeRecJobs.delete(`s:${note.id}`);
   note.updatedAt = now();
   store.save();
 }
@@ -634,9 +683,10 @@ export async function modelFetch(url, init) {
   } catch (e) {
     const code = String((e && e.cause && (e.cause.code || e.cause.message)) || '');
     const msg = String((e && e.message) || '');
-    const deadConn = /fetch failed|ECONNRESET|ECONNREFUSED|EPIPE/i.test(code + ' ' + msg);
-    if (!deadConn || (e && e.name === 'AbortError')) throw e;
-    await new Promise((r) => setTimeout(r, 200));
+    const deadConn = /fetch failed|ECONNRESET|ECONNREFUSED|EPIPE|UND_ERR_SOCKET|other side closed/i.test(code + ' ' + msg);
+    const aborted = Boolean(init && init.signal && init.signal.aborted) || (e && e.name === 'AbortError');
+    if (!deadConn || aborted) throw e;
+    await new Promise((r) => setTimeout(r, 220));
     return await fetch(url, init);
   }
 }
@@ -875,6 +925,15 @@ export function pruneXxtHomeworks(list) {
 
 export function createApp(store) {
   const app = express();
+  // Express 4 统一 async 异常收口：async 路由/中间件抛错或 reject 自动转交错误中间件，不再挂死到超时
+  const wrapAsync = (fn) =>
+    typeof fn === 'function' && fn.length <= 3 && fn.constructor.name === 'AsyncFunction'
+      ? (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
+      : fn;
+  for (const method of ['use', 'get', 'post', 'put', 'patch', 'delete']) {
+    const orig = app[method].bind(app);
+    app[method] = (...args) => orig(...(method === 'use' || args.length >= 2 ? args.map(wrapAsync) : args));
+  }
   app.use(express.json({ limit: '50mb' }));
   // gzip 压缩：页面/JSON 传输体积小一半以上（外网更明显）；跳过 SSE 流式对话和音视频
   app.use(
@@ -891,6 +950,10 @@ export function createApp(store) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     next();
   });
+  // [v1.78·工作台应用层防火墙] 安全响应头加固 + 异常高频写请求限流盾
+  app.use(securityHeadersMiddleware);
+  const apiShield = createApiShield();
+  app.use(apiShield.middleware);
 
   /* ---- 局域网访问口令：本机访问免口令；同一 WiFi 下的手机/别的设备需要口令 ---- */
 
@@ -898,75 +961,307 @@ export function createApp(store) {
   app.locals.lanPin = pinCache.pin;
   app.locals.lanPinFile = pinCache.file;
 
-  // 防暴力猜口令：同一个来源连错 5 次，锁 5 分钟
-  const lanFails = new Map();
-  const MAX_FAILS = 5;
-  const LOCK_MS = 5 * 60 * 1000;
+  // 防暴力猜口令/恢复码：同一个来源连错 5 次，锁 5 分钟
+  const lanFails = createRateLimiter({ maxFails: 5, lockMs: 5 * 60 * 1000, maxEntries: 500 });
 
   // 模型状态查询的 10 秒缓存
   let modelsStatusCache = { at: 0, data: null };
+  // [第一章·并发与重启自愈] 录屏结束互斥锁与重启后僵尸任务/残帧自动恢复
+  recoverInterruptedState(store, now);
+
+  // ---- v1.74 两级权限：设备码 + 会话令牌 + 访客限能（阿珑 2026-12-25 批示；方案文档见工作目录）----
+  ensureAuth(store);
 
   app.use((req, res, next) => {
-    if (!req.path.startsWith('/api') && !req.path.startsWith('/recordings') && !req.path.startsWith('/files')) {
+    const guarded =
+      req.path.startsWith('/api') ||
+      req.path.startsWith('/recordings') ||
+      req.path.startsWith('/files') ||
+      req.path.startsWith('/concept');
+    if (!guarded) {
       return next();
     }
-    if (req.path === '/api/health') return next();
+    if (req.path === '/api/health' || req.path === '/api/version') return next();
     // 跨站防护：浏览器里的其它网站（带陌生 Origin）不能借"本机免口令"调用接口——
     // 否则打开一个恶意网页就能偷偷往你电脑里传文件/写记录
     const origin = req.get('origin');
-    if (origin) {
-      const o = origin.replace(/^https?:\/\//i, '');
-      const host = req.get('host') || '';
-      const ok =
-        o === host ||
-        o.startsWith('localhost') ||
-        o.startsWith('127.0.0.1') ||
-        o.endsWith('.trycloudflare.com');
-      if (!ok) return res.status(403).json({ error: '跨站请求被拒绝' });
+    if (origin && !isAllowedOrigin(origin, req.get('host'))) {
+      return res.status(403).json({ error: '跨站请求被拒绝' });
     }
     // 走隧道/反代的请求：真正的来源在代理头里，绝不能当"本机访问"放行
     const forwarded = `${req.get('cf-connecting-ip') || ''}`.trim() || `${req.get('x-forwarded-for') || ''}`.split(',')[0].trim();
     const ownerKey = forwarded || String((req.socket && req.socket.remoteAddress) || '?');
-    if (!forwarded && isLocalAddress(req.socket && req.socket.remoteAddress)) return next();
-    if (!pinCache.pin) return next();
-    const rec = lanFails.get(ownerKey);
-    if (rec && rec.lockedUntil > Date.now()) {
-      return res.status(429).json({ error: '口令错误次数太多，等 5 分钟再试', needPin: true });
-    }
-    const given = req.get('x-workbench-pin') || req.query.k || '';
-    if (String(given) === pinCache.pin) {
-      lanFails.delete(ownerKey);
+    // break-glass 第 1 层：电脑本机 = 无条件管理员（能坐在这台机器前的人就是你）
+    if (!forwarded && isLocalAddress(req.socket && req.socket.remoteAddress)) {
+      req.wbRole = 'admin';
+      req.wbDevice = 'local';
       return next();
     }
-    const r2 = rec || { count: 0, lockedUntil: 0 };
-    r2.count += 1;
-    if (r2.count >= MAX_FAILS) {
-      r2.lockedUntil = Date.now() + LOCK_MS;
-      r2.count = 0;
-    }
-    lanFails.set(ownerKey, r2);
-    if (lanFails.size > 500) {
-      // 简单清理，防止 Map 无限长大
-      const nowMs = Date.now();
-      for (const [k, v] of lanFails) {
-        if (v.lockedUntil < nowMs && v.count === 0) lanFails.delete(k);
+    const AUTH = ensureAuth(store);
+    // 登录/恢复码端点自带校验，放行
+    if (req.path === '/api/auth/login' || req.path === '/api/auth/redeem-recovery') return next();
+    // 1) 令牌定角色
+    const token = req.get('x-wb-token') || '';
+    const sess = token ? AUTH.tokens.find((t) => safeEqual(t.token, token)) : null;
+    if (sess && sess.until > Date.now()) {
+      const devRec = AUTH.devices[sess.dev];
+      if (devRec && devRec.role === 'blocked') {
+        AUTH.tokens = AUTH.tokens.filter((t) => t !== sess);
+        store.save();
+        return res.status(403).json({ error: '这台设备已被停用' });
       }
+      req.wbRole = sess.role;
+      req.wbDevice = sess.dev;
+      if (sess.role === 'admin') return next();
+      if (guestAllowed(req)) return next();
+      return res.status(403).json({ error: '访客模式只能和月虹聊天哦 🐾' });
     }
-    res.status(401).json({ error: '需要访问口令（在电脑上「启动工作台」窗口里能看到）', needPin: true });
+    if (sess) AUTH.tokens = AUTH.tokens.filter((t) => t !== sess);
+    if (!pinCache.pin) { req.wbRole = 'admin'; req.wbDevice = 'legacy'; return next(); }
+    if (lanFails.isLocked(ownerKey)) {
+      return res.status(429).json({ error: '口令错误次数太多，等 5 分钟再试', needPin: true });
+    }
+    // 2) 旧式口令兼容（老设备 x-workbench-pin / 图片链接 ?k=）：命中即管理员
+    const given = req.get('x-workbench-pin') || req.query.k || '';
+    if (given && safeEqual(given, pinCache.pin)) {
+      lanFails.clear(ownerKey);
+      req.wbRole = 'admin';
+      req.wbDevice = 'legacy';
+      // v1.76.3 设备花名册补位（阿珑 2026-12-26 要求记住自己的设备）：
+      // 走旧口令通道的远程设备也按 UA 指纹自动登记进花名册并起型号名（如 vivo V2527A / Redmi Pad）。
+      // 只在首次见到该指纹时落盘一次，正常请求零开销；必须口令正确才入册，Guest 伪造 UA 无效。
+      // 走到这里必然是非本机远程设备（本机在上方已直通），有 UA 即可入册
+      const uaStr = String(req.get('user-agent') || '');
+      if (uaStr) {
+        try {
+            const fp = 'd-ua' + crypto.createHash('sha256').update(uaStr.slice(0, 200)).digest('hex').slice(0, 8);
+          req.wbDevice = fp;
+          const A = ensureAuth(store);
+          if (!A.devices[fp]) {
+            const mm = uaStr.match(/Android [\d.]+; ([^;)]+?) Build/i) || uaStr.match(/(iPhone|iPad|Macintosh)/i);
+            touchDevice(fp, { role: 'admin', name: (mm ? String(mm[1]).trim() : '').slice(0, 24), ua: uaStr.slice(0, 120) });
+            accessLog('roster-autopilot dev=' + fp + ' ua=' + (mm ? mm[1] : '?'));
+          }
+        } catch { /* 登记失败不影响请求 */ }
+      }
+      return next();
+    }
+    // 仅当请求真的带了错误口令且非登录失败后的旧式兼容探针，才计入防爆破（新浏览器首次探登录态与防双倍计数）
+    if (given && !req.get('x-wb-fallback')) lanFails.recordFail(ownerKey);
+    res.status(401).json({ error: '需要口令（主人口令在电脑上「启动工作台」窗口里；亲友可向主人要访客码）', needPin: true });
   });
 
   app.get('/api/health', (req, res) => {
     res.json({ ok: true, name: 'AI 助手' });
   });
 
+  // ---- [同步更新与自动更新] v1.76 版本心跳与推送 ----
+  const RELEASE_DIR = process.env.RELEASE_DIR || 'D:\\茉莉发布';
+  function latestPkgVer(subDir, regex) {
+    try {
+      const dir = path.join(RELEASE_DIR, subDir);
+      if (!fs.existsSync(dir)) return '';
+      const files = fs.readdirSync(dir).filter((f) => regex.test(f)).sort();
+      const last = files[files.length - 1] || '';
+      const m = last.match(regex);
+      return m ? m[1] : '';
+    } catch {
+      return '';
+    }
+  }
+  function readVersionInfo() {
+    let version = 'v1.76.0';
+    let buildHash = '';
+    let builtAt = '';
+    const vf = path.join(WEB_DIST, 'version.json');
+    if (fs.existsSync(vf)) {
+      try {
+        const j = JSON.parse(fs.readFileSync(vf, 'utf8'));
+        if (j && typeof j.version === 'string' && j.version) version = j.version;
+        if (j && typeof j.buildHash === 'string') buildHash = j.buildHash;
+        if (j && typeof j.builtAt === 'string') builtAt = j.builtAt;
+      } catch { /* 坏文件回退解析 HTML */ }
+    }
+    if (!buildHash) {
+      const idx = path.join(WEB_DIST, 'index.html');
+      if (fs.existsSync(idx)) {
+        try {
+          const html = fs.readFileSync(idx, 'utf8');
+          const m = html.match(/<title>[^<]*?(v\d+\.\d+\.\d+)[^<]*?<\/title>/i);
+          if (m) version = m[1];
+          const st = fs.statSync(idx);
+          builtAt = builtAt || st.mtime.toISOString();
+          buildHash = buildHash || `mtime-${Math.floor(st.mtimeMs)}`;
+        } catch { /* 兜底 */ }
+      }
+    }
+    return {
+      ok: true,
+      version,
+      buildHash,
+      builtAt: builtAt || now(),
+      packages: {
+        phone: latestPkgVer('手机', /茉莉-手机-([\d.]+)\.apk$/i),
+        pad: latestPkgVer('平板', /茉莉-平板-([\d.]+)\.apk$/i),
+        pc: latestPkgVer('电脑', /茉莉-电脑-([\d.]+)\.html$/i),
+      },
+    };
+  }
+  app.get('/api/version', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(readVersionInfo());
+  });
+  app.post('/api/version/notify', (req, res) => {
+    const info = readVersionInfo();
+    const note = String((req.body && req.body.note) || '').trim().slice(0, 120);
+    const text = note
+      ? `🌸 工作台已更新至 ${info.version}：${note}（手机/平板切回页面即可自动检测更新）`
+      : `🌸 工作台已更新至 ${info.version}，手机/平板刷新或点顶部「立即更新」即可同步到最新版`;
+    xxtPushQQ(text, 'update');
+    store.db.data.chatMessages.push({
+      id: crypto.randomUUID(),
+      seq: store.nextSeq(),
+      createdAt: now(),
+      updatedAt: now(),
+      role: 'assistant',
+      source: 'update',
+      content: text,
+    });
+    store.save();
+    res.json({ ok: true, version: info.version, text });
+  });
+
+  // ---- v1.74 门禁路由：登录/身份/设备管理/恢复码/访问日志 ----
+  const accessLog = (line) => {
+    try { fs.appendFileSync(path.join(store.dataDir, 'access.log'), now() + ' ' + line + '\n', 'utf8'); } catch { /* 尽力 */ }
+  };
+  const reqOwner = (req) => {
+    const fw = `${req.get('cf-connecting-ip') || ''}`.trim() || `${req.get('x-forwarded-for') || ''}`.split(',')[0].trim();
+    return fw || String((req.socket && req.socket.remoteAddress) || '?');
+  };
+    const issueToken = (dev, role) => {
+    const a = ensureAuth(store);
+    const token = crypto.randomBytes(20).toString('hex');
+    a.tokens.push({ token, dev, role, until: Date.now() + 180 * 864e5, seen: now() });
+    while (a.tokens.length > 100) a.tokens.shift();
+    store.save();
+    return token;
+  };
+  const touchDevice = (dev, patch) => {
+    const a = ensureAuth(store);
+    const d = a.devices[dev] || (a.devices[dev] = { addedAt: now() });
+    Object.assign(d, patch, { lastSeen: now() });
+    store.save();
+    return d;
+  };
+  app.post('/api/auth/login', (req, res) => {
+    const a = ensureAuth(store);
+    const dev = String((req.body && req.body.device) || '');
+    const code = String((req.body && req.body.code) || '').trim();
+    if (!/^d-[\w-]{4,20}$/.test(dev)) return res.status(400).json({ error: '设备码格式不对（页面应已自动生成，别手输）' });
+    const key = reqOwner(req);
+    if (lanFails.isLocked(key)) return res.status(429).json({ error: '错太多次，等 5 分钟再试', needPin: true });
+    if (a.devices[dev] && a.devices[dev].role === 'blocked') return res.status(403).json({ error: '这台设备已被停用' });
+    let role = null;
+    if (pinCache.pin && code && safeEqual(code, pinCache.pin)) role = 'admin';
+    else if (code && safeEqual(code, a.guestCode)) role = 'guest';
+    if (!role) {
+      lanFails.recordFail(key);
+      if (lanFails.isLocked(key)) accessLog('LOCK ' + key);
+      return res.status(401).json({ error: '口令不对', needPin: true });
+    }
+    lanFails.clear(key);
+    touchDevice(dev, { role, ua: String(req.get('user-agent') || '').slice(0, 120) });
+    accessLog(`login dev=${dev} role=${role} from=${key}`);
+    res.json({ ok: true, token: issueToken(dev, role), role, device: dev });
+  });
+  app.get('/api/auth/me', (req, res) => res.json({ role: req.wbRole || 'admin', device: req.wbDevice || 'local' }));
+  app.post('/api/auth/redeem-recovery', (req, res) => {
+    const a = ensureAuth(store);
+    const key = reqOwner(req);
+    if (lanFails.isLocked(key)) {
+      return res.status(429).json({ error: '恢复码错误次数太多，等 5 分钟再试', needPin: true });
+    }
+    const code = String((req.body && req.body.code) || '').trim().toUpperCase();
+    if (!a.recovery || !code || !safeEqual(code.toUpperCase(), a.recovery)) {
+      lanFails.recordFail(key);
+      if (lanFails.isLocked(key)) accessLog('LOCK-RECOVERY ' + key);
+      accessLog('RECOVERY-BAD from ' + key);
+      return res.status(401).json({ error: '恢复码不对' });
+    }
+    lanFails.clear(key);
+    a.recovery = newRecoveryCode(); // 一次性：用完立刻换新
+    const dev = 'd-r' + Date.now().toString(36);
+    touchDevice(dev, { role: 'admin', ua: 'recovery-code' });
+    accessLog('RECOVERY-USED from ' + key);
+    store.db.data.chatMessages.push({
+      id: crypto.randomUUID(), seq: store.nextSeq(), createdAt: now(), updatedAt: now(),
+      role: 'assistant', source: 'security',
+      content: '🚨 有人刚用恢复码换了管理员权限（旧码已作废、新码已生成）。不是你的话：立刻改主口令并在「设备与门禁」里检查！',
+    });
+    store.save();
+    res.json({ ok: true, token: issueToken(dev, 'admin'), role: 'admin' });
+  });
+  app.get('/api/auth/devices', (req, res) => {
+    const a = ensureAuth(store);
+    res.json(Object.entries(a.devices).map(([code, d]) => ({ code, ...d })).sort((x, y) => String(y.lastSeen).localeCompare(String(x.lastSeen))));
+  });
+  app.post('/api/auth/devices/:id', (req, res) => {
+    const a = ensureAuth(store);
+    const d = a.devices[req.params.id];
+    if (!d) return res.status(404).json({ error: '没这台设备' });
+    const b = req.body || {};
+    if ('role' in b) {
+      if (!['admin', 'guest', 'blocked'].includes(b.role)) return res.status(400).json({ error: '角色只能是 admin/guest/blocked' });
+      const wasAdmin = d.role === 'admin';
+      d.role = b.role;
+      if (b.role === 'blocked' || (wasAdmin && b.role !== 'admin')) a.tokens = a.tokens.filter((t) => t.dev !== req.params.id);
+      accessLog(`device ${req.params.id} role -> ${b.role} by ${req.wbDevice || '?'}`);
+    }
+    if ('name' in b) d.name = String(b.name).slice(0, 24);
+    store.save();
+    res.json({ code: req.params.id, ...d });
+  });
+  app.get('/api/auth/secrets', (req, res) => {
+    const a = ensureAuth(store);
+    res.json({ guestCode: a.guestCode, recovery: a.recovery });
+  });
+  app.post('/api/auth/guest-code/rotate', (req, res) => {
+    const a = ensureAuth(store);
+    a.guestCode = String(crypto.randomInt(100000, 999999));
+    a.tokens = a.tokens.filter((t) => t.role !== 'guest'); // 旧访客一律踢下线
+    store.save();
+    accessLog('guest-code rotated');
+    res.json({ ok: true, guestCode: a.guestCode });
+  });
+  app.post('/api/auth/recovery/rotate', (req, res) => {
+    const a = ensureAuth(store);
+    a.recovery = newRecoveryCode();
+    store.save();
+    res.json({ ok: true, recovery: a.recovery });
+  });
+  app.get('/api/auth/log', (req, res) => {
+    try {
+      const lines = fs.readFileSync(path.join(store.dataDir, 'access.log'), 'utf8').trim().split('\n').filter(Boolean);
+      res.json(lines.slice(-40).reverse());
+    } catch { res.json([]); }
+  });
+
   app.get('/api/all', (req, res) => {
-    res.json({ data: store.db.data, settings: store.db.settings });
+    // 访客：只回"你是谁家的聊天"，22 个集合根本不出门
+    if (req.wbRole === 'guest') {
+      const dev = req.wbDevice || '';
+      return res.json({
+        role: 'guest',
+        data: { chatMessages: (store.db.data.chatMessages || []).filter((m) => m && m.dev === dev) },
+        settings: null,
+      });
+    }
+    res.json({ data: store.db.data, settings: maskSettingsPublic(store.db.settings) });
   });
 
   app.get('/api/settings', (req, res) => {
-    // 掩码：画图密钥等敏感值绝不回传前端，只给"是否已设置"
-    const { imagineKey, ...rest } = store.db.settings;
-    res.json({ ...rest, imagineKeySet: !!(imagineKey && String(imagineKey).trim()) });
+    res.json(maskSettingsPublic(store.db.settings));
   });
 
   app.put('/api/settings', (req, res) => {
@@ -1028,9 +1323,10 @@ export function createApp(store) {
     }
     if ('models' in body) {
       if (!Array.isArray(body.models)) return res.status(400).json({ error: '模型列表必须是数组' });
-      // 显式传列表时严格校验：每条都要合法（不做"迁移兜底"）
+      // 显式传列表时严格校验：每条都要合法（不做"迁移兜底"）；未重填 apiKey 时按原 id 保留已存密钥
+      const withPreservedKeys = preserveModelApiKeys(body.models, store.db.settings.models);
       const seen = new Set();
-      const normalized = body.models.map((m) => normalizeModelEntry(m, seen)).filter(Boolean);
+      const normalized = withPreservedKeys.map((m) => normalizeModelEntry(m, seen)).filter(Boolean);
       if (!normalized.length || normalized.length !== body.models.length) {
         return res.status(400).json({ error: '模型列表里有不合法的条目（地址要 http/https 开头，模型名不能为空）' });
       }
@@ -1084,9 +1380,29 @@ export function createApp(store) {
       next.autoRoute = body.autoRoute;
       autoRouteCache.at = 0; // 切换调度模式，清掉路由缓存
     }
+    if ('models' in body || 'activeModelId' in body || 'modelApi' in body) {
+      // [v1.78 防呆修复] 修改/切换模型后立即清掉状态与路由缓存，避免长达 10 秒误报"模型未启动"
+      modelsStatusCache = { at: 0, data: null };
+      autoRouteCache.at = 0;
+    }
     if ('autoManage' in body) {
       if (typeof body.autoManage !== 'boolean') return res.status(400).json({ error: '模型管家开关的值不合法' });
       next.autoManage = body.autoManage;
+    }
+    if ('autoScanModels' in body) {
+      if (typeof body.autoScanModels !== 'boolean') return res.status(400).json({ error: '自动扫描模型开关的值不合法' });
+      next.autoScanModels = body.autoScanModels;
+    }
+    if ('modelScanDirs' in body) {
+      if (!Array.isArray(body.modelScanDirs) || body.modelScanDirs.some((x) => typeof x !== 'string')) {
+        return res.status(400).json({ error: '模型扫描目录必须是路径数组' });
+      }
+      for (const dir of body.modelScanDirs) {
+        if (dir.trim() && !isSafeModelDir(dir)) {
+          return res.status(400).json({ error: '遵守 C 盘禁区：模型扫描目录只允许放在 D/E 盘' });
+        }
+      }
+      next.modelScanDirs = body.modelScanDirs.map((x) => x.trim()).filter(Boolean).slice(0, 12);
     }
     if ('selectedModels' in body) {
       if (!Array.isArray(body.selectedModels) || body.selectedModels.some((x) => typeof x !== 'string')) {
@@ -1103,7 +1419,7 @@ export function createApp(store) {
     modelsStatusCache = { at: 0, data: null }; // 设置变了，状态缓存作废
     store.db.settings = next;
     store.save();
-    res.json(next);
+    res.json(maskSettingsPublic(next));
   });
 
   // ---- 高德地图服务端代理：地图面板统一走这里，Web服务 Key 只存服务端不出网 ----
@@ -1381,6 +1697,111 @@ export function createApp(store) {
   const growthTimer = setInterval(() => { growthReflect().catch(() => {}); }, 45 * 60 * 1000);
   growthTimer.unref?.();
 
+  // ---- 数据防丢（阿珑 2026-12-25 批示）：每日 E 盘第三副本 + 每周恢复演习 ----
+  // D 是外置盘（12-19 有掉线前科），备份不能只留在 D——E 是机内 NVMe，物理隔离。
+  const E_SNAP_ROOT = 'E:\\备份\\数据快照';
+  const E_KEEP_DAYS = 14;
+  const eBackupLog = (line) => {
+    try { fs.appendFileSync(path.join(store.dataDir, 'e-backup.log'), now() + ' ' + line + '\n', 'utf8'); } catch { /* 日志尽力 */ }
+  };
+  function runEBackup(force) {
+    try {
+      if (!fs.existsSync('E:\\')) return { skipped: 'E盘不在线' };
+      const day = todayLocal();
+      if (!force && store.db.settings.eBackupDay === day) return { skipped: '今日已备' };
+      const dest = path.join(E_SNAP_ROOT, day);
+      fs.mkdirSync(dest, { recursive: true });
+      fs.copyFileSync(store.file, path.join(dest, 'db.json'));
+      const localBak = path.join(store.dataDir, 'backups');
+      const snapName = 'auto-' + day + '.json';
+      if (fs.existsSync(path.join(localBak, snapName))) fs.copyFileSync(path.join(localBak, snapName), path.join(dest, snapName));
+      // 滚动保留 14 天
+      const kept = fs.readdirSync(E_SNAP_ROOT).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+      while (kept.length > E_KEEP_DAYS) {
+        const del = kept.shift();
+        try { fs.rmSync(path.join(E_SNAP_ROOT, del), { recursive: true, force: true }); } catch { break; }
+      }
+      store.db.settings.eBackupDay = day;
+      store.save();
+      eBackupLog('OK ' + day + ' 已复制到 ' + dest);
+      return { ok: true, day, dest };
+    } catch (e) {
+      const msg = String((e && e.message) || e).slice(0, 160);
+      eBackupLog('FAIL ' + msg);
+      return { error: msg };
+    }
+  }
+  // 演习：真把快照灌回一个临时数据目录、用生产同款 Store 加载校验，通过才算"这备份能复活"
+  function findNewestSnapshot() {
+    const cands = [];
+    try {
+      for (const d of fs.readdirSync(E_SNAP_ROOT)) {
+        const f = path.join(E_SNAP_ROOT, d, 'db.json');
+        if (fs.existsSync(f)) cands.push(f);
+      }
+    } catch { /* E不在看本地 */ }
+    try {
+      for (const f of fs.readdirSync(path.join(store.dataDir, 'backups'))) {
+        if (/^auto-.*\.json$/.test(f)) cands.push(path.join(store.dataDir, 'backups', f));
+      }
+    } catch { /* 忽略 */ }
+    cands.push(store.file); // 兜底当前库（只验结构）
+    let best = cands[0]; let bestT = 0;
+    for (const c of cands) { try { const t = fs.statSync(c).mtimeMs; if (t > bestT) { bestT = t; best = c; } } catch { /* 跳过 */ } }
+    return best;
+  }
+  function runRestoreDrill(force) {
+    try {
+      const lastMs = Date.parse(store.db.settings.drillAt || '2000-01-01');
+      if (!force && Date.now() - lastMs < 6 * 864e5) return { skipped: '一周内已演练' };
+      const src = findNewestSnapshot();
+      // 避开 Windows C 盘 os.tmpdir()：演习临时目录放在数据目录同盘（D 盘）下，演完即清
+      const drillRoot = path.join(store.dataDir, '.drill-tmp');
+      fs.mkdirSync(drillRoot, { recursive: true });
+      const dir = fs.mkdtempSync(path.join(drillRoot, 'drill-'));
+      try {
+        fs.copyFileSync(src, path.join(dir, 'db.json'));
+        const probe = new Store(dir);
+        probe.load();
+        const report = COLLECTIONS.map((c) => [c, Array.isArray(probe.db.data[c]) ? probe.db.data[c].length : '缺!']);
+        const broken = report.filter(([, n]) => n === '缺!');
+        const chatN = (report.find(([c]) => c === 'chatMessages') || [])[1] || 0;
+        store.db.settings.drillAt = now();
+        store.db.settings.drillResult = { src: path.basename(String(src)), day: todayLocal(), collections: report.length, broken: broken.map(([c]) => c), chatN };
+        store.db.data.chatMessages.push({
+          id: crypto.randomUUID(), seq: store.nextSeq(), createdAt: now(), updatedAt: now(),
+          role: 'assistant', source: 'backup-drill',
+          content: broken.length
+            ? '⚠️ 本周备份演习发现问题：集合 ' + broken.join(',') + ' 不完整（源：' + path.basename(String(src)) + '）。数据当前无恙，但请尽快排查快照。'
+            : '✅ 本周备份演习通过：从《' + path.basename(String(src)) + '》完整复活 ' + report.length + ' 个集合（含 ' + chatN + ' 条聊天）。E盘第三副本+每日快照+代码三仓库，丢不了。',
+        });
+        store.save();
+        eBackupLog('DRILL OK src=' + src);
+        return { ok: true, src, report };
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        try { fs.rmdirSync(drillRoot); } catch { /* 非空不删 */ }
+      }
+    } catch (e) {
+      const msg = String((e && e.message) || e).slice(0, 160);
+      eBackupLog('DRILL FAIL ' + msg);
+      return { error: msg };
+    }
+  }
+  const backupTimer = setInterval(() => { runEBackup(false); runRestoreDrill(false); }, 30 * 60 * 1000);
+  backupTimer.unref?.();
+  const backupBoot = setTimeout(() => { runEBackup(false); runRestoreDrill(false); }, 20 * 1000);
+  backupBoot.unref?.();
+  app.post('/api/backup/run', (req, res) => res.json(runEBackup(true)));
+  app.post('/api/backup/drill', (req, res) => res.json(runRestoreDrill(true)));
+  app.get('/api/backup/status', (req, res) => res.json({
+    eBackupDay: store.db.settings.eBackupDay || null,
+    drill: store.db.settings.drillResult || null,
+    eOnline: fs.existsSync('E:\\'),
+    localSnaps: (() => { try { return fs.readdirSync(path.join(store.dataDir, 'backups')).length; } catch { return 0; } })(),
+    eSnaps: (() => { try { return fs.readdirSync(E_SNAP_ROOT).filter((d) => /^\d{4}-/.test(d)).length; } catch { return 0; } })(),
+  }));
+
   // ---- 交班制：auto=空闲自动 / her=她值班 / watch=主人办事她旁观 ----
   app.get('/api/shift', (req, res) => res.json({ shift: store.db.settings.persona.shift || 'auto' }));
   app.post('/api/shift', (req, res) => {
@@ -1396,12 +1817,36 @@ export function createApp(store) {
     res.json({ ok: true, shift: b.shift });
   });
 
-  // ---- 桌宠遥控（v1.71）：设置页开关机/显隐；桌宠本体每 1.5s 轮询旗标文件 ----
-  const PET_DIR = 'D:\\月虹桌宠';
+  // ---- [桌宠升级·后端联动] 桌宠遥控 + PID 零开销探活 + 轻量摘要接口（v1.76） ----
+  const PET_DIR = process.env.PET_DIR || 'D:\\月虹桌宠';
   const PET_VBS = path.join(PET_DIR, 'autostart-pet.vbs');
   const PET_FLAG = path.join(PET_DIR, 'pet-vis.flag');
+  const PET_PID_FILE = path.join(PET_DIR, 'pet.pid');
   let petStatusCache = { at: 0, pid: 0 };
+  const isPidAlive = (pid) => {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (e) {
+      return Boolean(e && e.code === 'EPERM');
+    }
+  };
+  const readPidFile = () => {
+    try {
+      const raw = fs.readFileSync(PET_PID_FILE, 'utf8').trim();
+      if (!raw) return 0;
+      if (/^\d+$/.test(raw)) return parseInt(raw, 10);
+      const j = JSON.parse(raw);
+      return j && Number.isInteger(j.pid) ? j.pid : 0;
+    } catch {
+      return 0;
+    }
+  };
   const findPetPid = () => new Promise((resolve) => {
+    // 优先走 pet.pid + process.kill(pid, 0)：<0.1ms，彻底免去每 3 秒起一次 PowerShell WMI
+    const filePid = readPidFile();
+    if (filePid && isPidAlive(filePid)) return resolve(filePid);
     execFile(
       'powershell.exe',
       ['-NoProfile', '-Command', "(Get-CimInstance Win32_Process -Filter \"Name='electron.exe'\" | Where-Object { $_.CommandLine -like '*月虹桌宠*' } | Select-Object -First 1).ProcessId"],
@@ -1411,6 +1856,286 @@ export function createApp(store) {
         resolve(!err && pid > 0 ? pid : 0);
       },
     );
+  });
+  // [桌宠v2·实时学习状态信标] 听课/搜索分析引擎实时上报阶段（watch/note/search/think/done/idle）
+  const STUDY_PHASES = new Set(['idle', 'watch', 'note', 'search', 'think', 'done']);
+  const petStudyState = {
+    phase: 'idle',
+    mode: '',
+    topic: '',
+    detail: '',
+    progress: 0,
+    updatedAt: 0,
+  };
+  const getLiveStudyState = () => {
+    const stale = petStudyState.phase !== 'idle' && petStudyState.updatedAt > 0 && Date.now() - petStudyState.updatedAt > 15 * 60 * 1000;
+    if (stale) {
+      petStudyState.phase = 'idle';
+      petStudyState.detail = '';
+    }
+    return {
+      active: petStudyState.phase !== 'idle' && petStudyState.phase !== 'done',
+      phase: petStudyState.phase,
+      mode: petStudyState.mode,
+      topic: petStudyState.topic,
+      detail: petStudyState.detail,
+      progress: petStudyState.progress,
+      updatedAt: petStudyState.updatedAt,
+    };
+  };
+  app.post('/api/pet/study-cue', (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客不可更新学习状态' });
+    const b = isObject(req.body) ? req.body : {};
+    const phase = STUDY_PHASES.has(String(b.phase || '')) ? String(b.phase) : 'watch';
+    const mode = b.mode === 'search' ? 'search' : b.mode === 'video' ? 'video' : petStudyState.mode;
+    petStudyState.phase = phase;
+    petStudyState.mode = mode;
+    if (typeof b.topic === 'string' && b.topic.trim()) petStudyState.topic = b.topic.trim().slice(0, 60);
+    if (typeof b.detail === 'string') petStudyState.detail = b.detail.trim().slice(0, 140);
+    if (Number.isFinite(Number(b.progress))) {
+      petStudyState.progress = Math.max(0, Math.min(100, Math.round(Number(b.progress))));
+    }
+    petStudyState.updatedAt = Date.now();
+    res.json({ ok: true, study: getLiveStudyState() });
+  });
+  app.get('/api/pet/study-state', (req, res) => {
+    res.json({ ok: true, study: getLiveStudyState() });
+  });
+
+  // [第三章·摘要缓存] 桌宠心跳高频轮询 /api/pet/summary 时 3 秒内复用摘要，减少重复排序开销
+  let petSummaryCache = { at: 0, data: null };
+  let lastCodeObservation = null;
+
+  app.get('/api/pet/summary', (req, res) => {
+    const liveStudy = getLiveStudyState();
+    if (!liveStudy.active && petSummaryCache.data && Date.now() - petSummaryCache.at < 3000) {
+      return res.json(petSummaryCache.data);
+    }
+    const today = localDateStr();
+    const d = store.db.data || {};
+    const creations = Array.isArray(d.creations) ? d.creations : [];
+    const msgs = Array.isArray(d.chatMessages) ? d.chatMessages : [];
+    const scr = Array.isArray(d.screenQueue) ? d.screenQueue : [];
+    const tasks = Array.isArray(d.tasks) ? d.tasks : [];
+    const mems = Array.isArray(d.memories) ? d.memories : [];
+    const lessonNotes = Array.isArray(d.lessonNotes) ? d.lessonNotes : [];
+    const docs = Array.isArray(d.documents) ? d.documents : [];
+    let studyCount = 0;
+    let lastAssistant = null;
+    for (const m of msgs) {
+      if (!m) continue;
+      const c = String(m.content || '');
+      if (c.startsWith('📺') || c.startsWith('📖') || c.startsWith('⏳') || c.startsWith('🔍')) studyCount += 1;
+      if (m.role === 'assistant') lastAssistant = { id: m.id, preview: c.slice(0, 60) };
+    }
+    const xp = creations.length + studyCount * 2 + scr.length + lessonNotes.length * 2;
+    const stages = [
+      { n: 0, name: '小肥鱼' },
+      { n: 6, name: '大肥鱼' },
+      { n: 15, name: '饱读诗书鱼' },
+      { n: 30, name: 'AGI锦鲤' },
+    ];
+    let lvIdx = 0;
+    for (let i = 0; i < stages.length; i++) if (xp >= stages[i].n) lvIdx = i;
+    const pendingTasks = tasks
+      .filter((t) => t && !t.done)
+      .sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')))
+      .slice(0, 8)
+      .map((t) => ({ id: t.id, title: String(t.title || '').slice(0, 24), date: String(t.date || '') }));
+    const dueCount = tasks.filter((t) => t && !t.done && t.date && String(t.date) <= today).length;
+    const pinnedMems = mems
+      .slice()
+      .sort((a, b) => (b && b.pinned ? 1 : 0) - (a && a.pinned ? 1 : 0) || (Number(b && b.weight) || 0) - (Number(a && a.weight) || 0))
+      .slice(0, 8)
+      .map((m) => ({ id: m.id, text: String(m.text || '').slice(0, 36), pinned: Boolean(m.pinned) }));
+    const recentNotes = lessonNotes
+      .slice()
+      .sort((a, b) => String((b && b.updatedAt) || (b && b.createdAt) || '').localeCompare(String((a && a.updatedAt) || (a && a.createdAt) || '')))
+      .slice(0, 4)
+      .map((n) => ({
+        id: n.id,
+        title: String(n.title || '').slice(0, 36),
+        course: String(n.course || '').slice(0, 20),
+        updatedAt: String(n.updatedAt || n.createdAt || ''),
+      }));
+    const studyDocsCount = docs.filter((x) => x && /^📖|🔍|👀/.test(String(x.title || ''))).length;
+    const activeM = resolveActiveModel(store.db.settings);
+    const payload = {
+      ok: true,
+      today,
+      xp,
+      studyCount,
+      studyNotesCount: lessonNotes.length + studyDocsCount,
+      creationsCount: creations.length,
+      screenCount: scr.length,
+      level: lvIdx + 1,
+      stageIndex: lvIdx,
+      stageName: stages[lvIdx].name,
+      dueCount,
+      pendingTasks,
+      pinnedMems,
+      recentNotes,
+      study: liveStudy,
+      codeObserve: lastCodeObservation,
+      gamingQuietMode: Boolean(store.db.settings.gamingQuietMode),
+      activeModel: activeM ? activeM.name : '',
+      lastAssistant,
+    };
+    petSummaryCache = { at: Date.now(), data: payload };
+    res.json(payload);
+  });
+
+  // [第二章·桌宠旁观编程模式接口] 查看开发待办/最近旁观观察，或提交代码/运行日志片段让月虹点评写法与稳定性
+  app.get('/api/pet/code-observe', (req, res) => {
+    const d = store.db.data || {};
+    const devTasks = (d.tasks || [])
+      .filter((t) => t && !t.done && /代码|编程|修复|接口|前端|后端|桌宠|测试|bug|优化|脚本|部署/i.test(String(t.title || '')))
+      .slice(0, 5)
+      .map((t) => ({ id: t.id, title: String(t.title || '').slice(0, 28), date: String(t.date || '') }));
+    const codeNotes = (d.lessonNotes || [])
+      .filter((n) => n && (n.course === '旁观编程' || /旁观|代码|编程/.test(String(n.title || '') + String(n.course || ''))))
+      .slice(-4)
+      .reverse()
+      .map((n) => ({ id: n.id, title: String(n.title || '').slice(0, 36), updatedAt: String(n.updatedAt || n.createdAt || '') }));
+    res.json({
+      ok: true,
+      devTasks,
+      codeNotes,
+      lastObservation: lastCodeObservation,
+      checklist: ['结构与边界防呆', '异常捕获与退出码', '命名清晰与低耦合', '零 C 盘越界写入'],
+    });
+  });
+
+  app.post('/api/pet/code-observe', async (req, res) => {
+    const b = isObject(req.body) ? req.body : {};
+    const tool = String(b.tool || '代码编辑器').trim().slice(0, 32);
+    const language = String(b.language || '通用代码').trim().slice(0, 24);
+    const focus = String(b.focus || '代码写法与运行稳定性').trim().slice(0, 60);
+    const snippet = String(b.snippet || '').trim().slice(0, 3500);
+    const runOutput = String(b.runOutput || '').trim().slice(0, 1500);
+
+    // 1. 确定性代码写法 & 运行日志静态体检（离线也毫秒级可用）
+    const tips = [];
+    const styleTags = [];
+    let score = 92;
+    if (snippet) {
+      const lines = snippet.split(/\r?\n/);
+      if (/\btry\b/.test(snippet) && /\bcatch\b/.test(snippet)) {
+        styleTags.push('异常捕获 ✓');
+      } else if (/async\s+|await\s+|fetch\(|JSON\.parse/.test(snippet)) {
+        tips.push('检测到异步或解析调用，建议为关键 await / JSON.parse 补齐 try-catch 与超时保护');
+        score -= 6;
+      }
+      if (/['"`]C:\\|os\.tmpdir\(/i.test(snippet)) {
+        tips.push('提醒：检测到疑似 C 盘路径或系统临时目录，请按铁律改落 D/E 盘目录');
+        score -= 10;
+      }
+      if (/catch\s*(\([^)]*\))?\s*\{\s*\}/.test(snippet)) {
+        tips.push('发现空 catch 块：至少保留清晰报错提示或状态复位，避免出错时静默吞掉');
+        score -= 5;
+      }
+      if (/console\.log\(/.test(snippet) && lines.length > 25) {
+        tips.push('调试用 console.log 较多，核心逻辑跑通后可收拢为关键状态日志');
+        score -= 2;
+      }
+      if (/\bfunction\b|=>/.test(snippet) && lines.length > 65) {
+        tips.push('代码片段超过 65 行，建议按职责拆成小函数，可读性和排错效率会高很多');
+        score -= 4;
+      }
+      if (/TODO|FIXME|HACK/i.test(snippet)) {
+        tips.push('留有 TODO/FIXME 标记，跑完这一步记得回头收尾');
+      }
+      if (!tips.length) {
+        styleTags.push('写法整洁 ✓');
+        tips.push('代码结构干净、未见硬编码风险，边界防呆意识在线！');
+      }
+    } else {
+      styleTags.push('实时旁观 ✓');
+      tips.push(`正在旁观「${tool}」中的${focus}：写完一小段就跑一次测试，早发现早稳住`);
+    }
+
+    if (runOutput) {
+      if (/error|exception|traceback|failed|enoent|eacces|ebusy|exit code [1-9]/i.test(runOutput)) {
+        styleTags.push('运行异常 ⚠️');
+        const firstErr = runOutput.split(/\r?\n/).find((l) => /error|exception|failed|enoent|ebusy/i.test(l)) || runOutput.slice(0, 80);
+        tips.unshift(`运行报错定位：「${firstErr.trim().slice(0, 68)}」，先查入参/文件锁与上一行堆栈`);
+        score -= 12;
+      } else {
+        styleTags.push('运行通过 ✓');
+        tips.push('运行日志看起来很健康，没有异常栈或非零退出信号！');
+      }
+    }
+    score = Math.max(55, Math.min(100, score));
+
+    // 2. 本机模型在线时补充一句柳月虹专属点评（限时 4.5s，超时无缝回落静态体检）
+    let modelLine = '';
+    if (snippet || runOutput) {
+      const aiText = await quickModelText(
+        store,
+        [
+          {
+            role: 'system',
+            content: '你是坐在桌面旁观的柳月虹。用温柔活泼的中文在 2 句话内点评主人的代码写法或运行状态，给出 1 条最实用建议，不要废话。',
+          },
+          {
+            role: 'user',
+            content: `工具：${tool}\n关注：${focus}\n代码片段：\n${snippet.slice(0, 1200) || '（无）'}\n运行输出：\n${runOutput.slice(0, 600) || '（无）'}`,
+          },
+        ],
+        260,
+        4500,
+      ).catch(() => null);
+      if (aiText) modelLine = aiText.slice(0, 180);
+    }
+
+    const deep = analyzeCodeDeeply({ code: snippet, language, runOutput, tool });
+    try {
+      const cog = loadCognitionState(store.dataDir);
+      cog.codeReviews = (cog.codeReviews || 0) + 1;
+      if (snippet) cog.domains.reading = Math.min(99, (cog.domains.reading || 60) + 1);
+      saveCognitionState(store.dataDir, cog);
+    } catch {}
+
+    const summary = modelLine || tips[0];
+    const obs = {
+      id: crypto.randomUUID(),
+      at: now(),
+      tool,
+      language: deep.language || language,
+      focus,
+      score,
+      summary,
+      tips: tips.slice(0, 4),
+      styleTags: styleTags.slice(0, 4),
+      deepAnalysis: {
+        functions: deep.functions,
+        explanation: deep.explanation,
+        issues: deep.issues,
+        goodHabits: deep.goodHabits,
+      },
+      modelAssisted: Boolean(modelLine),
+    };
+    lastCodeObservation = obs;
+    petSummaryCache = { at: 0, data: null };
+
+    // 写入课堂笔记留档（只留必要点评与脱敏摘要）
+    if (snippet || runOutput) {
+      store.db.data.lessonNotes.push({
+        id: crypto.randomUUID(),
+        seq: store.nextSeq(),
+        createdAt: now(),
+        updatedAt: now(),
+        title: `👀 旁观 ${tool} · ${focus}`.slice(0, 60),
+        course: '旁观编程',
+        date: localDateStr(),
+        status: 'done',
+        transcript: [snippet ? `【代码片段】\n${snippet.slice(0, 1800)}` : '', runOutput ? `【运行输出】\n${runOutput.slice(0, 800)}` : ''].filter(Boolean).join('\n\n'),
+        summary: `评分 ${score}/100：${summary}\n\n${tips.map((t) => `- ${t}`).join('\n')}`,
+      });
+      store.save();
+    }
+
+    res.json({ ok: true, observation: obs });
   });
   app.get('/api/pet/status', async (req, res) => {
     if (Date.now() - petStatusCache.at > 3000) {
@@ -1450,7 +2175,7 @@ export function createApp(store) {
   });
 
   // ---- 知识提案通道：模型/桌宠的观察成果直接进知识库待审区（阿珑批准才生效） ----
-  const KB_PENDING_DIR = 'D:\\知识库\\_待审区';
+  const KB_PENDING_DIR = () => process.env.KB_PENDING_DIR || 'D:\\知识库\\_待审区';
   app.post('/api/kb/propose', (req, res) => {
     const b = req.body;
     if (!isObject(b) || typeof b.title !== 'string' || !b.title.trim() || typeof b.body !== 'string' || !b.body.trim()) {
@@ -1464,8 +2189,9 @@ export function createApp(store) {
       '\n标签: ' + (Array.isArray(b.tags) ? b.tags.slice(0, 10).join(',') : '') +
       '\n更新: ' + todayLocal() + '\n权限: 只读——修改必须经阿珑同意（走待审区通道）\n---\n\n' + b.body.slice(0, 6000);
     try {
-      fs.mkdirSync(KB_PENDING_DIR, { recursive: true });
-      const file = path.join(KB_PENDING_DIR, stampName + '-' + id + '.json');
+      const pendDir = KB_PENDING_DIR();
+      fs.mkdirSync(pendDir, { recursive: true });
+      const file = path.join(pendDir, stampName + '-' + id + '.json');
       fs.writeFileSync(file, JSON.stringify({
         at: new Date().toISOString(),
         from: String(b.from || 'pet').slice(0, 24),
@@ -1481,8 +2207,30 @@ export function createApp(store) {
       res.status(500).json({ error: '写待审区失败：' + String(e.message || e).slice(0, 120) });
     }
   });
+  // [v1.78·知识库清晰标注与检索运用接口] 只读扫描 D:\知识库 + 仅向 _待审区 递交补标提案
+  const KB_ROOT_DIR = () => process.env.KB_ROOT_DIR || 'D:\\知识库';
+  app.get('/api/kb/annotated', (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客不可查看知识库' });
+    const force = String(req.query.refresh || '') === '1';
+    const q = String(req.query.q || '').trim();
+    const annotated = scanKnowledgeBaseAnnotated(KB_ROOT_DIR(), { force });
+    const retrieval = q ? retrieveKnowledgeForTask(q, 'search-deep', KB_ROOT_DIR(), 5) : null;
+    res.json({ ...annotated, ...(retrieval ? { queryMatches: retrieval.matches, queryPrompt: retrieval.promptBlock } : {}) });
+  });
+  app.post('/api/kb/propose-annotation-fix', (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客不可提交知识库补标' });
+    const entryId = String((req.body && req.body.entryId) || '').trim();
+    if (!entryId) return res.status(400).json({ error: '需要指定知识条目 entryId' });
+    try {
+      const out = proposeKbAnnotationFix(entryId, KB_ROOT_DIR(), KB_PENDING_DIR());
+      res.json(out);
+    } catch (e) {
+      res.status(400).json({ error: String((e && e.message) || e).slice(0, 140) });
+    }
+  });
   const playTimer = setInterval(() => {
     try {
+      if (store.db.settings.gamingQuietMode || os.freemem() < 1400 * 1048576) return; // 游戏免打扰或低内存时静默让路
       if ((store.db.settings.persona.shift || 'auto') === 'watch') return; // 主人办事，先不吵
       const h = new Date().getHours();
       if (h < 9 || h >= 24) return;
@@ -1506,31 +2254,55 @@ export function createApp(store) {
     res.json({ action, describe: action ? describeAction(action) : '' });
   });
 
-  /* 一次性对话（QQ 机器人等非流式场景）：走当前激活模型 + 记忆注入；可把这段存进对话记录 */
-  app.post('/api/chat-once', async (req, res) => {
-    const body = req.body;
+  /* 一次性对话核心（QQ 机器人 / 桌宠脚底对话框 / 访客聊天共用：自动人设、记忆、学习通、故障降级） */
+  async function runChatOnce(body, req, opts = {}) {
     if (!isObject(body) || !Array.isArray(body.messages) || !body.messages.length) {
-      return res.status(400).json({ error: '请求格式不对' });
+      return { status: 400, error: '请求格式不对' };
     }
+    const isGuest = req.wbRole === 'guest';
     const lastUser = [...body.messages].reverse().find((m) => m && m.role === 'user');
-    const route = await autoSwitchRoute(await resolveBestModel(store, lastUser ? lastUser.content : ''));
+    if (!isGuest) {
+      // v1.74 语义修正：有人来找她说话就算活动（原只在成功回话后记录——模型全忙时"被聊过"丢失）
+      noteChatActivity(store);
+      store.save();
+    }
+    // 访客禁止触发自动切模型（防止外部亲友聊天杀/重启本机显卡模型进程）
+    const route = isGuest
+      ? await resolveBestModel(store, lastUser ? lastUser.content : '')
+      : await autoSwitchRoute(await resolveBestModel(store, lastUser ? lastUser.content : ''));
     const outMessages = body.messages.slice(-12).map((m) => ({
       role: m && m.role === 'assistant' ? 'assistant' : 'user',
       content: String((m && m.content) || '').slice(0, 4000),
     }));
-    if (store.db.settings.memoryEnabled !== false) {
+    if (opts.extraSystem) {
+      outMessages.unshift({ role: 'system', content: String(opts.extraSystem).slice(0, 1600) });
+    }
+    // [v1.77·深度理解与编程守则注入] 结合最近 3 轮对话解析意图与指代，并注入已掌握的编程守则与知识库规范
+    try {
+      const cogState = loadCognitionState(store.dataDir);
+      const intentInfo = analyzeUserIntent(lastUser ? lastUser.content : '', outMessages);
+      const cogHint = buildCognitionSystemHint(intentInfo, cogState);
+      if (cogHint) outMessages.unshift({ role: 'system', content: cogHint });
+      const kbHit = retrieveKnowledgeForTask(lastUser ? lastUser.content : '', intentInfo.intent, KB_ROOT_DIR(), 3);
+      if (kbHit.promptBlock) outMessages.unshift({ role: 'system', content: kbHit.promptBlock });
+    } catch {
+      /* 理解增强失败绝不阻断聊天 */
+    }
+    if (!isGuest && store.db.settings.memoryEnabled !== false) {
       const sys = buildMemorySystem(store.db.data.memories || []);
       if (sys) outMessages.unshift({ role: 'system', content: sys });
     }
-    // 学习通通道：把作业/考试近况带进 QQ 聊天（没连接则不注入）
-    const xxtSysQQ = buildXxtContext(store.db.settings);
-    if (xxtSysQQ) outMessages.unshift({ role: 'system', content: xxtSysQQ });
+    // 学习通通道：把作业/考试近况带进 QQ/桌宠聊天（仅主人通道注入，访客不泄私密课表与作业）
+    if (!isGuest) {
+      const xxtSysQQ = buildXxtContext(store.db.settings);
+      if (xxtSysQQ) outMessages.unshift({ role: 'system', content: xxtSysQQ });
+    }
     // 她（柳月虹）的人设：最先注入，覆盖"我是谁/怎么说话"
     outMessages.unshift({ role: 'system', content: buildPersonaSystem(store.db.settings.persona) });
-    // 让"推理型"模型别写长篇大论：QQ 里要的是能读的短回答
+    // 让"推理型"模型别写长篇大论：QQ / 桌宠对话框里要的是能读的短回答
     outMessages.unshift({
       role: 'system',
-      content: '请给出简洁的中文最终回答（尽量几句话内说完），不要罗列推理过程。',
+      content: opts.briefHint || '请给出简洁的中文最终回答（尽量几句话内说完），不要罗列推理过程。',
     });
     // 候选模型依次尝试：选中的挂了自动试下一个（真正的"自动降级"）
     // 全局时间预算 150s：多候选逐个长超时会把调用方（QQ 桥 200s 超时）拖爆
@@ -1596,8 +2368,6 @@ export function createApp(store) {
         };
         let got = await call(!isLocal);
         if (!got.content) {
-          // 第一次的结果是"思考吃光预算、正式回答空"：
-          // 云端→改回开思考再试；本机→试一次关思考（多数 llama.cpp 会忽略参数，随后走思考尾兜底）
           try {
             const retry = await call(isLocal);
             if (retry.content) got = retry;
@@ -1605,42 +2375,238 @@ export function createApp(store) {
             // 重试失败用第一次的结果
           }
         }
-        // 推理型模型兜底：取思考的结尾部分当回答（本机 R1 等），避免收到空消息
         content = got.content || got.tail;
         if (!content) throw new Error('模型没输出内容');
         usedApi = cand;
         break;
       } catch (e) {
-        if (e && e.authError) return res.status(502).json({ error: e.message });
+        if (e && e.authError) return { status: 502, error: e.message };
         lastErr = e;
       }
     }
     if (!usedApi) {
-      return res.status(502).json({ error: `模型服务返回异常：${lastErr ? lastErr.message : '没有可用模型'}` });
+      return { status: 502, error: `模型服务返回异常：${lastErr ? lastErr.message : '没有可用模型'}` };
     }
-    // 可选：把这一问一答存进工作台对话记录（QQ 里聊的，电脑上"AI 助手-对话"里也能翻到）
-    if (body.record && content) {
-      const lastUserMsg = outMessages.filter((m) => m.role === 'user').pop();
-      const push = (role, text) => {
-        store.db.data.chatMessages.push({
-          id: crypto.randomUUID(),
-          seq: store.nextSeq(),
-          createdAt: now(),
-          updatedAt: now(),
-          role,
-          content: text,
-          source: 'qq',
-        });
+    if (!isGuest) {
+      if (body.record && content) {
+        const lastUserMsg = outMessages.filter((m) => m.role === 'user').pop();
+        const src = typeof body.source === 'string' && /^(qq|pet|web)$/.test(body.source) ? body.source : 'qq';
+        const push = (role, text) => {
+          store.db.data.chatMessages.push({
+            id: crypto.randomUUID(),
+            seq: store.nextSeq(),
+            createdAt: now(),
+            updatedAt: now(),
+            role,
+            content: text,
+            source: src,
+          });
+        };
+        if (lastUserMsg) push('user', lastUserMsg.content);
+        push('assistant', content);
+      }
+      store.save();
+      maybeReflect(store);
+      maybeDiscoverMemory(store).catch(() => {});
+    }
+    return { status: 200, data: { content, model: usedApi.model, name: usedApi.name, auto: route.auto, wanted: route.wanted, switched: route.switched || '' } };
+  }
+
+  app.post('/api/chat-once', wrapAsync(async (req, res) => {
+    const r = await runChatOnce(req.body, req);
+    if (r.status !== 200) return res.status(r.status).json({ error: r.error });
+    res.json(r.data);
+  }));
+
+  // [桌宠v2·脚底直连对话] 支持快捷指令（记任务/记备忘/查清单/查学习进度/触发听课或深度搜索）+ 柳月虹大脑回复
+  app.post('/api/pet/chat', wrapAsync(async (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客请使用访客聊天页' });
+    const b = isObject(req.body) ? req.body : {};
+    const text = String(b.text || '').trim().slice(0, 500);
+    if (!text) return res.status(400).json({ error: '想问什么写下来再发哦' });
+
+    const today = localDateStr();
+    const d = store.db.data;
+
+    // 1. 快捷记任务
+    const mTask = text.match(/^(?:记任务|加任务|新建任务|提醒我)[:：\s]+(.+)$/);
+    if (mTask) {
+      const title = mTask[1].trim().slice(0, 80);
+      const item = {
+        id: crypto.randomUUID(),
+        seq: store.nextSeq(),
+        title,
+        date: today,
+        priority: /重要|紧急|必须|高/.test(title) ? 'high' : 'mid',
+        done: false,
+        doneAt: null,
+        createdAt: now(),
+        updatedAt: now(),
       };
-      if (lastUserMsg) push('user', lastUserMsg.content);
-      push('assistant', content);
+      d.tasks.push(item);
+      noteChatActivity(store);
+      store.save();
+      return res.json({
+        ok: true,
+        action: 'task-added',
+        reply: `✅ 记好啦！已把「${title}」加进今天的待办清单。`,
+        mood: 'win',
+      });
     }
-    noteChatActivity(store);
-    store.save();
-    maybeReflect(store);
-    maybeDiscoverMemory(store).catch(() => {});
-      res.json({ content, model: usedApi.model, name: usedApi.name, auto: route.auto, wanted: route.wanted, switched: route.switched || '' });
-  });
+
+    // 2. 快捷记备忘
+    const mMemo = text.match(/^(?:记备忘|备忘|记一下)[:：\s]+(.+)$/);
+    if (mMemo) {
+      const memoText = mMemo[1].trim().slice(0, 200);
+      const item = {
+        id: crypto.randomUUID(),
+        seq: store.nextSeq(),
+        text: memoText,
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      d.memos.push(item);
+      noteChatActivity(store);
+      store.save();
+      return res.json({
+        ok: true,
+        action: 'memo-added',
+        reply: `📝 妥妥记在小本本里啦：「${memoText.slice(0, 32)}${memoText.length > 32 ? '…' : ''}」`,
+        mood: 'win',
+      });
+    }
+
+    // 3. 查今日清单
+    if (/^(?:今日清单|今天有什么待办|待办|清单|今天干嘛|今天任务)[？?]?$/i.test(text)) {
+      const pend = (d.tasks || []).filter((t) => t && !t.done);
+      const due = pend.filter((t) => t.date && String(t.date) <= today);
+      if (!pend.length) {
+        return res.json({ ok: true, action: 'tasks', reply: '🌊 今天待办全清空啦，可以安心学习或休息！' });
+      }
+      const top = (due.length ? due : pend).slice(0, 3).map((t, i) => `${i + 1}. ${String(t.title).slice(0, 18)}`).join('；');
+      return res.json({
+        ok: true,
+        action: 'tasks',
+        reply: `📋 待办共 ${pend.length} 件（今日到期/逾期 ${due.length} 件）：${top}`,
+      });
+    }
+
+    // 4. 查学习进度与最近笔记
+    if (/^(?:最近学了什么|学习进度|学习笔记|学了啥|笔记)[？?]?$/i.test(text)) {
+      const st = getLiveStudyState();
+      const notes = (d.lessonNotes || []).slice(-3).reverse();
+      if (st.active) {
+        return res.json({
+          ok: true,
+          action: 'study-status',
+          reply: `📖 我正在${st.mode === 'search' ? '深度搜索' : '听课'}「${st.topic || '新课题'}」（${st.progress}%）：${st.detail || '认真整理中'}`,
+        });
+      }
+      if (!notes.length) {
+        return res.json({ ok: true, action: 'study-status', reply: '📚 还没存下自学笔记呢，可以直接说「去学 高等数学 极限」或「搜一下 Python 装饰器」！' });
+      }
+      const titles = notes.map((n) => `《${String(n.title || '').slice(0, 16)}》`).join('、');
+      return res.json({
+        ok: true,
+        action: 'study-status',
+        reply: `📚 最近整理了 ${d.lessonNotes.length} 份笔记，最新的是：${titles}，打开工作台文档库就能看完整版！`,
+      });
+    }
+
+    // 5. 触发浏览器深度搜索模式
+    const mSearch = text.match(/^(?:深度搜索|搜一下|帮我搜|浏览器搜索|查一下)[:：\s]+(.+)$/);
+    if (mSearch) {
+      const kw = mSearch[1].trim().slice(0, 48);
+      return res.json({
+        ok: true,
+        action: 'search',
+        kw,
+        reply: `🔍 收到！我这就去浏览器深度搜索「${kw}」，抓到核心资料立刻记详细笔记~`,
+        mood: 'think',
+      });
+    }
+
+    // 5.5 [第二章·桌宠旁观编程模式开关]
+    if (/^(?:旁观编程|开启旁观|看我写代码|看代码运行|旁观模式)[？?]?$/i.test(text)) {
+      return res.json({
+        ok: true,
+        action: 'watch-code-on',
+        reply: '👀 旁观编程模式开启！你安心写代码和跑程序，我就在旁边看着结构、运行日志和写法，有需要随时点「评代码」或贴片段给我~',
+        mood: 'watch',
+      });
+    }
+    if (/^(?:退出旁观|关闭旁观|结束旁观)[？?]?$/i.test(text)) {
+      return res.json({
+        ok: true,
+        action: 'watch-code-off',
+        reply: '🌸 好的，收起旁观小面板，继续陪你守桌面~',
+      });
+    }
+
+    // 5.6 [v1.77·桌宠编程能力教学与成长汇报]
+    if (/^(?:给我上一节编程课|继续学编程|编程特训|教我编程|上编程课)[？?]?$/i.test(text)) {
+      const r = await teachProgrammingLesson({
+        store,
+        dataDir: store.dataDir,
+        callModel: (msgs) => quickModelText(store, msgs, 360, 18000),
+      });
+      return res.json({
+        ok: true,
+        action: 'code-taught',
+        reply: `🎓 刚学完编程特训 Lv${r.lesson.level}《${r.lesson.title}》，实战考核拿了 ${r.evaluation.score} 分（${r.evaluation.passed ? '通过✅' : '已入错题本📝'}）！当前编程等级 Lv${r.level}（${r.xp} XP）。`,
+        mood: r.evaluation.passed ? 'win' : 'think',
+      });
+    }
+    if (/^(?:编程能力|理解力报告|代码能力|培养进度)[？?]?$/i.test(text)) {
+      const sum = buildCognitionSummary(loadCognitionState(store.dataDir));
+      return res.json({
+        ok: true,
+        action: 'cognition-status',
+        reply: `🧠 当前编程 Lv${sum.level}（综合理解 ${sum.overallScore} 分 / ${sum.xp} XP），已通关 ${sum.passedLessons}/${sum.totalLessons} 节编程课，代码审查 ${sum.codeReviews} 次，搜索精读均分 ${sum.searchStats.avgScore ?? '待积累'}。打开「开发工作」可随时给我加课！`,
+      });
+    }
+
+    // 6. 触发听课自习模式
+    const mStudy = text.match(/^(?:(?:开始学习|去学习|去学|去听课|学一下)(?:[:：\s]+(.*))?|(?:学习|听课)[:：\s]+(.+))$/);
+    if (mStudy) {
+      const kw = String(mStudy[1] || mStudy[2] || '').trim().slice(0, 48) || 'AUTO';
+      return res.json({
+        ok: true,
+        action: 'study',
+        kw,
+        reply: kw === 'AUTO' ? '📖 收到！我这就搬出小书桌按课表挑一节课开始听~' : `📖 收到！我这就搬出小书桌去听「${kw}」，重点马上记笔记！`,
+        mood: 'think',
+      });
+    }
+
+    // 7. 普通自然语言提问：附上今日待办与最近笔记上下文，走柳月虹大脑（同步存入主聊天记录）
+    const pendTop = (d.tasks || []).filter((t) => t && !t.done).slice(0, 4).map((t) => `${t.title}(${t.date || '待定'})`).join('、');
+    const noteTop = (d.lessonNotes || []).slice(-3).map((n) => `${n.title}：${String(n.summary || '').slice(0, 80)}`).join('；');
+    const extraLines = [];
+    if (pendTop) extraLines.push(`主人当前待办：${pendTop}`);
+    if (noteTop) extraLines.push(`最近自学笔记摘要：${noteTop}`);
+    const r = await runChatOnce(
+      {
+        messages: [{ role: 'user', content: text }],
+        record: b.saveToChat !== false,
+        source: 'pet',
+        maxTokens: 768,
+      },
+      req,
+      {
+        extraSystem: extraLines.join('\n'),
+        briefHint: '你正坐在主人电脑桌面上的月虹小桌宠对话框里，直接用柳月虹温柔活泼的口吻给出清晰、实用、简练的中文回答（2~5句话，必要时分点）。',
+      },
+    );
+    if (r.status !== 200) {
+      return res.json({
+        ok: true,
+        offline: true,
+        reply: `💭 刚刚大脑没连上（${String(r.error || '模型未启动').slice(0, 48)}）。快捷指令（记任务/记备忘/清单/学习进度/去学/搜一下）照常可用，或在设置页把模型打开再问我~`,
+      });
+    }
+    res.json({ ok: true, action: 'chat', reply: r.data.content, model: r.data.name });
+  }));
 
   /* ---- 她（柳月虹）的接口 ---- */
 
@@ -2045,6 +3011,7 @@ export function createApp(store) {
   let xxtSyncBusy = false;
 
   // 开一个真浏览器让用户自己登录（密码由用户亲手输入，工作台只提取登录后的 Cookie）
+  // [v1.78 连接优化] 等机构 SSO 跳转稳定后再收全所有 chaoxing.com / edu.cn 子域 Cookie，避免课表通但作业空间 0 门课
   async function xxtOpenLogin() {
     if (xxtLoginBusy) return { ok: false, error: '上一个登录窗口还开着，请先去完成登录' };
     xxtLoginBusy = true;
@@ -2052,20 +3019,45 @@ export function createApp(store) {
       let browser = null;
       try {
         const { chromium } = await import('playwright');
+        const schoolFid = String((store.db.settings.xxt && store.db.settings.xxt.schoolFid) || '1882');
+        const targetHome = `https://i.chaoxing.com/base?fid=${schoolFid}&wfworg=true`;
         browser = await chromium.launch({ headless: false });
-        const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 } });
+        const ctx = await browser.newContext({
+          viewport: { width: 1120, height: 780 },
+          userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36',
+        });
+        // 若已有旧 Cookie 先注入：会话未彻底失效时可直接续签，失效则自动显示登录页
+        const oldCookie = String((store.db.settings.xxt && store.db.settings.xxt.cookie) || '');
+        if (oldCookie) {
+          const seed = oldCookie
+            .split(';')
+            .map((s) => s.trim())
+            .filter((s) => s.includes('='))
+            .map((kv) => ({ name: kv.slice(0, kv.indexOf('=')).trim(), value: kv.slice(kv.indexOf('=') + 1).trim(), domain: '.chaoxing.com', path: '/' }))
+            .filter((c) => c.name);
+          if (seed.length) await ctx.addCookies(seed).catch(() => {});
+        }
         const page = await ctx.newPage();
-        await page.goto('https://i.chaoxing.com/base?fid=1882&wfworg=true', { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+        await page.goto(targetHome, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
         const deadline = Date.now() + 5 * 60 * 1000;
         let cookieStr = '';
         while (Date.now() < deadline) {
           await page.waitForTimeout(2000).catch(() => {});
           try {
             const all = await ctx.cookies();
-            const cs = all.filter((c) => /(^|\.)chaoxing\.com$/i.test(c.domain));
+            const cs = all.filter((c) => /(^|\.)(chaoxing\.com|edu\.cn)$/i.test(c.domain));
             const url = page.url();
-            if (cs.some((c) => c.name === 'UID' && c.value) && !/passport/i.test(url)) {
-              cookieStr = cs.map((c) => `${c.name}=${c.value}`).join('; ');
+            if (cs.some((c) => c.name === 'UID' && c.value) && !/passport|login/i.test(url)) {
+              // 等待机构 SSO 完成最后跳转，确保 i.chaoxing.com 与 kb.chaoxing.com 子域会话全部写全
+              await page.waitForTimeout(2500).catch(() => {});
+              if (!/(i|kb)\.chaoxing\.com/i.test(page.url())) {
+                await page.goto(targetHome, { waitUntil: 'domcontentloaded', timeout: 25000 }).catch(() => {});
+                await page.waitForTimeout(3000).catch(() => {});
+              }
+              const full = (await ctx.cookies()).filter((c) => /(^|\.)(chaoxing\.com|edu\.cn)$/i.test(c.domain));
+              const dedup = new Map();
+              for (const c of full) dedup.set(c.name, c.value);
+              cookieStr = [...dedup.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
               break;
             }
           } catch {
@@ -2076,9 +3068,11 @@ export function createApp(store) {
         if (cookieStr) {
           x.cookie = cookieStr;
           x.status = 'ready';
-          x.syncMsg = '已连接（只读）';
+          x.portalMsg = '';
+          x.syncMsg = '已连接（只读），正在核验课表与课程目录…';
           store.save();
-          xxtLog('登录态已取得，开始首轮只读同步');
+          xxtLog(`登录态已取得（${cookieStr.split(';').length} 项子域凭证），立即刷新门户并开始首轮只读同步`);
+          await xxtPortalOnce().catch(() => {});
           xxtSyncOnce().catch(() => {});
         } else {
           x.syncMsg = x.cookie ? '这次没等到新登录，现有连接保持不变' : '5 分钟内没完成登录，连接未建立';
@@ -2102,12 +3096,12 @@ export function createApp(store) {
     })();
     return {
       ok: true,
-      message: '浏览器窗口已弹出：请在里面登录学习通（扫码或输账号密码——工作台不存密码，只取登录后的 Cookie），登录成功会自动关闭并接入',
+      message: '浏览器窗口已弹出：请在里面登录学习通（扫码或输账号密码——工作台不存密码，只取登录后的 Cookie），登录成功会自动完成门户与作业空间双通道对接',
     };
   }
 
   // 无头浏览器加载器：新版学习通是 JS 渲染的微前端，普通 HTTP 拿不到课程列表；
-  // 用 Playwright（本机已有，登录窗口同款）带 Cookie 渲染真实页面。整体无界面、跑完即关。
+  // [v1.78 连接优化] 屏蔽图片/字体降内存提速 + 智能等待课程节点渲染 + 0 门课自动切换备用课程页 + 回写刷新后的 Cookie
   async function xxtMakeLoader() {
     const { chromium } = await import('playwright');
     const browser = await chromium.launch({ headless: true });
@@ -2119,7 +3113,7 @@ export function createApp(store) {
       const cookies = raw
         .split(';')
         .map((s) => s.trim())
-        .filter(Boolean)
+        .filter((s) => s.includes('='))
         .map((kv) => {
           const i = kv.indexOf('=');
           return { name: kv.slice(0, i).trim(), value: kv.slice(i + 1).trim(), domain: '.chaoxing.com', path: '/' };
@@ -2127,15 +3121,14 @@ export function createApp(store) {
         .filter((c) => c.name);
       await ctx.addCookies(cookies);
       const page = await ctx.newPage();
-      const loadPage = async (url) => {
-        try {
-          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-        } catch {
-          /* 超时也继续读已渲染部分 */
-        }
-        // 新版学习通首页把课程列表放在内嵌 iframe 里渲染（主框架 HTML 没有 courseid）：
-        // 等子框架加载后，把主框架+所有子框架的 HTML 合并返回
-        await page.waitForTimeout(6000);
+      // 屏蔽重媒体资源，加快微前端加载并降低 16GB 机器内存占用
+      await page.route('**/*', (route) => {
+        const rt = route.request().resourceType();
+        if (rt === 'image' || rt === 'media' || rt === 'font') return route.abort().catch(() => {});
+        return route.continue().catch(() => {});
+      }).catch(() => {});
+
+      const collectAllFramesHtml = async () => {
         let html = '';
         try {
           for (const f of page.frames()) {
@@ -2144,6 +3137,53 @@ export function createApp(store) {
         } catch {
           html = await page.content().catch(() => '');
         }
+        return html;
+      };
+
+      const syncBackCookies = async () => {
+        try {
+          const fresh = (await ctx.cookies()).filter((c) => /(^|\.)(chaoxing\.com|edu\.cn)$/i.test(c.domain));
+          if (!fresh.length) return;
+          const merged = new Map();
+          for (const part of String(store.db.settings.xxt.cookie || '').split(';')) {
+            const idx = part.indexOf('=');
+            if (idx > 0) merged.set(part.slice(0, idx).trim(), part.slice(idx + 1).trim());
+          }
+          let changed = false;
+          for (const c of fresh) {
+            if (c.value && merged.get(c.name) !== c.value) {
+              merged.set(c.name, c.value);
+              changed = true;
+            }
+          }
+          if (changed) {
+            store.db.settings.xxt.cookie = [...merged.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
+          }
+        } catch { /* 忽略 */ }
+      };
+
+      const loadPage = async (url) => {
+        try {
+          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 35000 });
+        } catch {
+          /* 超时也继续读已渲染部分 */
+        }
+        // 智能等待课程卡片或微前端子框架出现（最多 11 秒，比写死 6 秒更适应校园网波动）
+        await page
+          .waitForSelector('a[href*="courseid="], [courseid], iframe[src*="mooc"], iframe[src*="course"]', { timeout: 11000 })
+          .catch(() => {});
+        await page.waitForTimeout(1500);
+        let html = await collectAllFramesHtml();
+        // 首页兜底：若 /base 仍未渲染出任何课程且不是登录页，自动补读一次备用课程列表页（解决 0 门课痛点）
+        if (/^https?:\/\/i\.chaoxing\.com\/base/i.test(url) && !/courseid=/i.test(html) && !/passport|login/i.test(page.url())) {
+          try {
+            await page.goto('https://mooc2-ans.chaoxing.com/visit/courses', { waitUntil: 'domcontentloaded', timeout: 22000 });
+            await page.waitForSelector('a[href*="courseid="], .course-info, [courseid]', { timeout: 8000 }).catch(() => {});
+            await page.waitForTimeout(1500);
+            html += '\n' + (await collectAllFramesHtml());
+          } catch { /* 备用页失败不阻断主结果 */ }
+        }
+        await syncBackCookies();
         return { html, finalUrl: page.url(), status: 200 };
       };
       return { loadPage, done: async () => { try { await browser.close(); } catch { /* 已关 */ } } };
@@ -2245,6 +3285,7 @@ export function createApp(store) {
         x.schedule = sched.schedule;
         x.scheduleAt = Date.now();
         x.portalStatus = 'ok';
+        x.portalMsg = ''; // 门户恢复后立刻清空旧错误提示，不再残留 "fetch failed"
       } else {
         x.portalStatus = sched.status || 'error';
         x.portalMsg = String(sched.error || '').slice(0, 160);
@@ -2257,6 +3298,27 @@ export function createApp(store) {
       return { ok: false, error: String((e && e.message) || e).slice(0, 120) };
     }
   }
+
+  // [v1.78] 快速只读连接体检：3 秒内诊断 Cookie / 1882 课表门户 / 课程作业空间双通道健康度
+  app.get('/api/xxt/diagnose', async (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客不可诊断学习通连接' });
+    const x = store.db.settings.xxt;
+    const report = await diagnoseXxtConnection({
+      cookie: x.cookie || '',
+      schoolFid: String(x.schoolFid || '1882'),
+      timeoutMs: process.env.NO_AUTOSTART === '1' ? 3000 : 9000,
+    });
+    if (x.cookie && report.overall === 'healthy') {
+      x.portalStatus = 'ok';
+      x.portalMsg = '';
+      store.save();
+    } else if (x.cookie && report.overall === 'need_login') {
+      x.status = 'need_login';
+      x.syncMsg = '体检检测到登录态已过期，点「重连」扫码即可恢复';
+      store.save();
+    }
+    res.json(report);
+  });
 
   app.get('/api/xxt/status', (req, res) => {
     const x = store.db.settings.xxt;
@@ -2395,7 +3457,11 @@ export function createApp(store) {
       setTimeout(() => {
         try {
           const x = store.db.settings.xxt || {};
-          if (x.cookie && ['ready', 'synced', 'error'].includes(x.status)) xxtSyncOnce().catch(() => {});
+          if (store.db.settings.gamingQuietMode) {
+            /* 游戏免打扰模式：暂停后台自动轮询，零抢占 */
+          } else if (x.cookie && ['ready', 'synced', 'error'].includes(x.status)) {
+            xxtSyncOnce().catch(() => {});
+          }
         } catch {
           /* store 不可用（测试环境）：这轮跳过 */
         }
@@ -3322,7 +4388,7 @@ export function createApp(store) {
       app: 'AI 助手',
       version: 1,
       exportedAt: now(),
-      settings: store.db.settings,
+      settings: maskSettingsPublic(store.db.settings),
       data: store.db.data,
     });
   });
@@ -3333,7 +4399,13 @@ export function createApp(store) {
       return res.status(400).json({ error: '这不是一个有效的备份文件' });
     }
     store.backupNow('import');
+    const keepAuth = store.db.settings && store.db.settings.auth;
     store.replaceAll(body);
+    // 导入脱敏备份时保住现有设备与门禁，避免导入后自己被锁在外面
+    if (keepAuth && (!isObject(body.settings) || !isObject(body.settings.auth))) {
+      store.db.settings.auth = keepAuth;
+      store.save();
+    }
     res.json({ ok: true, counts: store.counts() });
   });
 
@@ -3343,7 +4415,9 @@ export function createApp(store) {
       return res.status(400).json({ error: '需要输入“清空”两个字确认' });
     }
     store.backupNow('wipe');
+    const keepAuth = store.db.settings && store.db.settings.auth; // v1.74：清空数据不能把门禁也洗没（设备/令牌/码全丢=自己也被锁）
     store.reset();
+    if (keepAuth) store.db.settings.auth = keepAuth;
     // 记忆树文件一起清空（数据与 D 盘文件夹保持一致）
     try {
       for (const dir of Object.values(MEMORY_BRANCH_DIRS)) {
@@ -3414,7 +4488,10 @@ export function createApp(store) {
     }
     const s = store.db.settings;
     const list = Array.isArray(s.models) ? s.models : [];
-    const chatPorts = ['chat', 'qwen', 'coder'].map((k) => MODEL_DEFS[k] && MODEL_DEFS[k].port).filter(Boolean);
+    const chatPorts = ['chat', 'qwen', 'coder', 'qwen4'].map((k) => MODEL_DEFS[k] && MODEL_DEFS[k].port).filter(Boolean);
+    for (const def of discoveredDefs.values()) {
+      if (def && def.slot === 'chat' && def.port) chatPorts.push(def.port);
+    }
     const data = await Promise.all(
       list.map(async (m) => ({
         id: m.id,
@@ -3455,6 +4532,17 @@ export function createApp(store) {
       /* annotate 内部已兜底注记，这里再保一层不阻塞聊天 */
     }
     for (const o of outMessages) delete o.attachments;
+    // [v1.77·深度理解与编程守则注入] 识别代码/排错/搜索/追问指代，并把已掌握的编程守则与知识库规范带给模型
+    try {
+      const cogState = loadCognitionState(store.dataDir);
+      const intentInfo = analyzeUserIntent(lastUser ? lastUser.content : '', outMessages);
+      const cogHint = buildCognitionSystemHint(intentInfo, cogState);
+      if (cogHint) outMessages.unshift({ role: 'system', content: cogHint });
+      const kbHit = retrieveKnowledgeForTask(lastUser ? lastUser.content : '', intentInfo.intent, KB_ROOT_DIR(), 3);
+      if (kbHit.promptBlock) outMessages.unshift({ role: 'system', content: kbHit.promptBlock });
+    } catch {
+      /* 理解增强失败不阻断主对话 */
+    }
     // 记忆树：开启时把记忆作为系统提示带给模型（钉住的优先，总量约 1200 字以内）
     if (store.db.settings.memoryEnabled !== false) {
       const sys = buildMemorySystem(store.db.data.memories || []);
@@ -3525,16 +4613,92 @@ export function createApp(store) {
         res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache');
         res.setHeader('Connection', 'keep-alive');
-        // 先发一条"元信息"：这次由哪个模型回答（自动调度时前端展示用）
-        res.write(`data: {"meta":{"model":"${cand.model}","name":"${cand.name}","auto":${route.auto ? 'true' : 'false'},"wanted":"${route.wanted || ''}","switched":"${route.switched || ''}","switchedLabel":"${(route.switchedLabel || '').replace(/"/g, '')}"}}\n\n`);
+        res.setHeader('X-Accel-Buffering', 'no');
+        // 用 JSON.stringify 序列化元信息，彻底避免模型名含引号导致 JSON 损坏
+        res.write(
+          `data: ${JSON.stringify({
+            meta: {
+              model: cand.model || '',
+              name: cand.name || '',
+              auto: Boolean(route.auto),
+              wanted: route.wanted || '',
+              switched: route.switched || '',
+              switchedLabel: route.switchedLabel || '',
+            },
+          })}\n\n`,
+        );
         const reader = upstream.body.getReader();
         const decoder = new TextDecoder();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          res.write(decoder.decode(value, { stream: true }));
+        const pingIv = setInterval(() => {
+          if (!closed && !res.writableEnded) {
+            try { res.write(': ping\n\n'); } catch {}
+          }
+        }, 15000);
+        let sseBuf = '';
+        let sawContent = false;
+        let reasoningBuf = '';
+        const inspectLine = (rawLine) => {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) return;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') return;
+          try {
+            const j = JSON.parse(payload);
+            const d = j && j.choices && j.choices[0] && j.choices[0].delta;
+            if (!d) return;
+            if (typeof d.content === 'string' && d.content.length > 0) {
+              const stripped = d.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+              if (stripped) sawContent = true;
+            }
+            if (typeof d.reasoning_content === 'string' && d.reasoning_content) {
+              reasoningBuf = (reasoningBuf + d.reasoning_content).slice(-2400);
+            }
+          } catch {}
+        };
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const chunkText = decoder.decode(value, { stream: true });
+            sseBuf += chunkText;
+            const lines = sseBuf.split(/\r?\n/);
+            sseBuf = lines.pop() || '';
+            for (const l of lines) inspectLine(l);
+            if (!closed && !res.writableEnded) res.write(chunkText);
+          }
+          const tail = decoder.decode();
+          if (tail) {
+            if (!closed && !res.writableEnded) res.write(tail);
+          }
+          // 思考模型把输出预算耗尽在 reasoning_content 导致正式 content 为空：自动补一条兜底回复，彻底消除"空回复"
+          if (!sawContent && reasoningBuf.trim() && !closed && !res.writableEnded) {
+            const fallback = reasoningBuf
+              .trim()
+              .split(/\n+/)
+              .map((x) => x.trim())
+              .filter(Boolean)
+              .slice(-5)
+              .join('\n')
+              .slice(0, 800);
+            if (fallback) {
+              res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: fallback } }] })}\n\n`);
+            }
+          }
+          if (!closed && !res.writableEnded) {
+            res.write('data: [DONE]\n\n');
+            res.end();
+          }
+        } catch (streamErr) {
+          if (!closed && !res.writableEnded) {
+            try {
+              res.write(`data: ${JSON.stringify({ error: `模型输出中断：${streamErr && streamErr.message || '连接断开'}` })}\n\n`);
+              res.write('data: [DONE]\n\n');
+              res.end();
+            } catch {}
+          }
+        } finally {
+          clearInterval(pingIv);
         }
-        res.end();
         return;
       } catch (e) {
         if (closed || res.headersSent) return;
@@ -3548,19 +4712,23 @@ export function createApp(store) {
 
   app.post('/api/reveal-data-folder', (req, res) => {
     const dir = store.dataDir;
-    const cmd =
-      process.platform === 'win32'
-        ? `explorer "${dir}"`
-        : process.platform === 'darwin'
-          ? `open "${dir}"`
-          : `xdg-open "${dir}"`;
-    exec(cmd, () => {});
+    if (process.platform === 'win32') {
+      execFile('explorer.exe', [dir], { windowsHide: false }, () => {});
+    } else if (process.platform === 'darwin') {
+      execFile('open', [dir], () => {});
+    } else {
+      execFile('xdg-open', [dir], () => {});
+    }
     res.json({ ok: true });
   });
 
   app.get('/api/:collection', (req, res) => {
     const c = req.params.collection;
     if (!isCollection(c)) return res.status(404).json({ error: '未知的数据集合' });
+    if (req.wbRole === 'guest') {
+      if (c !== 'chatMessages') return res.status(403).json({ error: '访客无权读取这个集合' });
+      return res.json((store.db.data[c] || []).filter((m) => m && m.dev === req.wbDevice));
+    }
     if (c === 'memories') syncMemoryFiles(); // 读取前先和 D 盘文件夹对账
     res.json(store.db.data[c]);
   });
@@ -3571,6 +4739,14 @@ export function createApp(store) {
     if (!isCollection(c)) return res.status(404).json({ error: '未知的数据集合' });
     if (!isObject(req.body)) return res.status(400).json({ error: '请求内容必须是对象' });
     const item = { ...req.body };
+    if (req.wbRole === 'guest') {
+      // 访客只能写自己的聊天，且身份字段由服务端钉死
+      if (c !== 'chatMessages') return res.status(403).json({ error: '访客不能写这个集合' });
+      item.dev = req.wbDevice;
+      item.role = item.role === 'assistant' ? 'assistant' : 'user';
+      if (item.content != null) item.content = String(item.content).slice(0, 2000);
+      item.source = 'guest-chat';
+    }
     delete item.id;
     delete item.createdAt;
     delete item.updatedAt;
@@ -3594,6 +4770,9 @@ export function createApp(store) {
     const list = store.db.data[c];
     const idx = list.findIndex((x) => x.id === id);
     if (idx === -1) return res.status(404).json({ error: '找不到这条记录' });
+    if (req.wbRole === 'guest' && (c !== 'chatMessages' || list[idx].dev !== req.wbDevice)) {
+      return res.status(403).json({ error: '访客只能改自己的聊天记录' });
+    }
     const patch = { ...req.body };
     delete patch.id;
     delete patch.createdAt;
@@ -3608,6 +4787,9 @@ export function createApp(store) {
     const list = store.db.data[c];
     const idx = list.findIndex((x) => x.id === id);
     if (idx === -1) return res.status(404).json({ error: '找不到这条记录' });
+    if (req.wbRole === 'guest' && (c !== 'chatMessages' || list[idx].dev !== req.wbDevice)) {
+      return res.status(403).json({ error: '访客只能删自己的聊天记录' });
+    }
     const [removed] = list.splice(idx, 1);
     // 记忆：顺手把 D 盘上的记忆文件也删掉
     if (c === 'memories' && removed && removed.file) {
@@ -3678,7 +4860,8 @@ export function createApp(store) {
     if (!bin || !model) {
       return res.status(409).json({ error: '语音识别组件还没装好（正在下载中或还没装），装好后重试' });
     }
-    if (note.status === 'transcribing') return res.json({ ok: true, status: 'transcribing' });
+    if (activeRecJobs.has(`t:${note.id}`)) return res.json({ ok: true, status: 'transcribing' });
+    activeRecJobs.add(`t:${note.id}`);
     note.status = 'transcribing';
     note.error = '';
     note.updatedAt = now();
@@ -3693,7 +4876,8 @@ export function createApp(store) {
     if (!note.transcript || !note.transcript.trim()) {
       return res.status(409).json({ error: '还没有转写文字，先转写再总结' });
     }
-    if (note.status === 'summarizing') return res.json({ ok: true, status: 'summarizing' });
+    if (activeRecJobs.has(`s:${note.id}`)) return res.json({ ok: true, status: 'summarizing' });
+    activeRecJobs.add(`s:${note.id}`);
     note.status = 'summarizing';
     note.error = '';
     note.updatedAt = now();
@@ -3755,6 +4939,8 @@ export function createApp(store) {
 
   const OCR_SCRIPT = path.join(APP_ROOT, 'tools', 'win-ocr.ps1');
   const SCREEN_DIR = () => path.join(store.dataDir, '.screen-tmp', 'session');
+  let screenFrameCount = 0;
+  let screenFinishing = false;
 
   /** 识别一张图（本机 Windows OCR）；SCREEN_OCR_CMD 可注入假 OCR 供测试 */
   function runOcr(imageAbs) {
@@ -3867,12 +5053,68 @@ export function createApp(store) {
     },
   };
 
+  // ---- [本地模型自动发现] v1.76：动态注册 D/E 盘新下载的 GGUF，免手填直接加入并一键开启 ----
+  const discoveredDefs = new Map();
+  const allModelDefs = () => {
+    const out = { ...MODEL_DEFS };
+    for (const [k, v] of discoveredDefs.entries()) out[k] = v;
+    return out;
+  };
+  const isChatKind = (kind, def) => CHAT_KINDS.includes(kind) || (def && def.slot === 'chat');
+  const registerDiscoveredEntry = (m) => {
+    if (!m || !m.localKind || !m.ggufPath) return;
+    if (!isSafeModelDir(m.ggufPath) || path.extname(m.ggufPath).toLowerCase() !== '.gguf') return;
+    if (m.mmprojPath && (!isSafeModelDir(m.mmprojPath) || path.extname(m.mmprojPath).toLowerCase() !== '.gguf')) return;
+    const pm = String(m.baseUrl || '').match(/^https?:\/\/127\.0\.0\.1:(\d+)\//);
+    const parsedPort = pm ? Number(pm[1]) : effPort(8085);
+    const port = Number.isInteger(parsedPort) && parsedPort >= 1024 && parsedPort <= 65535 ? parsedPort : effPort(8085);
+    const alias = String(m.model || path.basename(m.ggufPath, path.extname(m.ggufPath))).replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 64) || 'local-model';
+    discoveredDefs.set(m.localKind, {
+      label: m.name || alias,
+      note: m.note || '自动识别 · 本机 GGUF 模型',
+      port,
+      slot: m.mmprojPath ? 'vision' : 'chat',
+      auto: true,
+      args: () => buildAutoModelArgs({ ggufPath: m.ggufPath, mmprojPath: m.mmprojPath || '', alias }, port),
+    });
+  };
+  const BUILTIN_GGUFS = [
+    'DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf',
+    'ggml-model-q4_k_m.gguf',
+    'qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf',
+    'qwen2.5-coder-7b-instruct-q4_0.gguf',
+    'Qwen3.5-4B-Q4_K_M.gguf',
+  ];
+  const syncDiscoveredDefs = () => {
+    discoveredDefs.clear();
+    for (const m of store.db.settings.models || []) {
+      if (m && m.localKind && m.ggufPath) registerDiscoveredEntry(m);
+    }
+  };
+  const runModelScan = () => {
+    const res = syncDiscoveredModels(store, {
+      modelRootDir: MODEL_DIR(),
+      builtinGgufNames: BUILTIN_GGUFS,
+      portStart: effPort(8085),
+    });
+    syncDiscoveredDefs();
+    modelsStatusCache = { at: 0, data: null };
+    return res;
+  };
+  // 启动时若开启自动扫描且非测试环境，自动把本地已下载的新 GGUF 模型加入列表
+  if (store && process.env.NO_AUTOSTART !== '1' && store.db.settings.autoScanModels !== false) {
+    try { runModelScan(); } catch { /* 扫描异常不拦启动 */ }
+  }
+
   function modelNeeds(kind) {
-    const def = MODEL_DEFS[kind];
+    const def = allModelDefs()[kind];
+    if (!def) return { missing: true, dir: MODEL_DIR() };
     const dir = MODEL_DIR();
     const missing = def.args().some(([, a]) => {
       const modelArg = a.find((x, i) => a[i - 1] === '-m' || a[i - 1] === '--mmproj');
-      return modelArg && !fs.existsSync(path.join(dir, modelArg));
+      if (!modelArg) return false;
+      const abs = path.isAbsolute(modelArg) ? modelArg : path.join(dir, modelArg);
+      return !fs.existsSync(abs);
     });
     return { missing, dir };
   }
@@ -3891,14 +5133,15 @@ export function createApp(store) {
 
   /** 找可用的启动程序（只找不 spawn），给 ensure 先确认"能启动"再动冲突模型 */
   function modelLauncher(kind) {
-    const def = MODEL_DEFS[kind];
+    const def = allModelDefs()[kind];
+    if (!def) return null;
     const dir = MODEL_DIR();
-    const exe = def.args().find(([rel]) => fs.existsSync(path.join(dir, rel)));
+    const exe = def.args().find(([rel]) => path.basename(rel).toLowerCase() === 'llama-server.exe' && fs.existsSync(path.join(dir, rel)));
     return exe || null;
   }
 
   function startLocalModel(kind) {
-    const def = MODEL_DEFS[kind];
+    const def = allModelDefs()[kind];
     const dir = MODEL_DIR();
     // 测试环境：用假模型服务代替真实 llama-server（命令 + 端口参数）
     if (process.env.FAKE_MODEL_CMD) {
@@ -3929,10 +5172,19 @@ export function createApp(store) {
 
   app.get('/api/local/status', async (req, res) => {
     const out = [];
-    for (const [kind, def] of Object.entries(MODEL_DEFS)) {
+    for (const [kind, def] of Object.entries(allModelDefs())) {
       const { missing } = modelNeeds(kind);
       const online = await probePort(def.port);
-      out.push({ kind, label: def.label, note: def.note || '', port: def.port, online, files: !missing, running: Boolean(localChildren.get(kind)) });
+      out.push({
+        kind,
+        label: def.label,
+        note: def.note || '',
+        port: def.port,
+        online,
+        files: !missing,
+        running: Boolean(localChildren.get(kind)),
+        auto: Boolean(def.auto),
+      });
     }
     const whisper = whisperPaths();
     out.push({
@@ -3943,8 +5195,67 @@ export function createApp(store) {
       online: Boolean(whisper.bin && whisper.model),
       files: Boolean(whisper.bin && whisper.model),
       running: false,
+      auto: false,
     });
     res.json({ models: out });
+  });
+
+  // 手动一键扫描本地 D/E 盘新模型并自动入列
+  app.post('/api/local/scan', (req, res) => {
+    const r = runModelScan();
+    res.json({
+      ok: true,
+      dirs: r.dirs,
+      scanned: r.scanned,
+      addedCount: r.added.length,
+      added: r.added.map((m) => ({ id: m.id, name: m.name, localKind: m.localKind })),
+      hiddenCount: r.hidden.length,
+      total: r.models.length,
+    });
+  });
+
+  app.get('/api/local/scan-dirs', (req, res) => {
+    res.json({
+      autoScanModels: store.db.settings.autoScanModels !== false,
+      defaultDir: path.join(MODEL_DIR(), 'model'),
+      extraDirs: store.db.settings.modelScanDirs || [],
+      ignoredModels: store.db.settings.ignoredModels || [],
+    });
+  });
+
+  app.put('/api/local/scan-dirs', (req, res) => {
+    const b = req.body || {};
+    const nextAuto = 'autoScanModels' in b ? Boolean(b.autoScanModels) : store.db.settings.autoScanModels !== false;
+    let nextDirs = store.db.settings.modelScanDirs || [];
+    if ('extraDirs' in b) {
+      if (!Array.isArray(b.extraDirs)) return res.status(400).json({ error: '目录列表必须是数组' });
+      const cleaned = [];
+      const seen = new Set();
+      for (const raw of b.extraDirs) {
+        const s = String(raw || '').trim();
+        if (!s) continue;
+        if (!isSafeModelDir(s)) return res.status(400).json({ error: `拒绝目录「${s}」：模型扫描严禁使用 C 盘，请放 D/E 盘` });
+        const abs = path.resolve(s);
+        if (seen.has(abs.toLowerCase())) continue;
+        seen.add(abs.toLowerCase());
+        cleaned.push(abs);
+      }
+      nextDirs = cleaned.slice(0, 12);
+    }
+    store.db.settings.autoScanModels = nextAuto;
+    store.db.settings.modelScanDirs = nextDirs;
+    store.save();
+    res.json({ ok: true, autoScanModels: nextAuto, extraDirs: nextDirs });
+  });
+
+  // 忽略/移除某个自动发现的本地模型（仅允许忽略自动发现的条目，防止误删内置模型）
+  app.post('/api/local/ignore', (req, res) => {
+    const id = String((req.body && req.body.id) || '').trim();
+    const r = ignoreDiscoveredModel(store, id);
+    if (!r.ok) return res.status(r.status || 400).json({ error: r.error || '操作失败' });
+    syncDiscoveredDefs();
+    modelsStatusCache = { at: 0, data: null };
+    res.json({ ok: true, id: r.id });
   });
 
   const CHAT_KINDS = ['chat', 'qwen', 'coder', 'qwen4'];
@@ -3956,30 +5267,37 @@ export function createApp(store) {
     return null;
   }
 
-  /** 按端口找到 llama-server 进程并结束它（关掉"手动打开"的冲突模型；只杀模型进程） */
+  /** 按端口找到 llama-server 进程并结束它（静态参数列表 + process.kill，零 shell 拼接） */
   async function killByPort(port) {
-    if (process.platform !== 'win32') return false;
+    const p = Number(port);
+    if (process.platform !== 'win32' || !Number.isInteger(p) || p < 1024 || p > 65535) return false;
     const net = await new Promise((resolve) => {
-      exec('netstat -ano -p tcp', { windowsHide: true }, (err, stdout) => resolve(err ? '' : String(stdout)));
+      execFile('netstat.exe', ['-ano', '-p', 'tcp'], { windowsHide: true }, (err, stdout) => resolve(err ? '' : String(stdout)));
     });
     const line = String(net)
       .split(/\r?\n/)
-      .find((l) => l.includes(`127.0.0.1:${port}`) && /\sLISTENING\s/.test(l));
-    const pid = line && line.trim().split(/\s+/).pop();
-    if (!pid || !/^\d+$/.test(pid)) return false;
-    const info = await new Promise((resolve) => {
-      exec(`tasklist /FI "PID eq ${pid}"`, { windowsHide: true }, (err, stdout) => resolve(err ? '' : String(stdout)));
+      .find((l) => l.includes(`127.0.0.1:${p}`) && /\sLISTENING\s/.test(l));
+    const pidRaw = line && line.trim().split(/\s+/).pop();
+    const pidNum = Number(pidRaw);
+    if (!Number.isInteger(pidNum) || pidNum <= 0) return false;
+    const tasks = await new Promise((resolve) => {
+      execFile('tasklist.exe', ['/FO', 'CSV', '/NH'], { windowsHide: true }, (err, stdout) => resolve(err ? '' : String(stdout)));
     });
-    if (!/llama-server\.exe/i.test(info)) return false; // 不是模型进程，绝不误杀
-    await new Promise((resolve) => {
-      exec(`taskkill /PID ${pid} /F`, { windowsHide: true }, () => resolve());
-    });
-    return true;
+    const isLlama = String(tasks)
+      .split(/\r?\n/)
+      .some((row) => /^"llama-server\.exe","/i.test(row.trim()) && row.includes(`"${pidNum}",`));
+    if (!isLlama) return false; // 不是模型进程，绝不误杀
+    try {
+      process.kill(pidNum);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** 停掉一个模型：自己拉起的孩子直接杀；手动开的按端口找 llama-server 杀 */
   async function stopLocalKind(kind) {
-    const def = MODEL_DEFS[kind];
+    const def = allModelDefs()[kind];
     if (!def) return { kind, stopped: false, how: 'none' };
     const child = localChildren.get(kind);
     if (child) {
@@ -4005,7 +5323,7 @@ export function createApp(store) {
   const startingKinds = new Map(); // kind -> Promise
 
   async function ensureLocalModel(kind, waitMs = 30000, via = '未标注') {
-    const def = MODEL_DEFS[kind];
+    const def = allModelDefs()[kind];
     if (!def) return { ok: false, reason: 'bad-kind' };
     if (await probePort(def.port)) return { ok: true, already: true, kind };
     // 启动审计：每次真实拉起都记账（谁、什么时候、起了没成），追查"模型怎么又跑了"只看此表
@@ -4025,7 +5343,8 @@ export function createApp(store) {
   }
 
   async function doEnsureLocalModel(kind, waitMs) {
-    const def = MODEL_DEFS[kind];
+    const defs = allModelDefs();
+    const def = defs[kind];
     // 先确认能启动（文件/启动程序都在），再动"关冲突"——绝不为启动失败白杀正在跑的模型
     const { missing } = modelNeeds(kind);
     if (missing) return { ok: false, reason: 'files', error: `${def.label} 的文件还不全（可能还在后台下载）` };
@@ -4033,10 +5352,10 @@ export function createApp(store) {
       return { ok: false, reason: 'launcher', error: '找不到可用的启动程序' };
     }
     const stopped = [];
-    if (CHAT_KINDS.includes(kind)) {
-      for (const other of CHAT_KINDS) {
-        if (other === kind) continue;
-        if (await probePort(MODEL_DEFS[other].port)) {
+    if (isChatKind(kind, def)) {
+      for (const [other, oDef] of Object.entries(defs)) {
+        if (other === kind || !isChatKind(other, oDef)) continue;
+        if (await probePort(oDef.port)) {
           const r = await stopLocalKind(other);
           if (r.stopped) stopped.push(other);
         }
@@ -4055,7 +5374,7 @@ export function createApp(store) {
 
   /** 设置里某个 kind 对应的模型条目（按端口认） */
   function entryForKind(kind) {
-    const def = MODEL_DEFS[kind];
+    const def = allModelDefs()[kind];
     if (!def) return null;
     const list = Array.isArray(store.db.settings.models) ? store.db.settings.models : [];
     return list.find((m) => String(m.baseUrl || '').includes(`:${def.port}/`)) || null;
@@ -4067,16 +5386,17 @@ export function createApp(store) {
    */
   async function autoSwitchRoute(route) {
     if (!route || autoManageDisabled()) return route;
+    const defs = allModelDefs();
     if (route.auto !== true) {
       // 手动模式自愈：激活的模型没在跑就自动拉起（切换模型后、重启后照常能聊），自动关掉冲突模型
       const entry = (store.db.settings.models || []).find((m) => m.id === store.db.settings.activeModelId);
       if (!entry) return route;
       const kind =
-        Object.keys(MODEL_DEFS).find(
+        Object.keys(defs).find(
           (k) =>
-            MODEL_DEFS[k].port &&
-            CHAT_KINDS.includes(k) &&
-            String(entry.baseUrl || '').includes(`:${MODEL_DEFS[k].port}/`),
+            defs[k].port &&
+            isChatKind(k, defs[k]) &&
+            String(entry.baseUrl || '').includes(`:${defs[k].port}/`),
         ) || '';
       if (!kind) return route;
       await ensureLocalModel(kind, 40000, '自动调度·手动自愈'); // ensureLocalModel 内部做并发去重
@@ -4084,15 +5404,15 @@ export function createApp(store) {
     }
     // 日常主脑优先 4B（本机最快），池里没有 4B 条目才回落千问 7B
     const kind = route.wanted === 'code' ? 'coder' : route.wanted === 'reasoning' ? 'chat' : entryForKind('qwen4') ? 'qwen4' : 'qwen';
-    if (!MODEL_DEFS[kind]) return route;
+    if (!defs[kind]) return route;
     const entry = entryForKind(kind);
     if (!entry) return route; // 设置里没有这个本机模型条目 → 路由表不认识，不动模型管家
     // 换脑迟滞：只有"实锤"的代码/数学任务才杀掉现脑去加载专脑；
     // 弱信号（沾了个"函数""计算"词的闲聊）用现脑直接答，省一分多钟加载。
     // 注意：日常(fast) 不走迟滞——永远回主脑 qwen4（"回家"只发生一次，之后稳定，不会来回振荡）。
     let runningKind = '';
-    for (const k of CHAT_KINDS) {
-      if (await probePort(MODEL_DEFS[k].port)) { runningKind = k; break; }
+    for (const [k, d] of Object.entries(defs)) {
+      if (isChatKind(k, d) && await probePort(d.port)) { runningKind = k; break; }
     }
     if (runningKind && runningKind !== kind && route.wanted !== 'fast' && !route.wantStrong) {
       const cur = entryForKind(runningKind);
@@ -4119,7 +5439,7 @@ export function createApp(store) {
         apiKey: e.apiKey || '',
       };
       const others = (route.candidates || []).filter((c) => c.baseUrl !== ensuredPick.baseUrl);
-      return { ...route, pick: ensuredPick, candidates: [ensuredPick, ...others], switched: k, switchedLabel: MODEL_DEFS[k].label };
+      return { ...route, pick: ensuredPick, candidates: [ensuredPick, ...others], switched: k, switchedLabel: defs[k].label };
     };
     const direct = use(kind, r);
     if (direct) return direct;
@@ -4139,7 +5459,7 @@ export function createApp(store) {
 
   app.post('/api/local/start', async (req, res) => {
     const kind = String((req.body && req.body.kind) || '');
-    const def = MODEL_DEFS[kind];
+    const def = allModelDefs()[kind];
     if (!def) return res.status(400).json({ error: '没有这个模型' });
     const r = await ensureLocalModel(kind, 30000, '手动开关start');
     if (!r.ok) return res.status(409).json({ error: r.error || '启动失败' });
@@ -4155,7 +5475,7 @@ export function createApp(store) {
   // 一键全部关闭：把所有在跑的模型都停掉（包括手动开的），返回被停的列表
   app.post('/api/local/stop-all', async (req, res) => {
     const stopped = [];
-    for (const kind of Object.keys(MODEL_DEFS)) {
+    for (const kind of Object.keys(allModelDefs())) {
       const r = await stopLocalKind(kind);
       if (r.stopped) stopped.push(kind);
     }
@@ -4168,25 +5488,31 @@ export function createApp(store) {
   app.post('/api/local/ensure', async (req, res) => {
     const guard = autoManageDisabled();
     if (guard && !(req.body && req.body.force === true)) return res.json({ ok: false, reason: guard });
+    const defs = allModelDefs();
+    const chatKinds = Object.keys(defs).filter((k) => isChatKind(k, defs[k]));
     let kind = String((req.body && req.body.kind) || '');
-    // 也支持按模型 id 启动：切换模型时前端传 modelId，按条目端口认 kind
+    // 也支持按模型 id 启动：切换模型时前端传 modelId，按条目端口或 localKind 认 kind
     const modelId = String((req.body && req.body.modelId) || '');
     if (!kind && modelId) {
       const entry = (store.db.settings.models || []).find((m) => m.id === modelId);
       if (!entry) return res.status(404).json({ error: '没有这个模型' });
-      kind =
-        Object.keys(MODEL_DEFS).find(
-          (k) => MODEL_DEFS[k].port && String(entry.baseUrl || '').includes(`:${MODEL_DEFS[k].port}/`),
-        ) || '';
+      if (entry.localKind && defs[entry.localKind]) {
+        kind = entry.localKind;
+      } else {
+        kind =
+          Object.keys(defs).find(
+            (k) => defs[k].port && String(entry.baseUrl || '').includes(`:${defs[k].port}/`),
+          ) || '';
+      }
       if (!kind) return res.json({ ok: false, reason: 'not-local', error: '这个不是本机模型，不需要启动' });
     }
     if (kind) {
-      if (!MODEL_DEFS[kind]) return res.status(400).json({ error: '没有这个模型' });
+      if (!defs[kind]) return res.status(400).json({ error: '没有这个模型' });
       const r = await ensureLocalModel(kind, 45000, 'ensure接口(modelId)');
       return res.json({
         ok: r.ok,
         reason: r.reason || '',
-        started: r.started ? [MODEL_DEFS[kind].label] : [],
+        started: r.started ? [defs[kind].label] : [],
         stopped: r.stopped || [],
         already: Boolean(r.already),
         warming: Boolean(r.warming),
@@ -4195,33 +5521,34 @@ export function createApp(store) {
     // 默认组合：聊天（哪个在跑就保持哪个；都没跑就按优先级开）+ 视觉（CPU 运行，和聊天不冲突）
     const started = [];
     const errors = [];
-    const anyChat = (await Promise.all(CHAT_KINDS.map((k) => probePort(MODEL_DEFS[k].port)))).some(Boolean);
+    const anyChat = (await Promise.all(chatKinds.map((k) => probePort(defs[k].port)))).some(Boolean);
     // 当前激活的是云端模型（地址不在本机）→ 不拉任何本地聊天模型，省显存
     const activeEntry = (store.db.settings.models || []).find((m) => m.id === store.db.settings.activeModelId);
     const activeIsCloud = !!activeEntry && !/127\.0\.0\.1|localhost|\[::1\]/i.test(String(activeEntry.baseUrl || ''));
     if (!anyChat && !activeIsCloud) {
-      let prefer = ['qwen', 'chat', 'coder'];
-      if (store.db.settings.autoRoute === false) {
-        const active = (store.db.settings.models || []).find((m) => m.id === store.db.settings.activeModelId);
-        const k = active && CHAT_KINDS.find((x) => String(active.baseUrl || '').includes(`:${MODEL_DEFS[x].port}/`));
-        if (k) prefer = [k, ...CHAT_KINDS.filter((x) => x !== k)];
+      let prefer = ['qwen4', 'qwen', 'chat', 'coder', ...chatKinds.filter((k) => !CHAT_KINDS.includes(k))];
+      if (store.db.settings.autoRoute === false && activeEntry) {
+        const k = chatKinds.find(
+          (x) => (activeEntry.localKind && x === activeEntry.localKind) || String(activeEntry.baseUrl || '').includes(`:${defs[x].port}/`),
+        );
+        if (k) prefer = [k, ...prefer.filter((x) => x !== k)];
       }
       for (const k of prefer) {
         const { missing } = modelNeeds(k);
         if (missing) continue;
         const r = await ensureLocalModel(k, 45000, 'ensure默认组合');
         if (r.ok) {
-          started.push(MODEL_DEFS[k].label);
+          started.push(defs[k].label);
           break;
         }
-        if (r.reason) errors.push(`${MODEL_DEFS[k].label}: ${r.reason}`);
+        if (r.reason) errors.push(`${defs[k].label}: ${r.reason}`);
       }
     }
-    if (!(await probePort(MODEL_DEFS.vision.port))) {
+    if (defs.vision && !(await probePort(defs.vision.port))) {
       const { missing } = modelNeeds('vision');
       if (!missing) {
         const r = await ensureLocalModel('vision', 45000, 'ensure默认组合·视觉');
-        if (r.ok) started.push(MODEL_DEFS.vision.label);
+        if (r.ok) started.push(defs.vision.label);
       }
     }
     res.json({ ok: true, started, errors });
@@ -4597,8 +5924,12 @@ export function createApp(store) {
   });
 
   app.post('/api/screen/finish', async (req, res) => {
-    const dir = SCREEN_DIR();
-    const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.png')) : [];
+    if (screenFinishing) return res.json({ ok: true, busy: true, items: [], summary: '正在整理中，请稍候…' });
+    screenFinishing = true;
+    try {
+      const dir = SCREEN_DIR();
+      const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.png')) : [];
+      screenFrameCount = 0;
     if (!files.length) return res.json({ items: [], summary: '这次没有记录到画面', saved: true });
     const texts = [];
     const seen = new Set();
@@ -4677,7 +6008,10 @@ export function createApp(store) {
       while (q.length > 6) q.shift();
       store.save();
     }
-    res.json({ items, summary: combined.slice(0, 600), saved: true });
+      res.json({ items, summary: combined.slice(0, 600), saved: true });
+    } finally {
+      screenFinishing = false;
+    }
   });
 
   // 设计概念稿（本地演示页面）：从工作台里一键打开，不联网
@@ -4696,12 +6030,203 @@ export function createApp(store) {
     });
   }
 
+  /* ---- [v1.77] 理解力 × 搜索精读 × 编程能力教学培养 × 运行稳定性接口 ---- */
+  let autoTrainBusy = false;
+
+  app.get('/api/cognition/status', (req, res) => {
+    const st = loadCognitionState(store.dataDir);
+    res.json({ ok: true, ...buildCognitionSummary(st) });
+  });
+
+  app.post('/api/cognition/teach', async (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客模式不能触发教学培养' });
+    const b = isObject(req.body) ? req.body : {};
+    const lessonId = String(b.lessonId || '').trim().slice(0, 40);
+    try {
+      const result = await teachProgrammingLesson({
+        store,
+        dataDir: store.dataDir,
+        lessonId,
+        callModel: (msgs) => quickModelText(store, msgs, 360, 22000),
+      });
+      const summary = buildCognitionSummary(loadCognitionState(store.dataDir));
+      res.json({ ...result, summary });
+    } catch (e) {
+      res.status(500).json({ error: '教学培养执行失败：' + String((e && e.message) || e).slice(0, 120) });
+    }
+  });
+
+  app.post('/api/cognition/review-code', async (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客模式不能使用代码深度教学' });
+    const b = isObject(req.body) ? req.body : {};
+    const code = String(b.code || '').trim().slice(0, 6000);
+    const runOutput = String(b.runOutput || '').trim().slice(0, 2000);
+    const language = String(b.language || '').trim().slice(0, 24);
+    if (!code && !runOutput) return res.status(400).json({ error: '请贴入一段代码或运行报错让我读懂并讲解' });
+
+    const deep = analyzeCodeDeeply({ code, language, runOutput, tool: '代码教学工作台' });
+    let aiExplain = '';
+    const aiText = await quickModelText(
+      store,
+      [
+        {
+          role: 'system',
+          content: '你是柳月虹的编程导师模块。请用通俗清晰的中文，按「1.这段代码在干什么 2.核心隐患/边界风险 3.推荐稳健写法」三段简明讲解（≤240字）。',
+        },
+        {
+          role: 'user',
+          content: `静态体检参考：${deep.summary}\n代码：\n${code.slice(0, 2200) || '（无）'}\n运行报错：\n${runOutput.slice(0, 800) || '（无）'}`,
+        },
+      ],
+      360,
+      15000,
+    ).catch(() => null);
+    if (aiText) aiExplain = aiText.slice(0, 360);
+
+    try {
+      const st = loadCognitionState(store.dataDir);
+      st.codeReviews = (st.codeReviews || 0) + 1;
+      st.domains.reading = Math.min(99, (st.domains.reading || 60) + 1);
+      saveCognitionState(store.dataDir, st);
+    } catch {}
+
+    res.json({
+      ok: true,
+      ...deep,
+      aiExplain,
+      summary: buildCognitionSummary(loadCognitionState(store.dataDir)),
+    });
+  });
+
+  app.post('/api/cognition/search-analyze', (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客模式不可调用' });
+    const b = isObject(req.body) ? req.body : {};
+    const query = String(b.query || '').trim().slice(0, 120);
+    const pages = Array.isArray(b.pages) ? b.pages.slice(0, 12) : [];
+    if (!query) return res.status(400).json({ error: '需要提供搜索主题 query' });
+
+    const pack = synthesizeSearchUnderstanding(query, pages);
+    try {
+      const st = loadCognitionState(store.dataDir);
+      st.searchHistory = [
+        {
+          at: now(),
+          query,
+          sourceCount: pack.validSources,
+          consensusCount: pack.consensus.length,
+          codeBlocks: pack.codeArtifacts.length,
+          score: pack.comprehensionScore,
+        },
+        ...(st.searchHistory || []),
+      ].slice(0, 40);
+      const gain = pack.comprehensionScore >= 70 ? 2 : 1;
+      st.domains.search = Math.min(99, (st.domains.search || 62) + gain);
+      saveCognitionState(store.dataDir, st);
+    } catch {}
+
+    res.json({ ok: true, ...pack });
+  });
+
+  app.put('/api/cognition/auto-train', (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客模式不可修改培养设置' });
+    const b = isObject(req.body) ? req.body : {};
+    const st = loadCognitionState(store.dataDir);
+    st.autoTrain = b.autoTrain !== false;
+    saveCognitionState(store.dataDir, st);
+    res.json({ ok: true, autoTrain: st.autoTrain });
+  });
+
+  // [v1.78·主流框架代码蓝图库] 返回 6 大框架骨架代码与目录结构，并支持按需求自动匹配
+  app.get('/api/cognition/blueprints', (req, res) => {
+    const q = String(req.query.q || '').trim();
+    const matched = q ? matchFrameworkBlueprint(q) : null;
+    res.json({ ok: true, total: FRAMEWORK_BLUEPRINTS.length, matchedId: matched ? matched.id : null, blueprints: FRAMEWORK_BLUEPRINTS });
+  });
+
+  // [v1.78·电脑性能与防火墙纯防御只读体检] 不修改系统规则，输出防火墙/Defender/端口暴露面与加固建议
+  app.get('/api/security/audit', async (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客不可查看主机安全体检' });
+    const fast = String(req.query.fast || '') === '1' || process.env.NO_AUTOSTART === '1';
+    const report = await auditHostSecurity({ skipSystemProbe: fast });
+    res.json({ ...report, shield: apiShield.stats() });
+  });
+
+  // [v1.78·电脑性能发挥与工作台防呆稳定守护] 纯只读性能体检 + 游戏免打扰极速让路 + 轻量工作台缓存修剪
+  app.get('/api/perf/status', async (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客不可查看电脑性能状态' });
+    const force = String(req.query.refresh || '') === '1';
+    const fast = process.env.NO_AUTOSTART === '1' && !force;
+    const report = await collectSystemPerfAudit({
+      skipSystemProbe: fast,
+      force,
+      gamingQuietMode: Boolean(store.db.settings.gamingQuietMode),
+    });
+    res.json(report);
+  });
+
+  app.put('/api/perf/gaming-quiet', (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客不可切换游戏免打扰模式' });
+    const enabled = Boolean(req.body && req.body.enabled);
+    store.db.settings.gamingQuietMode = enabled;
+    store.save();
+    petSummaryCache = { at: 0, data: null };
+    res.json({
+      ok: true,
+      gamingQuietMode: enabled,
+      note: enabled
+        ? '🎮 已开启游戏免打扰极速模式：后台自修与桌宠学习已自动暂停，CPU/内存/显存优先让给游戏（绝不动任何游戏文件）'
+        : '⚡ 已切回日常全能模式：后台自动培养与学习恢复待命',
+    });
+  });
+
+  app.post('/api/perf/trim', (req, res) => {
+    if (req.wbRole === 'guest') return res.status(403).json({ error: '访客不可执行缓存修剪' });
+    const out = trimWorkbenchCaches({ store, petSummaryCache, modelsStatusCache, triggerGc: true });
+    res.json(out);
+  });
+
+  // [v1.77·低占用持续进修循环] 每 30 分钟在空闲且本机模型在线且 autoTrain 开启时自动进修 1 节编程课
+  if (process.env.NO_AUTOSTART !== '1') {
+    const cogTimer = setInterval(async () => {
+      if (autoTrainBusy || activeRecJobs.size > 0 || screenFinishing) return;
+      if (store.db.settings.gamingQuietMode) return; // 游戏免打扰绝不抢 GPU/CPU
+      if (os.freemem() < 1400 * 1048576) return; // 16GB 机器防 OOM 熔断
+      try {
+        const st = loadCognitionState(store.dataDir);
+        if (st.autoTrain === false) return;
+        const m = resolveActiveModel(store.db.settings);
+        const online = m && m.baseUrl ? await probeModel(m, 1500) : false;
+        if (!online) return;
+        autoTrainBusy = true;
+        await teachProgrammingLesson({
+          store,
+          dataDir: store.dataDir,
+          callModel: (msgs) => quickModelText(store, msgs, 320, 18000),
+        });
+      } catch {
+        /* 后台培养静默自愈，不打扰主线 */
+      } finally {
+        autoTrainBusy = false;
+      }
+    }, 30 * 60 * 1000);
+    if (cogTimer.unref) cogTimer.unref();
+
+    // 每 15 分钟轻量修剪工作台内部过期缓存，防长时间挂机内存缓慢膨胀
+    const trimTimer = setInterval(() => {
+      try {
+        trimWorkbenchCaches({ store, petSummaryCache, modelsStatusCache, triggerGc: false });
+      } catch { /* 忽略 */ }
+    }, 15 * 60 * 1000);
+    if (trimTimer.unref) trimTimer.unref();
+  }
+
   syncMemoryFiles(); // 启动时与 D 盘记忆文件夹对账（外部增删改都认）
 
   // Express 错误收口（必须放最后）：路由里同步抛出的异常到这里记日志、回 500——
   // async 路由的 reject Express 4 不接，由上面的进程级 unhandledRejection 兜底，两下一夹服务不会崩
   app.use((err, req, res, next) => {
     crashLog(`路由异常 ${req.method} ${req.path}`, err);
+    try { recordRuntimeEvent(store.dataDir, 'error', `${req.method} ${req.path}: ${err && err.message}`); } catch {}
     if (res.headersSent) return next(err);
     res.status(500).json({ error: '服务器内部错误，详情见 data/server-crash.log' });
   });
@@ -4763,6 +6288,9 @@ export function startServer({
     let attempt = 0;
     const tryListen = (p) => {
       const server = app.listen(p);
+      // [第三章·连接稳定] 延长 keepAliveTimeout 超过反代/浏览器空闲阈值，防止偶发连接重置导致模型不回复
+      server.keepAliveTimeout = 65000;
+      server.headersTimeout = 66000;
       server.once('listening', () => {
         const actual = server.address().port;
         if (openBrowser) openUrl(`http://localhost:${actual}`);

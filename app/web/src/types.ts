@@ -192,6 +192,9 @@ export interface Settings {
   selectedModels?: string[];
   /** 模型管家：自动启动/自动切换/自动关冲突模型 */
   autoManage?: boolean;
+  /** 本地模型自动识别：只扫 D/E 盘，新下载 GGUF 自动加入 */
+  autoScanModels?: boolean;
+  modelScanDirs?: string[];
 }
 
 export interface AllData {
@@ -218,6 +221,8 @@ export interface AllData {
   mealDays: MealDay[];
   gameItems: GameItem[];
   playLogs: PlayLog[];
+  screenQueue?: unknown[];
+  creations?: unknown[];
 }
 
 /** 课堂/会议录音笔记：录音文件 + 本地转写 + 本地模型总结（全部在本机） */
@@ -299,9 +304,14 @@ export interface ModelEntry {
   kind?: 'image' | '';
   baseUrl: string;
   model: string;
-  /** 云端模型才用；只存本机 */
+  /** 云端模型才用；只存本机（GET 不回传原文，只回 apiKeySet） */
   apiKey?: string;
+  apiKeySet?: boolean;
   note?: string;
+  /** v1.76 自动识别的本地模型元数据 */
+  localKind?: string;
+  ggufPath?: string;
+  mmprojPath?: string;
 }
 
 export type CollectionName = keyof AllData;

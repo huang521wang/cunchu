@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import { StoreProvider, useStore } from './store/StoreContext';
-import { PIN_KEY, NeedPinError } from './lib/api';
+import { PIN_KEY, ROLE_KEY, NeedPinError, loginWithCode, redeemRecovery, wbDevice } from './lib/api';
+import ErrorBoundary from './components/ErrorBoundary';
 import Assistant from './pages/Assistant';
+import GuestChat from './GuestChat';
 
-/** 手机（同一 WiFi）第一次打开时，输入电脑上显示的口令 */
+/** 手机/平板（同一 WiFi）第一次打开时输入口令：主人码=管理员，亲友码=访客，恢复码=一次性应急管理员（v1.74） */
 function PinGate() {
   const { reload } = useStore();
+  const [mode, setMode] = useState<'code' | 'recovery'>('code');
   const [pin, setPin] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -15,18 +18,28 @@ function PinGate() {
     if (!v || busy) return;
     setBusy(true);
     setErr('');
-    localStorage.setItem(PIN_KEY, v);
     try {
-      await reload();
-      // 成功的话 reload 会把 needPin 置为 false，这里不用做什么
+      if (mode === 'recovery') {
+        await redeemRecovery(v);
+        await reload();
+      } else {
+        let loginErr = '';
+        try {
+          const res = await loginWithCode(v); // 新版：换设备令牌 + 角色；服务端记设备码
+          if (res.role === 'admin') localStorage.setItem(PIN_KEY, v);
+          await reload();
+        } catch (le) {
+          loginErr = String((le as Error).message || le);
+          if (/停用|锁|5 分钟/.test(loginErr)) throw le;
+          // 兼容老服务端 / 仅校验 x-workbench-pin 的场景：服务端带 x-wb-fallback 不双倍计数，并保留原登录报错
+          await reload(v, loginErr);
+        }
+        void loginErr;
+      }
+      setBusy(false);
     } catch (e) {
-      localStorage.removeItem(PIN_KEY);
-      setErr(
-        e instanceof NeedPinError && e.message && e.message !== '需要访问口令'
-          ? e.message
-          : '口令不对，再看一眼电脑上的「启动工作台」窗口',
-      );
-    } finally {
+      const msg = e instanceof NeedPinError ? e.message : String((e as Error).message || e);
+      setErr(msg || (mode === 'recovery' ? '恢复码不对，请核对后重试' : '口令不对，再看一眼电脑上的「启动工作台」窗口'));
       setBusy(false);
     }
   };
@@ -37,19 +50,30 @@ function PinGate() {
         <div className="pin-emoji">🌸</div>
         <div className="pin-title">AI 助手</div>
         <div className="pin-sub">
-          为了不让同一个 WiFi 下的设备随便看到你的数据，
-          <br />
-          请输入电脑上「启动工作台」窗口里显示的口令
+          {mode === 'recovery' ? (
+            <>
+              应急通道：输入电脑「设置 → 设备与门禁」里保存的<strong>恢复码</strong>，
+              <br />
+              登录后立即获得管理员权限，旧恢复码自动作废并换新。
+            </>
+          ) : (
+            <>
+              主人的口令在电脑上「启动工作台」窗口里；
+              <br />
+              家人朋友用阿珑发的<strong>亲友码</strong>——进去只能陪月虹聊天，看不到你的数据。
+            </>
+          )}
         </div>
         <input
           className="input"
-          inputMode="numeric"
+          inputMode={mode === 'recovery' ? 'text' : 'numeric'}
           autoFocus
-          placeholder="6 位数字口令"
+          placeholder={mode === 'recovery' ? 'RECOVER-XXXXXXXX-XXXXXX' : '6 位数字口令 / 亲友码'}
           data-testid="pin-input"
           value={pin}
           onChange={(e) => setPin(e.target.value)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter') submit();
           }}
         />
@@ -66,15 +90,34 @@ function PinGate() {
           disabled={busy || !pin.trim()}
           onClick={submit}
         >
-          {busy ? '检查中…' : '进入 AI 助手'}
+          {busy ? '检查中…' : mode === 'recovery' ? '使用恢复码解锁' : '进入 AI 助手'}
         </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          style={{ width: '100%', marginTop: 6 }}
+          data-testid="pin-mode-toggle"
+          disabled={busy}
+          onClick={() => {
+            setMode((m) => (m === 'code' ? 'recovery' : 'code'));
+            setPin('');
+            setErr('');
+          }}
+        >
+          {mode === 'recovery' ? '← 返回口令 / 亲友码登录' : '🔑 忘带口令？用恢复码应急解锁'}
+        </button>
+        <div className="row-sub" style={{ marginTop: 10, textAlign: 'center' }} data-testid="pin-device">
+          本机设备码：{wbDevice()}（主人可在「设置 → 设备与门禁」里给它定级）
+        </div>
       </div>
     </div>
   );
 }
 
 function Shell() {
-  const { ready, needPin } = useStore();
+  const { ready, needPin, guest } = useStore();
+
+  if (guest) return <GuestChat />;
 
   if (needPin) return <PinGate />;
 
@@ -94,8 +137,10 @@ function Shell() {
 
 export default function App() {
   return (
-    <StoreProvider>
-      <Shell />
-    </StoreProvider>
+    <ErrorBoundary>
+      <StoreProvider>
+        <Shell />
+      </StoreProvider>
+    </ErrorBoundary>
   );
 }

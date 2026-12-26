@@ -24,8 +24,8 @@ if (!/^v\d+\.\d+/.test(version)) {
 }
 const msg = execSync('git log -1 --pretty=%s', { cwd: ROOT }).toString().trim();
 
-// 硬性排除：账号、密钥、数据、构建产物、依赖、临时
-const DENY = /(^|[\\/])(node_modules|dist|data|\.shots|\.shots-data|\.e2e-data|test-results|playwright-report)([\\/]|$)|config\.json$|bridge-state\.json$|\.log$|db\.json$|frpc\.toml$|\.reg$|\.exe$|\.zip$|\.db$/;
+// 硬性排除：账号、密钥、数据、构建产物、依赖、临时、历史 .bak-* 备份与大体积二进制素材
+const DENY = /(^|[\\/])(node_modules|dist|data|\.shots|\.shots-data|\.e2e-data|test-results|playwright-report|anim|fish)([\\/]|$)|\.bak-|config\.json$|bridge-state\.json$|\.log$|db\.json$|frpc\.toml$|\.reg$|\.exe$|\.zip$|\.db$/;
 const safe = (rel) => !DENY.test(rel.replace(/\\/g, '/'));
 
 // 功能分类映射：源路径(相对仓库根) → 版本夹内目标文件夹
@@ -41,6 +41,7 @@ const MAP = [
   ['app/tools/外网访问/', '06-功能-外网访问'],
   ['app/tools/知识库/', '07-功能-知识库构建器'],
   ['app/autostart-workbench.vbs', '08-开机自启'],
+  ['pet/', '10-桌面宠物'],
   ['docs/', '09-文档'],
   ['AGENTS.md', '09-文档'],
   ['README.md', '09-文档'],

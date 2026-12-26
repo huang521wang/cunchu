@@ -3,7 +3,6 @@ import { resetData, useStubModel, releaseStubModel } from './helpers';
 
 test.beforeEach(async ({ request }) => {
   await resetData(request);
-  await useStubModel(request); // 模型在线状态自带假桩，不偷依赖本机真实模型进程
 });
 test.afterEach(async () => {
   await releaseStubModel();
@@ -11,6 +10,7 @@ test.afterEach(async () => {
 
 test('聊天滚动吸底：上滑出现「回到底部」，点击回底后按钮消失，不再抢滚动条', async ({ page, request }) => {
   await resetData(request);
+  await useStubModel(request); // 在 resetData 之后再挂假桩，绝不偷依赖本机 8080 模型进程
   // 造长对话让 chat-list 出滚动条
   for (let i = 0; i < 24; i++) {
     await request.post('/api/chatMessages', {

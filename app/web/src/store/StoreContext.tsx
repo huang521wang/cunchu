@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api, NeedPinError } from '../lib/api';
+import { api, NeedPinError, pFetch } from '../lib/api';
 import type { AllData, CollectionName, Settings } from '../types';
 
 export interface StoreApi {
@@ -9,12 +9,14 @@ export interface StoreApi {
   ready: boolean;
   /** 手机等局域网设备首次访问时，服务端要求输入访问口令 */
   needPin: boolean;
+  /** v1.74：访客设备（亲友码登录）→ 只渲染极简聊天，不加载任何私密集合 */
+  guest: boolean;
   savedAt: Date | null;
   create: (c: CollectionName, item: Record<string, unknown>) => Promise<any>;
   update: (c: CollectionName, id: string, patch: Record<string, unknown>) => Promise<any>;
   remove: (c: CollectionName, id: string) => Promise<void>;
   updateSettings: (patch: Partial<Settings>) => Promise<void>;
-  reload: () => Promise<void>;
+  reload: (legacyPin?: string, fallbackErr?: string) => Promise<void>;
 }
 
 const EMPTY_DATA: AllData = {
@@ -41,6 +43,8 @@ const EMPTY_DATA: AllData = {
   mealDays: [],
   gameItems: [],
   playLogs: [],
+  screenQueue: [],
+  creations: [],
 };
 
 const DEFAULT_SETTINGS: Settings = {
@@ -84,10 +88,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [needPin, setNeedPin] = useState(false);
+  const [guest, setGuest] = useState(false);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (legacyPin?: string, fallbackErr?: string) => {
     try {
-      const r = await api.all();
+      const r = await (legacyPin
+        ? pFetch('/api/all', { headers: { 'x-workbench-pin': legacyPin, 'x-wb-fallback': '1' } }).then(async (res) => {
+            if (!res.ok) {
+              const b = await res.json().catch(() => ({} as { error?: string }));
+              throw new Error(fallbackErr || b.error || `请求失败（${res.status}）`);
+            }
+            return res.json() as Promise<{ data: AllData; settings: Settings; role?: string }>;
+          })
+        : api.all());
+      if (r && r.role === 'guest') {
+        // 访客：服务端只给了本人聊天，走极简壳
+        setGuest(true);
+        setReady(true);
+        setNeedPin(false);
+        return;
+      }
+      setGuest(false);
       setData(r.data);
       setSettings(r.settings);
       setReady(true);
@@ -95,6 +116,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       if (e instanceof NeedPinError) {
         setNeedPin(true);
+        if (fallbackErr) throw new Error(fallbackErr);
         // 继续抛出，让"输口令"的界面知道口令不对
       }
       throw e;
@@ -152,7 +174,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener('change', apply);
   }, [settings.theme]);
 
-  const value: StoreApi = { data, settings, ready, needPin, savedAt, create, update, remove, updateSettings, reload };
+  const value = useMemo<StoreApi>(
+    () => ({ data, settings, ready, needPin, guest, savedAt, create, update, remove, updateSettings, reload }),
+    [data, settings, ready, needPin, guest, savedAt, create, update, remove, updateSettings, reload],
+  );
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 }
 

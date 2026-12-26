@@ -5,7 +5,351 @@ import type { MetaInfo } from '../lib/api';
 import { fmtTime, today } from '../lib/date';
 import { Modal, Toast } from '../components/common';
 import KbCard from '../components/KbCard';
+import SecurityCard from '../components/SecurityCard';
+import PerfCard from '../components/PerfCard';
 import type { ModelEntry } from '../types';
+import { useDevice } from '../lib/device';
+import { useAppUpdate } from '../lib/updater';
+
+/** 设备与门禁（v1.74）：给设备定级/改备注名、管亲友码/恢复码、看访问日志 */
+function GateCard() {
+  const [devs, setDevs] = useState<Array<{ code: string; role: string; name?: string; ua?: string; lastSeen?: string }>>([]);
+  const [secrets, setSecrets] = useState<{ guestCode: string; recovery: string } | null>(null);
+  const [show, setShow] = useState(false);
+  const [log, setLog] = useState<string[]>([]);
+  const [tip, setTip] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [editingCode, setEditingCode] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+
+  const load = () => {
+    pFetch('/api/auth/devices').then((r) => (r.ok ? r.json() : [])).then((a) => Array.isArray(a) && setDevs(a)).catch(() => {});
+    pFetch('/api/auth/log').then((r) => (r.ok ? r.json() : [])).then((a) => Array.isArray(a) && setLog(a)).catch(() => {});
+  };
+  useEffect(() => { load(); }, []);
+
+  const reveal = async () => {
+    if (show) { setShow(false); setSecrets(null); return; }
+    if (busy) return;
+    setBusy(true);
+    setTip('');
+    try {
+      const r = await pFetch('/api/auth/secrets');
+      const s = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((s && s.error) || `读取失败（${r.status}）`);
+      setSecrets(s);
+      setShow(true);
+    } catch (e) {
+      setTip('⚠️ ' + String((e as Error).message || e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const act = async (url: string, body?: Record<string, unknown>, okMsg = '✓ 已保存') => {
+    if (busy) return false;
+    setBusy(true);
+    setTip('处理中…');
+    try {
+      const r = await pFetch(
+        url,
+        body
+          ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+          : { method: 'POST' },
+      );
+      const j = await r.json().catch(() => ({} as Record<string, string>));
+      if (!r.ok) throw new Error(j.error || `操作失败（${r.status}）`);
+      setTip(okMsg);
+      setTimeout(() => setTip(''), 3000);
+      load();
+      if (show) {
+        const s = await pFetch('/api/auth/secrets').then((x) => (x.ok ? x.json() : null)).catch(() => null);
+        if (s) setSecrets(s);
+      }
+      return true;
+    } catch (e) {
+      setTip('⚠️ ' + String((e as Error).message || e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const shortUa = (ua?: string) => (/iphone|ipad|ipod/i.test(ua || '') ? '苹果设备' : /android/i.test(ua || '') ? '安卓设备' : /windows/i.test(ua || '') ? 'Windows' : /mac/i.test(ua || '') ? 'Mac' : (ua || '').slice(0, 22) || '未知');
+  return (
+    <div className="card" data-testid="gate-card">
+      <div className="card-head"><span className="card-title">📟 设备与门禁</span></div>
+      {devs.length === 0 && <div className="row-sub">还没有别的设备登录过。新设备输口令后会出现在这里。</div>}
+      {devs.map((d) => (
+        <div key={d.code} className="input-row" style={{ alignItems: 'center', gap: 8, padding: '4px 0', flexWrap: 'wrap' }} data-testid={`gate-dev-${d.code}`}>
+          {editingCode === d.code ? (
+            <>
+              <input
+                className="input"
+                style={{ width: 140 }}
+                maxLength={24}
+                placeholder="设备备注名（如 红米KPad）"
+                data-testid={`gate-rename-input-${d.code}`}
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    void act(`/api/auth/devices/${encodeURIComponent(d.code)}`, { name: editName.trim() }, '✓ 备注已更新').then((ok) => {
+                      if (ok) setEditingCode(null);
+                    });
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                data-testid={`gate-rename-save-${d.code}`}
+                disabled={busy}
+                onClick={() =>
+                  void act(`/api/auth/devices/${encodeURIComponent(d.code)}`, { name: editName.trim() }, '✓ 备注已更新').then((ok) => {
+                    if (ok) setEditingCode(null);
+                  })
+                }
+              >
+                保存
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setEditingCode(null)}>
+                取消
+              </button>
+            </>
+          ) : (
+            <>
+              <span style={{ minWidth: 110, fontSize: 13 }} data-testid={`gate-name-${d.code}`}>{d.name || shortUa(d.ua)}</span>
+              <span className="row-sub" style={{ flex: 1 }}>{d.code} · {String(d.lastSeen || '').slice(5, 16)}</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                data-testid={`gate-rename-${d.code}`}
+                disabled={busy}
+                onClick={() => {
+                  setEditingCode(d.code);
+                  setEditName(d.name || '');
+                }}
+              >
+                改名
+              </button>
+            </>
+          )}
+          <select
+            className="input"
+            style={{ width: 108 }}
+            disabled={busy}
+            value={d.role}
+            onChange={(e) => void act(`/api/auth/devices/${encodeURIComponent(d.code)}`, { role: e.target.value }, '✓ 权限已更新')}
+          >
+            <option value="admin">管理员</option>
+            <option value="guest">访客</option>
+            <option value="blocked">停用</option>
+          </select>
+        </div>
+      ))}
+      <div className="input-row" style={{ marginTop: 8, flexWrap: 'wrap', gap: 8 }}>
+        <button type="button" className="btn btn-sm" data-testid="gate-secrets" disabled={busy} onClick={() => void reveal()}>
+          {show ? '隐藏码' : '查看亲友码/恢复码'}
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          data-testid="gate-rotate-guest"
+          disabled={busy}
+          onClick={() => {
+            if (!window.confirm('换新亲友码后，所有已登录的访客都会立刻下线，确定继续吗？')) return;
+            void act('/api/auth/guest-code/rotate', undefined, '✓ 亲友码已换新，旧访客已下线');
+          }}
+        >
+          换亲友码
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          data-testid="gate-rotate-recovery"
+          disabled={busy}
+          onClick={() => void act('/api/auth/recovery/rotate', undefined, '✓ 恢复码已换新')}
+        >
+          换恢复码
+        </button>
+        {tip && <span className={tip.startsWith('⚠️') ? 'text-danger' : 'row-sub'} data-testid="gate-tip">{tip}</span>}
+      </div>
+      {show && secrets && (
+        <div className="row-sub" style={{ marginTop: 6, lineHeight: 2 }} data-testid="gate-codes">
+          亲友码（访客）：<b style={{ userSelect: 'text' }} data-testid="gate-guest-code">{secrets.guestCode}</b>　（轮换会把已登录访客踢下线）<br />
+          恢复码（一次性，用完自动换新）：<b style={{ userSelect: 'text' }} data-testid="gate-recovery-code">{secrets.recovery}</b><br />
+          <span style={{ opacity: 0.8 }}>恢复码在任何设备输入=临时管理员，防"自己被锁死"；建议抄一份放抽屉。</span>
+        </div>
+      )}
+      {log.length > 0 && (
+        <details style={{ marginTop: 8 }}>
+          <summary className="row-sub">访问日志（最近 {log.length} 条）</summary>
+          <div className="row-sub" style={{ maxHeight: 140, overflowY: 'auto', lineHeight: 1.9, wordBreak: 'break-all' }}>{log.join('\n')}</div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** 版本与三端自动更新（v1.76）：检测版本指纹、空闲自动更新、推送更新提醒到 QQ */
+function UpdateCard() {
+  const deviceSnap = useDevice();
+  const upd = useAppUpdate();
+  const [tip, setTip] = useState('');
+  const [pushing, setPushing] = useState(false);
+
+  const onCheck = async () => {
+    setTip('检查中…');
+    const info = await upd.checkNow(false);
+    if (!info) {
+      setTip('⚠️ 暂时连不上服务端版本接口');
+    } else if (upd.hasUpdate) {
+      setTip(`🌸 发现新版本 ${info.version}（当前 ${upd.localVersion}），点上方「立即更新」生效`);
+    } else {
+      setTip(`✓ 已是最新 ${info.version}（端型：${deviceSnap.meta.shortLabel}）`);
+    }
+    setTimeout(() => setTip(''), 5000);
+  };
+
+  const onPushNotify = async () => {
+    if (pushing) return;
+    setPushing(true);
+    setTip('推送中…');
+    try {
+      const r = await pFetch('/api/version/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: '三端适配与模型自动发现更新' }),
+      });
+      const j = await r.json().catch(() => ({} as Record<string, string>));
+      if (!r.ok) throw new Error(j.error || `推送失败（${r.status}）`);
+      setTip(`✓ 已推送 ${j.version} 更新提醒到聊天与 QQ 队列`);
+      setTimeout(() => setTip(''), 4000);
+    } catch (e) {
+      setTip('⚠️ ' + String((e as Error).message || e));
+    } finally {
+      setPushing(false);
+    }
+  };
+
+  const pkgLine = [
+    upd.remote?.packages?.phone ? `手机包 ${upd.remote.packages.phone}` : '',
+    upd.remote?.packages?.pad ? `平板包 ${upd.remote.packages.pad}` : '',
+    upd.remote?.packages?.pc ? `电脑包 ${upd.remote.packages.pc}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  return (
+    <div className="card" data-testid="update-card">
+      <div className="card-head">
+        <span className="card-title">🔄 版本与三端同步更新</span>
+        <span className={`device-badge device-badge-${deviceSnap.kind}`} data-testid="settings-device-badge">
+          {deviceSnap.meta.icon} {deviceSnap.meta.shortLabel}
+        </span>
+      </div>
+      <div className="row-sub" style={{ lineHeight: 2 }} data-testid="update-info">
+        当前前端：{upd.localVersion}　｜　服务端最新：{upd.remote?.version || '检测中…'}
+        {upd.hasUpdate ? '（🌸 有新版本可更新）' : '（已同步）'}
+        <br />
+        当前视口：{deviceSnap.width}×{deviceSnap.height}（{deviceSnap.orient === 'portrait' ? '竖屏' : '横屏'} · {deviceSnap.reason}）
+        {pkgLine ? (
+          <>
+            <br />
+            本地离线包存档：{pkgLine}
+          </>
+        ) : null}
+      </div>
+      <label className="radio-line" style={{ cursor: 'pointer', marginTop: 8 }}>
+        <input
+          type="checkbox"
+          data-testid="auto-update-toggle"
+          checked={upd.autoUpdate}
+          onChange={(e) => upd.toggleAutoUpdate(e.target.checked)}
+        />
+        空闲自动更新（切回页面检测到新版本且未在打字时自动清缓存刷新）
+      </label>
+      <div className="input-row" style={{ marginTop: 8, gap: 8, flexWrap: 'wrap' }}>
+        <button type="button" className="btn btn-sm" data-testid="check-update-btn" disabled={upd.checking || upd.updating} onClick={() => void onCheck()}>
+          {upd.checking ? '检查中…' : '🔍 检查更新'}
+        </button>
+        {upd.hasUpdate && (
+          <button type="button" className="btn btn-primary btn-sm" data-testid="settings-apply-update" disabled={upd.updating} onClick={() => void upd.applyNow()}>
+            {upd.updating ? '更新中…' : '🌸 立即更新'}
+          </button>
+        )}
+        <button type="button" className="btn btn-sm" data-testid="push-update-btn" disabled={pushing} onClick={() => void onPushNotify()}>
+          {pushing ? '推送中…' : '📣 推送更新提醒'}
+        </button>
+        {tip && <span className={tip.startsWith('⚠️') ? 'text-danger' : 'row-sub'} data-testid="update-tip">{tip}</span>}
+      </div>
+    </div>
+  );
+}
+
+/** 数据保险（v1.74-D）：三副本状态 + 手动按钮（防连点 + 真实结果反馈） */
+function BackupCard() {
+  const [st, setSt] = useState<{ eBackupDay?: string; eOnline?: boolean; localSnaps?: number; eSnaps?: number; drill?: { day: string; src: string; collections: number; broken: string[]; chatN: number } } | null>(null);
+  const [tip, setTip] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = () =>
+    pFetch('/api/backup/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => j && setSt(j))
+      .catch(() => {});
+
+  useEffect(() => { load(); }, []);
+
+  const run = async (url: string) => {
+    if (busy) return;
+    setBusy(true);
+    setTip('进行中…');
+    try {
+      const r = await pFetch(url, { method: 'POST' });
+      const j = await r.json().catch(() => ({} as Record<string, string>));
+      if (!r.ok || j.error) throw new Error(j.error || `执行失败（${r.status}）`);
+      if (j.skipped) {
+        setTip(`ℹ️ ${j.skipped}`);
+      } else if (Array.isArray(j.report)) {
+        const broken = Array.isArray(j.broken) ? j.broken.length : 0;
+        setTip(broken ? `⚠️ 演习完成但发现异常：${j.broken.join(',')}` : `✓ 演习通过（${j.report.length} 集合可复活）`);
+      } else {
+        setTip('✓ 已备份到 E 盘');
+      }
+      await load();
+      setTimeout(() => setTip(''), 4000);
+    } catch (e) {
+      setTip('⚠️ ' + String((e as Error).message || e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="card" data-testid="backup-card">
+      <div className="card-head"><span className="card-title">💾 数据保险</span></div>
+      {!st && <div className="row-sub">状态读取中…</div>}
+      {st && (
+        <div className="row-sub" style={{ lineHeight: 2 }} data-testid="backup-status">
+          本机每日快照：{(st.localSnaps || 0) + ' 份'}<br />
+          E 盘第三副本：{st.eOnline ? `✅ 最近备份 ${st.eBackupDay || '今天还没跑'}（存 ${st.eSnaps || 0} 天）` : '⚠️ E 盘不在线（插上盘会自动补）'}<br />
+          最近恢复演习：{st.drill ? `${st.drill.day} · ${st.drill.broken.length ? '⚠️ 发现 ' + st.drill.broken.join(',') : `✅ 通过（${st.drill.collections} 集合可复活，含 ${st.drill.chatN} 条聊天）`}` : '还没跑过（每周自动）'}
+        </div>
+      )}
+      <div className="input-row" style={{ marginTop: 6, gap: 8, flexWrap: 'wrap' }}>
+        <button type="button" className="btn btn-sm" data-testid="backup-now" disabled={busy} onClick={() => void run('/api/backup/run')}>
+          {busy ? '执行中…' : '立即备份到 E 盘'}
+        </button>
+        <button type="button" className="btn btn-sm" data-testid="backup-drill" disabled={busy} onClick={() => void run('/api/backup/drill')}>
+          {busy ? '执行中…' : '恢复演习一次'}
+        </button>
+        {tip && <span className={tip.startsWith('⚠️') ? 'text-danger' : 'row-sub'} data-testid="backup-tip">{tip}</span>}
+      </div>
+    </div>
+  );
+}
 
 interface ModelStatusRow {
   id: string;
@@ -243,11 +587,79 @@ export default function SettingsPage() {
     online: boolean;
     files: boolean;
     running: boolean;
+    auto?: boolean;
   }
 
   const [localModels, setLocalModels] = useState<LocalModelRow[] | null>(null);
   const [starting, setStarting] = useState<string[]>([]); // 正在启动的模型 kind（显示"启动中"）
   const [allBusy, setAllBusy] = useState(false); // 一键全部关闭/启动进行中（防呆：忙态不可再点）
+  // [本地模型自动发现·START] 扫描 D/E 盘本地新下载的 GGUF 模型
+  const [scanBusy, setScanBusy] = useState(false);
+  const [scanDirsText, setScanDirsText] = useState('');
+  const [scanDefaultDir, setScanDefaultDir] = useState('');
+
+  const loadScanDirs = () => {
+    pFetch('/api/local/scan-dirs')
+      .then((r) => r.json())
+      .then((j) => {
+        setScanDefaultDir(String(j.defaultDir || ''));
+        setScanDirsText(Array.isArray(j.extraDirs) ? j.extraDirs.join('; ') : '');
+      })
+      .catch(() => {});
+  };
+
+  const scanLocalModels = async (saveDirsFirst = false) => {
+    if (scanBusy) return;
+    setScanBusy(true);
+    try {
+      if (saveDirsFirst) {
+        const extraDirs = scanDirsText
+          .split(/[;\n,，]+/)
+          .map((x) => x.trim())
+          .filter(Boolean);
+        const rDir = await pFetch('/api/local/scan-dirs', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ extraDirs }),
+        });
+        const jDir = await rDir.json().catch(() => ({} as { error?: string }));
+        if (!rDir.ok || jDir.error) throw new Error(jDir.error || '保存扫描目录失败');
+      }
+      const r = await pFetch('/api/local/scan', { method: 'POST' });
+      const j = await r.json().catch(() => ({} as { error?: string; addedCount?: number; scanned?: number; added?: { name: string }[] }));
+      if (!r.ok || j.error) throw new Error(j.error || '扫描失败');
+      if ((j.addedCount || 0) > 0) {
+        const names = (j.added || []).map((x: { name: string }) => x.name).slice(0, 3).join('、');
+        setToast(`✨ 自动识别并加入 ${j.addedCount} 个新模型：${names}${(j.addedCount || 0) > 3 ? ' 等' : ''}`);
+        await reload();
+        loadModelsStatus();
+      } else {
+        setToast(`✓ 扫描完成：本地共发现 ${j.scanned ?? 0} 个模型文件，均已同步`);
+      }
+      loadLocal();
+    } catch (e) {
+      setToast(`扫描失败：${(e as Error).message}`);
+    } finally {
+      setScanBusy(false);
+    }
+  };
+
+  const ignoreAndDeleteModel = async (m: ModelEntry) => {
+    if (m.localKind) {
+      await pFetch('/api/local/ignore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: m.id }),
+      });
+      await reload();
+      loadLocal();
+      loadModelsStatus();
+      setToast('已移除并忽略该自动识别模型（不再重复弹回）');
+      return;
+    }
+    await updateSettings({ models: modelsList.filter((x) => x.id !== m.id) });
+  };
+  // [本地模型自动发现·END]
 
   // AI 画图已迁入「AI 助手」对话（「画：xxx」出图 / 「画图密钥：xxx」装 Key），此处不再放独立窗口
 
@@ -401,6 +813,7 @@ export default function SettingsPage() {
     loadBriefing();
     loadModelsStatus();
     loadLocal();
+    loadScanDirs();
   }, [data]);
 
   const refreshMeta = () => {
@@ -478,6 +891,11 @@ export default function SettingsPage() {
 
       <div className="stack">
         <PetCard />
+        <GateCard />
+        <SecurityCard />
+        <PerfCard />
+        <BackupCard />
+        <UpdateCard />
         <div className="card">
           <div className="card-head">
             <span className="card-title">备份</span>
@@ -611,6 +1029,11 @@ export default function SettingsPage() {
                   />
                   <span className="text grow">
                     {m.name}
+                    {m.localKind && (
+                      <span className="chip chip-mint" style={{ marginLeft: 6 }} data-testid={`model-auto-badge-${m.id}`}>
+                        ✨ 自动识别
+                      </span>
+                    )}
                     <span className="row-sub">
                       {' '}
                       · {m.type === 'cloud' ? '云端' : '本机'} · {m.model}
@@ -655,7 +1078,7 @@ export default function SettingsPage() {
                       title={modelsList.length <= 1 ? '至少要留一个模型' : '删除'}
                       data-testid={`model-del-${m.id}`}
                       disabled={modelsList.length <= 1}
-                      onClick={() => updateSettings({ models: modelsList.filter((x) => x.id !== m.id) })}
+                      onClick={() => void ignoreAndDeleteModel(m)}
                     >
                       ✕
                     </button>
@@ -700,12 +1123,30 @@ export default function SettingsPage() {
             />
             模型管家：打开 AI 助手自动启动模型；自动调度需要别的模型时自动切换，并自动关掉冲突的模型
           </label>
+          <label className="radio-line" style={{ cursor: 'pointer', marginTop: 10 }}>
+            <input
+              type="checkbox"
+              data-testid="auto-scan-models-toggle"
+              checked={settings.autoScanModels !== false}
+              onChange={(e) => updateSettings({ autoScanModels: e.target.checked })}
+            />
+            自动识别本机新下载模型（仅扫描 D/E 盘 .gguf，绝不碰 C 盘；下载完自动加入列表一键开用）
+          </label>
         </div>
 
         <div className="card" data-testid="local-models">
           <div className="card-head">
             <span className="card-title">🧠 我的模型（柳月虹的大脑）</span>
             <div className="grow" />
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              data-testid="local-scan-btn"
+              disabled={scanBusy}
+              onClick={() => void scanLocalModels(false)}
+            >
+              {scanBusy ? '⏳ 扫描中…' : '🔍 扫描本地新模型'}
+            </button>
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -726,15 +1167,40 @@ export default function SettingsPage() {
           <div className="row-sub" style={{ lineHeight: 2 }}>
             一个她，三种感官——聊天（说话）、视觉（看图看视频）、语音（听录音）。全部本机离线；点右边的开关就行，不用记端口。聊天模型共用一个显卡位：开另一个会自动关掉当前这个。
           </div>
+          <div className="input-row" style={{ marginTop: 8, gap: 6, flexWrap: 'wrap' }} data-testid="local-scan-dirs-row">
+            <input
+              type="text"
+              className="input grow"
+              style={{ minWidth: 200 }}
+              data-testid="local-scan-dirs-input"
+              placeholder={`额外扫描目录（仅限 D/E 盘，多个用 ; 隔开；默认已扫 ${scanDefaultDir || 'D:\\DeepSeek-R1-7B\\model'}）`}
+              value={scanDirsText}
+              onChange={(e) => setScanDirsText(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="local-scan-dirs-save"
+              disabled={scanBusy}
+              onClick={() => void scanLocalModels(true)}
+            >
+              保存目录并扫描
+            </button>
+          </div>
           <div className="list" style={{ marginTop: 8 }}>
             {(localModels || []).map((m) => {
               const isStarting = starting.includes(m.kind);
-              const isChat = ['chat', 'qwen', 'coder'].includes(m.kind);
+              const isChat = ['chat', 'qwen', 'coder', 'qwen4'].includes(m.kind) || Boolean(m.auto && !/视觉/.test(m.label));
               return (
                 <div className="list-row model-row" key={m.kind} data-testid={`local-${m.kind}`}>
                   <span className={`model-dot ${m.online ? 'on' : 'off'}${isStarting ? ' pulsing' : ''}`} />
                   <span className="text grow">
                     <span className="model-row-name">{m.label}</span>
+                    {m.auto && (
+                      <span className="chip chip-mint" style={{ marginLeft: 6 }} data-testid={`local-auto-badge-${m.kind}`}>
+                        ✨ 自动识别
+                      </span>
+                    )}
                     {m.note ? <span className="model-note">{m.note}</span> : null}
                   </span>
                   {m.kind === 'whisper' ? (
@@ -1106,7 +1572,7 @@ export default function SettingsPage() {
                   className="input"
                   type="password"
                   data-testid="model-form-key"
-                  placeholder="只存在这台电脑上"
+                  placeholder={modelEdit.entry.apiKeySet ? '密钥已存（留空保持不变，填新值替换）' : '只存在这台电脑上'}
                   value={modelEdit.entry.apiKey || ''}
                   onChange={(e) => setModelEdit({ ...modelEdit, entry: { ...modelEdit.entry, apiKey: e.target.value } })}
                 />

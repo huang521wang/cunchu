@@ -186,3 +186,44 @@ test('本周课表：课表还没拉到时给引导而不是白屏', async ({ pa
   await openModule(page, 'study');
   await expect(page.getByTestId('xxt-tt-empty')).toContainText('立即刷新');
 });
+
+test('v1.78 学习通连接体检：一键诊断展示 Cookie / 1882 课表门户 / 作业空间三通道状态', async ({ page, request }) => {
+  await resetData(request);
+  await page.route('**/api/xxt/status', (route) =>
+    route.fulfill({
+      json: {
+        status: 'synced',
+        connected: true,
+        lastSyncAt: Date.now(),
+        syncMsg: '已连接',
+        seen: 5,
+        loginBusy: false,
+        syncing: false,
+      },
+    }),
+  );
+  await page.route('**/api/xxt/diagnose', (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        overall: 'healthy',
+        verdict: '✅ 学习通课表门户与课程空间双通道均连通正常，可直接点击「立即同步一次」。',
+        checks: [
+          { id: 'cookie', label: '本地登录凭证', status: 'ok', detail: '包含 UID 等 18 项凭证' },
+          { id: 'portal', label: '1882 课表与公告门户', status: 'ok', detail: '连通正常（第17周）' },
+          { id: 'space', label: '学习通课程与作业空间', status: 'ok', detail: '课程空间已连通' },
+        ],
+      },
+    }),
+  );
+  await page.goto('/');
+  await openModule(page, 'study');
+  const btn = page.getByTestId('xxt-diagnose-btn');
+  await btn.scrollIntoViewIfNeeded();
+  await expect(btn).toBeVisible();
+  await btn.click();
+  const panel = page.getByTestId('xxt-diagnose-panel');
+  await expect(panel).toBeVisible({ timeout: 5000 });
+  await expect(panel).toContainText('1882 课表与公告门户');
+  await expect(panel).toContainText('双通道均连通正常');
+});

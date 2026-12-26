@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePortalLessons, fetchPortalSchedule, fetchPortalNoticeFlag, lessonsOnDay, localDateStr } from '../server/xxtportal.js';
+import { parsePortalLessons, fetchPortalSchedule, fetchPortalNoticeFlag, diagnoseXxtConnection, lessonsOnDay, localDateStr } from '../server/xxtportal.js';
 
 // 真实形状的门户响应（截自 getMyLessons）
 function portalJson() {
@@ -95,4 +95,73 @@ test('机构白名单走拉取链路：别校响应 → fetchPortalSchedule 报 
   assert.equal(r.ok, false);
   assert.equal(r.status, 'foreign_school');
   assert.equal(r.schedule, undefined, '别校数据绝不进 schedule');
+});
+
+test('v1.78 连接容错重试：校园网首包 fetch failed 自动重试一次后恢复正常', async () => {
+  let calls = 0;
+  const flaky = async (url) => {
+    calls += 1;
+    if (calls === 1) throw new Error('fetch failed');
+    return {
+      ok: true,
+      status: 200,
+      url,
+      headers: { get: (k) => (k === 'content-type' ? 'application/json' : '') },
+      text: async () => JSON.stringify(portalJson()),
+    };
+  };
+  const r = await fetchPortalSchedule({ cookie: 'UID=1', fetchImpl: flaky, retries: 1 });
+  assert.equal(r.ok, true);
+  assert.equal(calls, 2, '网络瞬断应自动重试一次');
+});
+
+test('v1.78 学习通连接体检 diagnoseXxtConnection：断连 / 双通道健康 / 登录过期三类状态准确判定', async () => {
+  const d0 = await diagnoseXxtConnection({ cookie: '' });
+  assert.equal(d0.overall, 'disconnected');
+
+  const okFetch = async (url) => {
+    if (String(url).includes('kb.chaoxing.com')) {
+      return {
+        ok: true,
+        status: 200,
+        url,
+        headers: { get: (k) => (k === 'content-type' ? 'application/json' : '') },
+        text: async () => JSON.stringify(portalJson()),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      url,
+      headers: { get: () => 'text/html' },
+      text: async () => '<a href="/course?courseid=123&clazzid=456">测试课</a>',
+    };
+  };
+  const d1 = await diagnoseXxtConnection({ cookie: 'UID=12345; fid=1882', fetchImpl: okFetch });
+  assert.equal(d1.ok, true);
+  assert.equal(d1.overall, 'healthy');
+  assert.equal(d1.checks.length, 3);
+
+  const expiredFetch = async (url) => {
+    if (String(url).includes('kb.chaoxing.com')) {
+      return {
+        ok: true,
+        status: 200,
+        url: 'https://passport2.chaoxing.com/login',
+        headers: { get: () => 'text/html' },
+        text: async () => '<html>扫码登录</html>',
+      };
+    }
+    return {
+      ok: false,
+      status: 302,
+      url,
+      headers: { get: (k) => (k === 'location' ? 'https://passport2.chaoxing.com/login' : '') },
+      text: async () => '',
+    };
+  };
+  const d2 = await diagnoseXxtConnection({ cookie: 'UID=12345; fid=1882', fetchImpl: expiredFetch });
+  assert.equal(d2.ok, false);
+  assert.equal(d2.overall, 'need_login');
+  assert.match(d2.verdict, /过期/);
 });

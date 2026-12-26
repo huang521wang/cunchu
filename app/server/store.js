@@ -72,6 +72,10 @@ export function defaultSettings() {
     selectedModels: [],
     // 模型管家：打开 AI 助手自动启动模型；自动调度需要时自动切换（并自动关掉冲突模型）
     autoManage: true,
+    // 本地模型自动识别（v1.76）：只扫 D/E 盘，绝不扫 C 盘；新下载 GGUF 自动加入列表一键启用
+    autoScanModels: true,
+    modelScanDirs: [],
+    ignoredModels: [],
     // 学习通邮箱桥：走邮箱官方 IMAP 免费通道收"学习通通知"（授权码只存本机）
     mailWatch: {
       enabled: false,
@@ -238,6 +242,10 @@ export function normalizeModelEntry(m, seen) {
   };
   // kind: 'image' = 画图专用模型（不进聊天候选、不能被设为当前聊天模型）；普通条目不带此字段，保持数据形状干净
   if (m.kind === 'image') entry.kind = 'image';
+  // v1.76 本地模型自动识别元数据（白名单保留，确保重启不丢）
+  if (typeof m.localKind === 'string' && /^[\w-]{2,40}$/.test(m.localKind)) entry.localKind = m.localKind;
+  if (typeof m.ggufPath === 'string' && m.ggufPath.trim()) entry.ggufPath = m.ggufPath.trim().slice(0, 260);
+  if (typeof m.mmprojPath === 'string' && m.mmprojPath.trim()) entry.mmprojPath = m.mmprojPath.trim().slice(0, 260);
   return entry;
 }
 
@@ -336,6 +344,23 @@ function normalizeSettings(raw) {
     if (raw.memoryMode === 'auto' || raw.memoryMode === 'ask') s.memoryMode = raw.memoryMode;
     if (typeof raw.autoRoute === 'boolean') s.autoRoute = raw.autoRoute;
     if (typeof raw.autoManage === 'boolean') s.autoManage = raw.autoManage;
+    if (typeof raw.autoScanModels === 'boolean') s.autoScanModels = raw.autoScanModels;
+    if (Array.isArray(raw.modelScanDirs)) {
+      const seenDirs = new Set();
+      s.modelScanDirs = raw.modelScanDirs
+        .filter((x) => typeof x === 'string' && x.trim() && !/^c:[\\/]/i.test(path.resolve(x.trim())))
+        .map((x) => path.resolve(x.trim()))
+        .filter((x) => {
+          const k = x.toLowerCase();
+          if (seenDirs.has(k)) return false;
+          seenDirs.add(k);
+          return true;
+        })
+        .slice(0, 12);
+    }
+    if (Array.isArray(raw.ignoredModels)) {
+      s.ignoredModels = raw.ignoredModels.filter((x) => typeof x === 'string' && x.trim()).slice(-100);
+    }
     if (Array.isArray(raw.selectedModels)) {
       s.selectedModels = raw.selectedModels
         .filter((x) => typeof x === 'string' && x)
@@ -451,6 +476,52 @@ function normalizeSettings(raw) {
         }));
     }
     s.persona = normalizePersona(raw.persona);
+    // ---- v1.74 权限体系 + v1.74-D 防丢状态：必须进白名单，否则重启即丢（同 submitted 被洗的坑）----
+    if (typeof raw.eBackupDay === 'string') s.eBackupDay = raw.eBackupDay.slice(0, 12);
+    if (typeof raw.drillAt === 'string') s.drillAt = raw.drillAt.slice(0, 32);
+    if (raw.drillResult && typeof raw.drillResult === 'object') {
+      s.drillResult = {
+        src: String(raw.drillResult.src || '').slice(0, 40),
+        day: String(raw.drillResult.day || '').slice(0, 12),
+        collections: Number(raw.drillResult.collections) || 0,
+        broken: Array.isArray(raw.drillResult.broken) ? raw.drillResult.broken.map(String).slice(0, 30) : [],
+        chatN: Number(raw.drillResult.chatN) || 0,
+      };
+    }
+    if (raw.auth && typeof raw.auth === 'object') {
+      const a = raw.auth;
+      const devOut = {};
+      if (a.devices && typeof a.devices === 'object') {
+        for (const [k, d] of Object.entries(a.devices).slice(0, 80)) {
+          if (d && typeof d === 'object' && /^d-[\w-]{4,20}$/.test(k)) {
+            devOut[k] = {
+              role: ['admin', 'guest', 'blocked'].includes(d.role) ? d.role : 'guest',
+              name: typeof d.name === 'string' ? d.name.slice(0, 24) : '',
+              ua: typeof d.ua === 'string' ? d.ua.slice(0, 120) : '',
+              addedAt: String(d.addedAt || '').slice(0, 32),
+              lastSeen: String(d.lastSeen || '').slice(0, 32),
+            };
+          }
+        }
+      }
+      s.auth = {
+        devices: devOut,
+        tokens: Array.isArray(a.tokens)
+          ? a.tokens
+              .filter((t) => t && typeof t.token === 'string' && /^[0-9a-f]{30,64}$/.test(t.token))
+              .slice(-100)
+              .map((t) => ({
+                token: t.token,
+                dev: String(t.dev || '').slice(0, 24),
+                role: t.role === 'admin' ? 'admin' : 'guest',
+                until: Number(t.until) || 0,
+                seen: String(t.seen || '').slice(0, 32),
+              }))
+          : [],
+        guestCode: typeof a.guestCode === 'string' ? a.guestCode.slice(0, 12) : '',
+        recovery: typeof a.recovery === 'string' ? a.recovery.slice(0, 40) : '',
+      };
+    }
   }
   return s;
 }
@@ -523,7 +594,25 @@ export class Store {
   _writeNow(db) {
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf8');
-    fs.renameSync(tmp, this.file);
+    // Windows 下杀毒/同步盘偶发短暂占用 db.json（EPERM/EBUSY）：短退避重试，避免原子落盘崩溃
+    const delays = [15, 45, 90, 180];
+    let lastErr = null;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        fs.renameSync(tmp, this.file);
+        return;
+      } catch (e) {
+        lastErr = e;
+        const code = e && e.code;
+        if (attempt < delays.length && (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES')) {
+          const sab = new SharedArrayBuffer(4);
+          Atomics.wait(new Int32Array(sab), 0, 0, delays[attempt]);
+          continue;
+        }
+        try { fs.unlinkSync(tmp); } catch {}
+        throw lastErr;
+      }
+    }
   }
 
   _dailyBackupIfNeeded() {

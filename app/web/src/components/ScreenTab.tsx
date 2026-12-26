@@ -29,73 +29,87 @@ export default function ScreenTab() {
   const streamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const capturingRef = useRef(false);
+  const recordingRef = useRef(false);
+  const capturePromiseRef = useRef<Promise<void> | null>(null);
+  const confirmBusyRef = useRef(false);
   const secRef = useRef(0);
+
+  const stopTracks = () => {
+    recordingRef.current = false;
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    videoRef.current = null;
+  };
 
   useEffect(() => {
     return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-      streamRef.current?.getTracks().forEach((t) => t.stop());
+      stopTracks();
     };
   }, []);
 
   const captureOnce = async () => {
+    if (capturingRef.current || !recordingRef.current) return;
     const v = videoRef.current;
     if (!v) return;
-    try {
-      const canvas = document.createElement('canvas');
-      canvas.width = v.videoWidth || 1280;
-      canvas.height = v.videoHeight || 720;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-      const blob: Blob | null = await new Promise((r) => canvas.toBlob((b) => r(b as Blob | null), 'image/png'));
-      if (!blob) return;
-      await pFetch('/api/screen/frame', {
-        method: 'POST',
-        headers: { 'Content-Type': 'image/png' },
-        body: blob,
-      });
-      setFrames((n) => n + 1);
-    } catch {
-      // 单帧失败跳过
-    }
-  };
-
-  const startRec = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-      streamRef.current = stream;
-      const v = document.createElement('video');
-      v.muted = true;
-      v.srcObject = stream;
-      v.play().catch(() => {});
-      videoRef.current = v;
-      setRecording(true);
-      setFrames(0);
-      secRef.current = 0;
-      setSeconds(0);
-      setResult(null);
-      captureOnce();
-      timerRef.current = setInterval(() => {
-        secRef.current += 1;
-        setSeconds(secRef.current);
-        captureOnce();
-      }, 8000);
-    } catch {
-      setToast('没拿到屏幕共享权限——请在系统弹窗里选择要记录的窗口，或换 Chrome/Edge 浏览器');
-    }
+    capturingRef.current = true;
+    const task = (async () => {
+      try {
+        // 等待首帧就绪（避免刚点「开始记录」立刻点「结束记录」时 0 帧被提前送整理）
+        if (!v.videoWidth) {
+          await new Promise<void>((resolve) => {
+            const done = () => resolve();
+            v.addEventListener('loadeddata', done, { once: true });
+            setTimeout(done, 1200);
+          });
+        }
+        if (!recordingRef.current || !v.videoWidth) return;
+        const canvas = document.createElement('canvas');
+        canvas.width = v.videoWidth || 1280;
+        canvas.height = v.videoHeight || 720;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+        const blob: Blob | null = await new Promise((r) => canvas.toBlob((b) => r(b as Blob | null), 'image/png'));
+        if (!blob) return;
+        const r = await pFetch('/api/screen/frame', {
+          method: 'POST',
+          headers: { 'Content-Type': 'image/png' },
+          body: blob,
+        });
+        if (r.ok) setFrames((n) => n + 1);
+      } catch {
+        // 单帧失败跳过
+      } finally {
+        capturingRef.current = false;
+      }
+    })();
+    capturePromiseRef.current = task;
+    await task;
   };
 
   const endRec = async () => {
-    if (!recording) return;
+    if (!recording && !streamRef.current) return;
+    recordingRef.current = false;
     setRecording(false);
-    if (timerRef.current) clearInterval(timerRef.current);
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    videoRef.current = null;
+    stopTracks();
+    // 等正在进行的首帧上传落盘后再调 finish（最多等 1.8 秒），防漏抓也防幽灵帧
+    if (capturePromiseRef.current) {
+      await Promise.race([
+        capturePromiseRef.current.catch(() => {}),
+        new Promise((r) => setTimeout(r, 1800)),
+      ]);
+      capturePromiseRef.current = null;
+    }
     setBusy(true);
     try {
-      const j = await (await pFetch('/api/screen/finish', { method: 'POST' })).json();
+      const r = await pFetch('/api/screen/finish', { method: 'POST' });
+      const j = await r.json().catch(() => ({} as { items?: ScreenItem[]; summary?: string; error?: string }));
+      if (!r.ok || j.error) throw new Error(j.error || `整理失败（${r.status}）`);
       setResult({ items: j.items || [], summary: j.summary || '' });
       setDoneIdx(new Set());
       const d: Record<number, string> = {};
@@ -107,6 +121,40 @@ export default function ScreenTab() {
       setToast(`整理失败：${(e as Error).message}`);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const startRec = async () => {
+    if (recording || busy) return;
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      streamRef.current = stream;
+      recordingRef.current = true;
+      // 用户点浏览器自带「停止共享」按钮时自动优雅收尾并整理，不再卡假录制态
+      stream.getTracks().forEach((track) => {
+        track.addEventListener('ended', () => {
+          if (streamRef.current === stream) void endRec();
+        });
+      });
+      const v = document.createElement('video');
+      v.muted = true;
+      v.srcObject = stream;
+      v.play().catch(() => {});
+      videoRef.current = v;
+      setRecording(true);
+      setFrames(0);
+      secRef.current = 0;
+      setSeconds(0);
+      setResult(null);
+      void captureOnce();
+      timerRef.current = setInterval(() => {
+        secRef.current += 1;
+        setSeconds(secRef.current);
+        void captureOnce();
+      }, 8000);
+    } catch {
+      recordingRef.current = false;
+      setToast('没拿到屏幕共享权限——请在系统弹窗里选择要记录的窗口，或换 Chrome/Edge 浏览器');
     }
   };
 
@@ -153,8 +201,14 @@ export default function ScreenTab() {
   };
 
   const confirmAll = async () => {
-    for (let i = 0; i < (result?.items.length || 0); i++) {
-      if (!doneIdx.has(i)) await confirmItem(i);
+    if (confirmBusyRef.current) return;
+    confirmBusyRef.current = true;
+    try {
+      for (let i = 0; i < (result?.items.length || 0); i++) {
+        if (!doneIdx.has(i)) await confirmItem(i);
+      }
+    } finally {
+      confirmBusyRef.current = false;
     }
   };
 

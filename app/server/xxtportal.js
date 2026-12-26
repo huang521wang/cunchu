@@ -57,14 +57,44 @@ function looksLoggedIn(html, url) {
   return /passport|login/i.test(String(url || '')) || /扫码登录|请登录/.test(String(html || ''));
 }
 
+/** 校园网/WiFi 瞬断容错重试（仅对网络级错误或 502/503/504 重试 1 次，绝不重试登录失效或机构拦截） */
+async function fetchWithRetry(fetchImpl, url, opts, retries = 1, delayMs = 900) {
+  let lastErr = null;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const r = await fetchImpl(url, opts);
+      if ([502, 503, 504].includes(r.status) && i < retries) {
+        await new Promise((res) => setTimeout(res, delayMs));
+        continue;
+      }
+      return r;
+    } catch (e) {
+      lastErr = e;
+      if (i < retries) await new Promise((res) => setTimeout(res, delayMs));
+    }
+  }
+  throw lastErr || new Error('网络请求失败');
+}
+
 /** 拉门户课表：{ cookie, fetchImpl, timeoutMs, schoolFid } → { ok, status, schedule | error } */
-export async function fetchPortalSchedule({ cookie, fetchImpl = fetch, timeoutMs = 20000, schoolFid = DEFAULT_SCHOOL_FID }) {
+export async function fetchPortalSchedule({ cookie, fetchImpl = fetch, timeoutMs = 18000, schoolFid = DEFAULT_SCHOOL_FID, retries = 1 }) {
   try {
-    const r = await fetchImpl('https://kb.chaoxing.com/pc/curriculum/getMyLessons?curTime=' + Date.now(), {
-      headers: { Cookie: cookie || '', 'User-Agent': UA, Referer: 'https://kb.chaoxing.com/res/pc/curriculum/schedule.html' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const r = await fetchWithRetry(
+      fetchImpl,
+      'https://kb.chaoxing.com/pc/curriculum/getMyLessons?curTime=' + Date.now(),
+      {
+        headers: {
+          Cookie: cookie || '',
+          'User-Agent': UA,
+          Referer: 'https://kb.chaoxing.com/res/pc/curriculum/schedule.html',
+          Accept: 'application/json, text/javascript, */*; q=0.01',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+      retries,
+    );
     const ct = String(r.headers && r.headers.get('content-type') ? r.headers.get('content-type') : '');
     const text = await r.text().catch(() => '');
     if (!r.ok) return { ok: false, status: 'error', error: 'HTTP ' + r.status };
@@ -90,13 +120,23 @@ export async function fetchPortalSchedule({ cookie, fetchImpl = fetch, timeoutMs
 }
 
 /** 门户公告红点：只读布尔，接口只回 {status:true}，没有条数就如实给 flag */
-export async function fetchPortalNoticeFlag({ cookie, fetchImpl = fetch, timeoutMs = 15000 }) {
+export async function fetchPortalNoticeFlag({ cookie, fetchImpl = fetch, timeoutMs = 15000, retries = 1 }) {
   try {
-    const r = await fetchImpl('https://i.chaoxing.com/base/getNoticeCount', {
-      headers: { Cookie: cookie || '', 'User-Agent': UA, Referer: 'https://i.chaoxing.com/base?fid=1882&wfworg=true' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const r = await fetchWithRetry(
+      fetchImpl,
+      'https://i.chaoxing.com/base/getNoticeCount',
+      {
+        headers: {
+          Cookie: cookie || '',
+          'User-Agent': UA,
+          Referer: 'https://i.chaoxing.com/base?fid=1882&wfworg=true',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+      retries,
+    );
     if (!r.ok) return { ok: false, hasNotice: false, error: 'HTTP ' + r.status };
     const j = await r.json().catch(() => null);
     if (!j) return { ok: false, hasNotice: false, error: '响应不是 JSON' };
@@ -104,6 +144,116 @@ export async function fetchPortalNoticeFlag({ cookie, fetchImpl = fetch, timeout
   } catch (e) {
     return { ok: false, hasNotice: false, error: String((e && e.message) || e).slice(0, 120) };
   }
+}
+
+/**
+ * [v1.78 · 学习通连接深度健康诊断]（纯只读、零副作用、可注入 fetchImpl 单测）
+ * 快速检测 Cookie 完整性 + 1882 课表门户连通性 + 学习通课程空间连通性，给出清晰中文排查建议。
+ */
+export async function diagnoseXxtConnection({
+  cookie = '',
+  schoolFid = DEFAULT_SCHOOL_FID,
+  fetchImpl = fetch,
+  timeoutMs = 9000,
+} = {}) {
+  const raw = String(cookie || '').trim();
+  const pairs = raw
+    .split(';')
+    .map((s) => s.trim())
+    .filter((s) => s.includes('='));
+  const names = new Set(pairs.map((kv) => kv.slice(0, kv.indexOf('=')).trim()));
+  const hasUid = names.has('UID') || names.has('_uid');
+  const hasFid = names.has('fid') || names.has('wfwfid') || names.has('route');
+
+  if (!raw || !hasUid) {
+    return {
+      ok: false,
+      overall: 'disconnected',
+      verdict: '尚未建立有效学习通登录态（缺少 UID 凭证），请点击「连接学习通」扫码登录。',
+      checks: [
+        { id: 'cookie', label: '本地登录凭证', status: 'warn', detail: raw ? `已存 ${pairs.length} 项 Cookie 但缺少 UID` : '未保存 Cookie' },
+      ],
+      checkedAt: Date.now(),
+    };
+  }
+
+  const [portal, space] = await Promise.all([
+    fetchPortalSchedule({ cookie: raw, fetchImpl, timeoutMs, schoolFid, retries: 1 }),
+    (async () => {
+      try {
+        const r = await fetchWithRetry(
+          fetchImpl,
+          'https://i.chaoxing.com/base?t=' + Date.now(),
+          {
+            headers: { Cookie: raw, 'User-Agent': UA, Referer: 'https://i.chaoxing.com/' },
+            redirect: 'manual',
+            signal: AbortSignal.timeout(timeoutMs),
+          },
+          1,
+        );
+        const loc = String((r.headers && r.headers.get('location')) || '');
+        if (r.status >= 300 && r.status < 400) {
+          if (/passport|login/i.test(loc)) return { ok: false, status: 'need_login', detail: '课程空间跳到了登录页（Cookie 已过期）' };
+          return { ok: true, status: 'ok', detail: `课程空间可达（HTTP ${r.status}）` };
+        }
+        const html = await r.text().catch(() => '');
+        if (/passport|login/i.test(String(r.url || '')) || (/扫码登录|请登录/.test(html) && !/courseid=/i.test(html))) {
+          return { ok: false, status: 'need_login', detail: '课程空间提示重新登录' };
+        }
+        if (r.status === 403) return { ok: false, status: 'need_login', detail: '课程空间返回 403（登录态失效）' };
+        if (!r.ok) return { ok: false, status: 'error', detail: '课程空间 HTTP ' + r.status };
+        const hasCourses = /courseid=/i.test(html);
+        return {
+          ok: true,
+          status: 'ok',
+          hasCoursesInHtml: hasCourses,
+          detail: hasCourses ? '课程空间已登录且直出课程目录' : '课程空间已连通（动态微前端需无头浏览器加载课程）',
+        };
+      } catch (e) {
+        return { ok: false, status: 'error', detail: '课程空间网络异常：' + String((e && e.message) || e).slice(0, 80) };
+      }
+    })(),
+  ]);
+
+  const checks = [
+    {
+      id: 'cookie',
+      label: '本地登录凭证',
+      status: 'ok',
+      detail: `包含 UID 等 ${pairs.length} 项凭证${hasFid ? '（含机构路由）' : ''}`,
+    },
+    {
+      id: 'portal',
+      label: '1882 课表与公告门户',
+      status: portal.ok ? 'ok' : portal.status === 'need_login' ? 'warn' : 'error',
+      detail: portal.ok
+        ? `连通正常（${portal.schedule?.schoolYear || ''} 第${portal.schedule?.currentWeek ?? '?'}周，${Object.keys(portal.schedule?.days || {}).length} 天有课）`
+        : portal.error || '门户连接异常',
+    },
+    {
+      id: 'space',
+      label: '学习通课程与作业空间',
+      status: space.ok ? 'ok' : space.status === 'need_login' ? 'warn' : 'error',
+      detail: space.detail,
+    },
+  ];
+
+  const needLogin = portal.status === 'need_login' || space.status === 'need_login';
+  const allOk = portal.ok && space.ok;
+  const overall = allOk ? 'healthy' : needLogin ? 'need_login' : 'degraded';
+  const verdict = allOk
+    ? '✅ 学习通课表门户与课程空间双通道均连通正常，可直接点击「立即同步一次」。'
+    : needLogin
+      ? '🔌 学习通登录态已过期，点一下「重连（刷新登录态）」重新扫码即可恢复。'
+      : '⚠️ 校园网或学习通接口暂时波动，已自动重试仍未通，建议检查网络或稍后点「连接体检」复查。';
+
+  return {
+    ok: allOk,
+    overall,
+    verdict,
+    checks,
+    checkedAt: Date.now(),
+  };
 }
 
 /** 课表里今天（或最近一天）的课：给状态文案与 AI 上下文用。today = 'YYYY-MM-DD' */

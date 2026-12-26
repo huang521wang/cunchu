@@ -10,7 +10,15 @@ export async function resetData(request: APIRequestContext): Promise<void> {
 export async function openModule(page: Page, key: string): Promise<void> {
   const tab = page.getByTestId(`toolbox-${key}`);
   if (!(await tab.isVisible().catch(() => false))) {
-    await page.getByTestId('toolbox-open').click();
+    const openBtn = page.getByTestId('toolbox-open');
+    await expect(openBtn).toBeVisible({ timeout: 5000 });
+    await openBtn.click();
+    if (!(await tab.isVisible().catch(() => false))) {
+      await page.waitForTimeout(250);
+      if (!(await tab.isVisible().catch(() => false))) {
+        await openBtn.click();
+      }
+    }
     await expect(tab).toBeVisible({ timeout: 5000 });
   }
   await tab.click();

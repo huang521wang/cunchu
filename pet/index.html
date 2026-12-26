@@ -1,390 +1,1587 @@
 <!doctype html>
 <html><head><meta charset="utf-8">
 <style>
-html,body{margin:0;background:transparent;overflow:hidden;user-select:none;font-family:"PingFang SC","Microsoft YaHei",sans-serif}
-#stage{position:relative;width:290px;height:330px;zoom:1.3}
-/* 小气泡 */
-/* 小气泡：贴在鱼头顶，尾巴对她；菜单打开时自动让位 */
-#bubble{position:absolute;bottom:156px;left:10px;right:10px;background:#fff;border:1.5px solid #7fb7ff;border-radius:11px;padding:6px 9px;font-size:11.5px;color:#3d4f66;line-height:1.5;box-shadow:0 3px 10px rgba(90,140,230,.22);opacity:0;transition:opacity .3s,transform .3s;transform:translateY(6px);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-#bubble::after{content:"";position:absolute;bottom:-7px;left:50%;transform:translateX(-50%);border:6px solid transparent;border-top-color:#fff}
-#bubble.show{opacity:1;transform:translateY(0)}
-#stage.open #bubble{opacity:0;pointer-events:none}
-#fishWrap{position:absolute;bottom:44px;left:50%;transform:translateX(-50%);width:148px;height:168px;cursor:grab}
-#fishWrap.dragging{cursor:grabbing}
-#fish{width:100%;height:100%;object-fit:contain;transition:transform .28s ease,opacity .16s ease}
-#memeflash{position:absolute;bottom:44px;left:50%;transform:translateX(-50%);width:148px;height:168px;object-fit:contain;display:none;border-radius:16px}
-#lvchip{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:10px;background:#eaf3ff;border:1px solid #b8d4ff;color:#4a72b8;border-radius:8px;padding:1px 8px;white-space:nowrap}
-#crown{position:absolute;top:48px;left:50%;transform:translateX(-50%);font-size:17px;display:none;z-index:4}
-#tvchip{position:absolute;bottom:32px;left:50%;transform:translateX(-50%);font-size:10.5px;background:rgba(255,255,255,.92);border:1px solid #b8d4ff;color:#4a72b8;border-radius:9px;padding:2px 8px;display:none;white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis}
-/* 扇形菜单：圆心在她腹部，沿上弧展开（42px 大热区，pointerdown 即响应） */
-.fan{position:absolute;left:145px;top:196px;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:#fff;border:2px solid #7fb7ff;font-size:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 3px 10px rgba(90,140,230,.3);transform:translate(0,0) scale(0);opacity:0;transition:transform .32s cubic-bezier(.34,1.56,.64,1),opacity .2s;pointer-events:none;will-change:transform,opacity;z-index:5}
+/* ============================================================================
+   [桌宠v2.1·渲染层样式] index.html（v1.76.3 · 原尺寸鱼 + 竖排贴鱼：气泡→徽章→皇冠→鱼→书桌→芯片）
+   1. 原生 448×536 1:1 布局（彻底无 zoom，高 DPI 零模糊零偏移）
+   2. 顶部高清气泡 + 高对比矢量表情微章（#faceAccent）+ 旁观编程小看板（#codePeek）
+   3. 鱼身 232×258 + 双 <video> GPU 60fps 交叉淡切 + 明显动作弹性形变
+   4. 脚底毛玻璃直连对话框（#footChat）：含 IME 防误发 + 👀旁观编程快捷胶囊
+   ============================================================================ */
+html,body{margin:0;width:448px;height:536px;background:transparent;overflow:hidden;user-select:none;-webkit-user-select:none;font-family:"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+#stage{position:relative;width:448px;height:536px}
+
+/* ── 顶部气泡（[桌宠升级 v1.76.3] 竖排序：气泡→学习徽章→皇冠→鱼→书桌→芯片；气泡底边 y=114，紧挨徽章不压皇冠） ── */
+/* ── [v1.76.5] 气泡移到头部右侧紧挨（实测头右缘 x=250 → left:254），右侧竖排首项 ── */
+#bubble{position:absolute;top:204px;left:254px;right:8px;background:rgba(255,255,255,.98);border:1.5px solid #7ab3ff;border-radius:15px;padding:9px 13px;font-size:13px;font-weight:500;color:#1d2e42;line-height:1.55;box-shadow:0 6px 20px rgba(70,120,210,.26);opacity:0;transition:opacity .22s ease,transform .24s cubic-bezier(.22,1,.36,1);transform:translate3d(0,8px,0) scale(.97);display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden;pointer-events:none;z-index:11;will-change:transform,opacity}
+#bubble::after{display:none} /* [v1.76.5] 侧位气泡不再需要向下箭头 */
+#bubble.show{opacity:1;transform:translate3d(0,0,0) scale(1);pointer-events:auto}
+
+/* ── 学习状态与记笔记浮标（明显可见） ── */
+#studyBadge{position:absolute;top:176px;left:254px;transform:translate3d(0,6px,0);background:linear-gradient(135deg,#fff5fa,#eef6ff);border:1.5px solid #f3a6c8;border-radius:999px;padding:3px 12px;font-size:12px;font-weight:700;color:#9e3d6b;box-shadow:0 4px 12px rgba(180,100,150,.24);white-space:nowrap;max-width:186px;overflow:hidden;text-overflow:ellipsis;opacity:0;pointer-events:none;transition:opacity .24s ease,transform .26s cubic-bezier(.34,1.56,.64,1);z-index:10;will-change:transform,opacity} /* [v1.76.5] 右列首项：徽章→气泡→看板，互不遮 */
+#studyBadge.show{opacity:1;transform:translate3d(0,0,0)}
+#studyBadge.note{background:linear-gradient(135deg,#fff8df,#ffeef6);border-color:#f5b342;color:#944c00;box-shadow:0 4px 14px rgba(245,179,66,.38)}
+#studyBadge.search{background:linear-gradient(135deg,#edf6ff,#f3eeff);border-color:#7fb7ff;color:#24559e}
+#studyBadge.think{background:linear-gradient(135deg,#f5efff,#eef6ff);border-color:#a78bfa;color:#53329f}
+
+/* ── [第二章·旁观编程小看板（看代码/运行/写法）] ── */
+#codePeek{position:absolute;top:284px;left:254px;width:146px;background:rgba(248,252,255,.96);border:1.5px solid #7cb6ff;border-radius:14px;padding:7px 8px;box-shadow:0 6px 18px rgba(70,120,210,.24);opacity:0;transform:translate3d(-12px,0,0) scale(.94);pointer-events:none;transition:opacity .22s ease,transform .26s cubic-bezier(.22,1,.36,1);z-index:10;will-change:transform,opacity}
+#codePeek.show{opacity:1;transform:translate3d(0,0,0) scale(1);pointer-events:auto}
+.cp-head{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px;font-weight:700;color:#23529c}
+.cp-close{border:0;background:transparent;color:#7d93b2;cursor:pointer;font-size:12px;padding:0 2px;line-height:1}
+.cp-close:hover{color:#d94c7a}
+.cp-tool{margin-top:3px;font-size:10.5px;color:#3a526e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cp-tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+.cp-tag{font-size:9.5px;padding:1px 5px;border-radius:6px;background:#e8f2ff;color:#2d5fa8;border:1px solid #c6ddff;font-weight:600}
+.cp-tip{margin-top:4px;font-size:10px;line-height:1.38;color:#2b3f57;max-height:42px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.cp-actions{display:flex;gap:4px;margin-top:5px}
+.cp-btn{flex:1;border:1px solid #bcd6fb;background:#fff;color:#2b5fa8;border-radius:7px;font-size:10px;font-weight:600;padding:2px 4px;cursor:pointer;transition:background .15s ease,transform .12s ease}
+.cp-btn:hover{background:#ffeef6;border-color:#f0b1cf;color:#a34472}
+.cp-btn:active{transform:scale(.94)}
+.cp-btn:disabled{opacity:.55;cursor:wait}
+
+/* ── 鱼身容器（[桌宠升级 v1.76.3] 应阿珑要求恢复原尺寸 232×258；紧凑靠"藏"不靠"缩"） ── */
+#fishWrap{position:absolute;bottom:116px;left:50%;transform:translate3d(-50%,0,0);width:232px;height:258px;cursor:grab;touch-action:none;transition:transform .28s cubic-bezier(.34,1.56,.64,1);transform-origin:center bottom;z-index:5;will-change:transform}
+#fishWrap.dragging{cursor:grabbing;transition:transform .1s ease}
+#fishWrap.act-pop{animation:fishPop .4s cubic-bezier(.34,1.56,.64,1)}
+#fishWrap.act-lean-note{transform:translate3d(-50%,10px,0) rotate(-3deg) scale(1.06)}
+#fishWrap.act-search-focus{transform:translate3d(-50%,4px,0) scale(1.04)}
+#fishWrap.act-think-tilt{transform:translate3d(-50%,0,0) rotate(3deg) scale(1.03)}
+#fishWrap.act-code-peek{transform:translate3d(-42%,2px,0) rotate(-2deg) scale(1.03)}
+#fishWrap.act-bounce{animation:fishBounce .52s ease}
+@keyframes fishPop{0%{transform:translate3d(-50%,0,0) scale(1)}35%{transform:translate3d(-50%,0,0) scale(1.12,.91)}70%{transform:translate3d(-50%,0,0) scale(.96,1.07)}100%{transform:translate3d(-50%,0,0) scale(1)}}
+@keyframes fishBounce{0%,100%{transform:translate3d(-50%,0,0)}45%{transform:translate3d(-50%,-12px,0) scale(1.04)}}
+
+.fish-vid{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;image-rendering:-webkit-optimize-contrast;backface-visibility:hidden;transform:translateZ(0);transition:opacity .16s ease,transform .22s ease;pointer-events:none;will-change:opacity,transform}
+#memeflash{position:absolute;bottom:116px;left:50%;transform:translate3d(-50%,0,0);width:232px;height:258px;object-fit:contain;display:none;border-radius:20px;pointer-events:none;z-index:6}
+#crown{position:absolute;top:72px;left:50%;transform:translateX(-50%);font-size:24px;display:none;z-index:7;pointer-events:none} /* [v1.76.5] 实测兜帽顶 y≈262（208 是光环）→ 皇冠底边压帽顶 4px，紧挨不放风筝 */
+
+/* ── [第二章·高清表情清晰度微章（#faceAccent）] 随情绪/动作实时切换，一眼看懂她的心情（[v1.76.3] 贴到鱼头右侧，不再悬空） ── */
+#faceAccent{position:absolute;top:6px;right:44px;min-width:34px;height:34px;padding:0 7px;border-radius:999px;background:rgba(255,255,255,.96);border:2px solid #88baff;box-shadow:0 4px 12px rgba(70,120,210,.28);display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;color:#27539c;z-index:8;pointer-events:none;transition:transform .24s cubic-bezier(.34,1.56,.64,1),opacity .2s ease,border-color .2s ease;will-change:transform,opacity}
+#faceAccent.pop{animation:facePop .38s cubic-bezier(.34,1.56,.64,1)}
+#faceAccent.mood-study{border-color:#f3a6c8;color:#a34472;background:#fff7fb}
+#faceAccent.mood-code{border-color:#60a5fa;color:#1d4ed8;background:#eff6ff}
+#faceAccent.mood-note{border-color:#f59e0b;color:#9a4f00;background:#fffbeb}
+#faceAccent.mood-win{border-color:#34d399;color:#047857;background:#ecfdf5}
+#faceAccent.mood-alert{border-color:#f87171;color:#b91c1c;background:#fef2f2}
+#faceAccent.mood-sleep{border-color:#a78bfa;color:#5b21b6;background:#f5f3ff}
+@keyframes facePop{0%{transform:scale(.75)}55%{transform:scale(1.22)}100%{transform:scale(1)}}
+
+/* ── [桌宠v2·学习小书桌 + 台灯 + 动态落笔记笔记舞台] ── */
+#studyDesk{position:absolute;left:50%;bottom:108px;width:296px;height:96px;transform:translateX(-50%) translateY(24px) scale(.86);opacity:0;pointer-events:none;transition:opacity .32s ease,transform .34s cubic-bezier(.34,1.45,.64,1);z-index:7;will-change:transform,opacity}
+#stage.studying #studyDesk{opacity:1;transform:translateX(-50%) translateY(0) scale(1)}
+#deskSvg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 6px 12px rgba(90,60,90,.22))}
+#lampGlow{opacity:.25;transition:opacity .35s ease}
+#stage.study-note #lampGlow,#stage.study-think #lampGlow{opacity:.85}
+#studyPen{transform-origin:215px 46px;transition:opacity .2s ease;opacity:0}
+#stage.study-note #studyPen{opacity:1;animation:penWrite .65s ease-in-out infinite alternate}
+@keyframes penWrite{0%{transform:translate(-18px,-2px) rotate(-14deg)}50%{transform:translate(6px,2px) rotate(-4deg)}100%{transform:translate(22px,-1px) rotate(-12deg)}}
+.ink-line{stroke-dasharray:60;stroke-dashoffset:60;transition:stroke-dashoffset .5s ease}
+#stage.study-note .ink-line{animation:inkDraw 1.4s ease forwards}
+#stage.study-note .ink-line.l2{animation-delay:.35s}
+#stage.study-note .ink-line.l3{animation-delay:.7s}
+@keyframes inkDraw{to{stroke-dashoffset:0}}
+
+/* ── 点击/动作特效粒子层 ── */
+#fxLayer{position:absolute;inset:0;pointer-events:none;z-index:12;overflow:hidden}
+.fx-dot{position:absolute;font-size:16px;pointer-events:none;animation:fxRise .85s cubic-bezier(.16,1,.3,1) forwards;will-change:transform,opacity}
+@keyframes fxRise{0%{opacity:1;transform:translate(0,0) scale(.7) rotate(0deg)}100%{opacity:0;transform:translate(var(--dx,0px),var(--dy,-44px)) scale(1.25) rotate(var(--rot,18deg))}}
+
+/* ── 扇形菜单（[桌宠升级 v1.76.3] 鱼身恢复原尺寸，圆心回鱼腹 224,316、原半径原按钮尺寸） ── */
+.fan{position:absolute;left:224px;top:316px;width:54px;height:54px;margin:-27px 0 0 -27px;transform:translate3d(0,0,0) scale(0);opacity:0;transition:transform .28s cubic-bezier(.34,1.56,.64,1),opacity .18s ease;pointer-events:none;will-change:transform,opacity;z-index:9}
 #stage.open .fan{opacity:1;pointer-events:auto}
-#stage.open #f0{transform:translate(-95px,0px) scale(1);transition-delay:.02s}
-#stage.open #f1{transform:translate(-77px,-56px) scale(1);transition-delay:.06s}
-#stage.open #f2{transform:translate(-29px,-90px) scale(1);transition-delay:.1s}
-#stage.open #f3{transform:translate(29px,-90px) scale(1);transition-delay:.14s}
-#stage.open #f4{transform:translate(77px,-56px) scale(1);transition-delay:.18s}
-#stage.open #f5{transform:translate(95px,0px) scale(1);transition-delay:.22s}
-.fan:active{transform:scale(.8)!important}
-.fan{z-index:6}
-/* 按钮文字标签 */
-.fan::after{content:attr(data-l);position:absolute;top:calc(100% + 1px);left:50%;transform:translateX(-50%);font-size:9.5px;line-height:14px;color:#4a72b8;background:rgba(255,255,255,.94);border:1px solid #cfe1ff;border-radius:7px;padding:0 5px;white-space:nowrap;font-weight:600}
-.lv3 #fish{filter:drop-shadow(0 0 10px rgba(120,200,255,.85))}
-.lv4 #fish{filter:drop-shadow(0 0 16px rgba(255,190,80,.95))}
+#stage.open #f0{transform:translate(-136px,0px) scale(1);transition-delay:.02s}
+#stage.open #f1{transform:translate(-110px,-76px) scale(1);transition-delay:.05s}
+#stage.open #f2{transform:translate(-40px,-124px) scale(1);transition-delay:.08s}
+#stage.open #f3{transform:translate(40px,-124px) scale(1);transition-delay:.11s}
+#stage.open #f4{transform:translate(110px,-76px) scale(1);transition-delay:.14s}
+#stage.open #f5{transform:translate(136px,0px) scale(1);transition-delay:.17s}
+.fan-in{width:100%;height:100%;border-radius:50%;background:#fff;border:2px solid #7fb7ff;font-size:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 4px 12px rgba(90,140,230,.32);transition:transform .12s ease,background-color .15s ease;touch-action:manipulation}
+.fan-in:hover{background:#f2f8ff;transform:scale(1.1)}
+.fan-in:active{transform:scale(.86)!important}
+.fan::after{content:attr(data-l);position:absolute;top:calc(100% + 2px);left:50%;transform:translateX(-50%);font-size:11px;line-height:16px;color:#4a72b8;background:rgba(255,255,255,.96);border:1px solid #cfe1ff;border-radius:8px;padding:0 6px;white-space:nowrap;font-weight:600;pointer-events:none}
+
+/* ── [桌宠升级 v1.76.1·窗内右键菜单] 替代原生 popUpContextMenu（原生弹层会被 screen-saver 置顶窗盖住，看着在、点不动） ── */
+#ctxMenu{position:absolute;left:0;top:0;min-width:150px;background:rgba(255,255,255,.97);border:1.5px solid #b8d4ff;border-radius:12px;box-shadow:0 8px 24px rgba(85,125,200,.32);padding:5px;z-index:20;display:none;flex-direction:column;gap:2px}
+#ctxMenu.open{display:flex}
+.ctx-item{display:flex;align-items:center;gap:7px;padding:6px 10px;border-radius:9px;font-size:12.5px;color:#3d5a80;font-weight:600;cursor:pointer;white-space:nowrap;touch-action:manipulation;transition:background .15s ease,transform .12s ease}
+.ctx-item:hover{background:#f2f8ff}
+.ctx-item:active{transform:scale(.97)}
+.ctx-item.danger{color:#c0392b}
+.ctx-item.danger:hover{background:#fff0ee}
+
+/* ── 等级芯片 & 电视/学习状态条（[v1.76.5] 等级在脚下 y≈400 居中；电视条在等级左侧同一排） ── */
+#lvchip{position:absolute;bottom:112px;left:50%;transform:translateX(-50%);font-size:11.5px;background:rgba(234,243,255,.95);border:1px solid #b8d4ff;color:#4a72b8;border-radius:10px;padding:2px 10px;white-space:nowrap;z-index:9;pointer-events:none}
+#tvchip{position:absolute;bottom:112px;left:10px;font-size:11.5px;background:rgba(255,255,255,.95);border:1px solid #b8d4ff;color:#4a72b8;border-radius:11px;padding:2px 10px;display:none;white-space:nowrap;max-width:132px;overflow:hidden;text-overflow:ellipsis;z-index:8}
+
+/* ── [桌宠v2·脚底直连输入框]（[桌宠升级 v1.76.2·紧凑站位] 默认隐藏，点 💬 胶囊展开） ── */
+#footChat{position:absolute;left:16px;right:16px;bottom:8px;height:60px;background:rgba(255,255,255,.94);border:1.5px solid rgba(140,185,245,.72);border-radius:16px;padding:6px 8px;box-shadow:0 6px 20px rgba(85,125,200,.2);display:none;flex-direction:column;justify-content:space-between;z-index:9;box-sizing:border-box;transition:border-color .2s ease,box-shadow .2s ease}
+#footChat.show{display:flex}
+#footChat:focus-within{border-color:#e68bb8;box-shadow:0 8px 24px rgba(210,115,165,.28)}
+.foot-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:#5a6f88;line-height:1}
+.foot-conn{display:inline-flex;align-items:center;gap:4px;cursor:pointer;padding:1px 6px;border-radius:999px;background:rgba(235,245,255,.75);white-space:nowrap}
+.conn-dot{width:7px;height:7px;border-radius:50%;background:#34c759;display:inline-block;box-shadow:0 0 6px rgba(52,199,89,.7)}
+.conn-dot.off{background:#f59e0b;box-shadow:0 0 6px rgba(245,158,11,.7)}
+.foot-pills{display:flex;align-items:center;gap:4px}
+.foot-pill{border:1px solid #d5e5ff;background:#f5f9ff;color:#4a6fa5;border-radius:999px;padding:1px 7px;font-size:10.5px;cursor:pointer;line-height:15px;transition:background .15s ease,transform .12s ease}
+.foot-pill:hover{background:#ffeaf3;border-color:#f2b5d0;color:#a34472}
+.foot-pill:active{transform:scale(.92)}
+.foot-form{display:flex;align-items:center;gap:6px}
+#footInput{flex:1;min-width:0;height:26px;border:1px solid #dce8f8;border-radius:10px;padding:0 9px;font-size:12px;color:#2f4156;background:rgba(248,251,255,.92);outline:none;user-select:text;-webkit-user-select:text}
+#footInput:focus{border-color:#8eb8f8;background:#fff}
+#footSend{height:26px;min-width:34px;padding:0 10px;border:0;border-radius:10px;background:linear-gradient(135deg,#7db4ff,#e693be);color:#fff;font-size:12px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:transform .12s ease,opacity .15s ease}
+#footSend:hover{opacity:.92}
+#footSend:active{transform:scale(.92)}
+#footSend:disabled{opacity:.55;cursor:wait}
+
+/* ── [桌宠升级 v1.76.2·紧凑站位] 💬 迷你胶囊：footChat 的常驻替身，点击展开输入框；角标圆点=工作台连接状态 ── */
+#chatChip{position:absolute;left:306px;bottom:112px;width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,.95);border:1.5px solid #88baff;box-shadow:0 4px 12px rgba(70,120,210,.3);display:flex;align-items:center;justify-content:center;font-size:17px;cursor:pointer;z-index:9;touch-action:manipulation;transition:transform .15s ease,opacity .2s ease} /* [v1.76.5] 等级芯片右侧同一排 */
+#chatChip:hover{transform:scale(1.1)}
+#chatChip:active{transform:scale(.9)}
+#chatChip.hid{opacity:0;pointer-events:none}
+/* [v1.76.5] 旁观看板展开时占右列到 y423：胶囊自动下让一排，绝不被埋住点不到 */
+#stage:has(#codePeek.show) #chatChip{left:306px;bottom:64px}
+/* [v1.76.5] 看板展开时气泡限 3 行（底边≈282），不盖看板 */
+#stage:has(#codePeek.show) #bubble{-webkit-line-clamp:3}
+#chatChip .conn-dot{position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;border:1.5px solid #fff}
+
+.lv3 .fish-vid{filter:drop-shadow(0 0 12px rgba(120,200,255,.88))}
+.lv4 .fish-vid{filter:drop-shadow(0 0 18px rgba(255,190,80,.95))}
 .lv3 #crown,.lv4 #crown{display:block}
 </style></head><body><div id="stage">
+<div id="fxLayer"></div>
 <div id="bubble"></div>
+<div id="studyBadge"></div>
+
+<div id="codePeek" data-testid="pet-code-peek">
+  <div class="cp-head"><span>👀 旁观编程</span><button type="button" class="cp-close" id="cpClose" title="收起旁观面板">✕</button></div>
+  <div class="cp-tool" id="cpTool">等待编辑器 / 终端…</div>
+  <div class="cp-tags"><span class="cp-tag">结构</span><span class="cp-tag">运行</span><span class="cp-tag">写法</span></div>
+  <div class="cp-tip" id="cpTip">写完一段可点下方「评代码」，或把报错贴进脚底框让我帮你看~</div>
+  <div class="cp-actions">
+    <button type="button" class="cp-btn" id="cpReview" title="点评当前代码写法或脚底框片段">✨评代码</button>
+    <button type="button" class="cp-btn" id="cpLog" title="将本次旁观观察写入详细学习笔记">📝记观察</button>
+  </div>
+</div>
+
 <div id="fishWrap">
   <div id="crown">👑</div>
-  <video id="fish" src="anim/idle.webm" autoplay muted playsinline loop></video>
+  <div id="faceAccent" class="mood-idle" title="当前表情心情">✨</div>
+  <video id="fishA" class="fish-vid" src="anim/idle.webm" autoplay muted playsinline loop></video>
+  <video id="fishB" class="fish-vid" style="opacity:0" muted playsinline loop></video>
 </div>
+
+<!-- 迷你学习书桌道具（听课时浮现、记笔记时动态落笔划线） -->
+<div id="studyDesk" aria-hidden="true">
+  <svg id="deskSvg" viewBox="0 0 296 96">
+    <defs>
+      <radialGradient id="lampBeam" cx="50%" cy="20%" r="70%">
+        <stop offset="0%" stop-color="#ffe799" stop-opacity="0.72"/>
+        <stop offset="100%" stop-color="#ffe799" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <!-- 暖黄台灯光晕 -->
+    <ellipse id="lampGlow" cx="148" cy="48" rx="92" ry="38" fill="url(#lampBeam)"/>
+    <!-- 桌腿 -->
+    <rect x="34" y="64" width="12" height="28" rx="4" fill="#d9a577"/>
+    <rect x="250" y="64" width="12" height="28" rx="4" fill="#d9a577"/>
+    <!-- 桌面 -->
+    <rect x="20" y="54" width="256" height="16" rx="8" fill="#f3c59f" stroke="#d69969" stroke-width="2"/>
+    <!-- 小台灯 -->
+    <path d="M56 54 L56 26 Q56 14 70 14 L76 14" fill="none" stroke="#8ab8f5" stroke-width="4" stroke-linecap="round"/>
+    <path d="M68 12 L86 24 L62 28 Z" fill="#f7b2cf" stroke="#d977a6" stroke-width="1.5"/>
+    <!-- 摊开的笔记本 -->
+    <path d="M104 54 L110 34 Q144 38 148 35 Q152 38 186 34 L192 54 Z" fill="#fffdf9" stroke="#b9d0f2" stroke-width="1.8"/>
+    <line x1="148" y1="35" x2="148" y2="54" stroke="#d5e2f5" stroke-width="1.5"/>
+    <!-- 记笔记时逐行浮现的笔记字迹 -->
+    <path class="ink-line l1" d="M116 41 Q132 39 142 41" fill="none" stroke="#5b8ef0" stroke-width="2.2" stroke-linecap="round"/>
+    <path class="ink-line l2" d="M154 41 Q170 39 182 41" fill="none" stroke="#e07aa8" stroke-width="2.2" stroke-linecap="round"/>
+    <path class="ink-line l3" d="M116 48 Q132 46 141 48" fill="none" stroke="#5b8ef0" stroke-width="2.2" stroke-linecap="round"/>
+    <!-- 动态书写小铅笔 -->
+    <g id="studyPen">
+      <line x1="210" y1="22" x2="222" y2="12" stroke="#f5a6c7" stroke-width="6" stroke-linecap="round"/>
+      <line x1="210" y1="22" x2="215" y2="18" stroke="#ffe9c7" stroke-width="5" stroke-linecap="round"/>
+      <polygon points="207,25 210,22 212,24" fill="#4a5568"/>
+    </g>
+    <!-- 小茶杯 -->
+    <rect x="226" y="40" width="16" height="14" rx="4" fill="#dff0ff" stroke="#8cbcf5" stroke-width="1.5"/>
+  </svg>
+</div>
+
 <img id="memeflash" src="fish/go_to_agi.png">
-<div class="fan" id="f0" data-l="看电视" title="看电视">📺</div>
-<div class="fan" id="f1" data-l="自习" title="学习视频">📚</div>
-<div class="fan" id="f2" data-l="清单" title="报今日清单">📋</div>
-<div class="fan" id="f3" data-l="小桌子" title="小桌子">🛠️</div>
-<div class="fan" id="f4" data-l="工作台" title="工作台">🖥️</div>
-<div class="fan" id="f5" data-l="交班" title="交班">🫧</div>
-<div id="lvchip">Lv1 小肥鱼</div>
-<div id="tvchip"></div>
+<div class="fan" id="f0" data-l="听课" title="听课学习"><div class="fan-in">📺</div></div>
+<div class="fan" id="f1" data-l="搜研报" title="浏览器深度搜索"><div class="fan-in">🔍</div></div>
+<div class="fan" id="f2" data-l="清单" title="报今日清单"><div class="fan-in">📋</div></div>
+<div class="fan" id="f3" data-l="小桌子" title="小桌子"><div class="fan-in">🛠️</div></div>
+<div class="fan" id="f4" data-l="工作台" title="工作台"><div class="fan-in">🖥️</div></div>
+<div class="fan" id="f5" data-l="交班" title="交班"><div class="fan-in">🫧</div></div>
+
+<!-- [桌宠升级 v1.76.1·窗内右键菜单] 窗内绘制不会被置顶窗盖住；打开期间窗口保持接管鼠标（ctxOpen 并入 evalHit 命中通道） -->
+<div id="ctxMenu" role="menu" data-testid="pet-ctx-menu">
+  <div class="ctx-item" id="ctxSleep" role="menuitem">😴 打瞌睡（隐藏）</div>
+  <div class="ctx-item" id="ctxCorner" role="menuitem">📍 回到右下角</div>
+  <div class="ctx-item" id="ctxFocus" role="menuitem">💬 聚焦脚底对话框</div>
+  <div class="ctx-item danger" id="ctxQuit" role="menuitem">✕ 真退出桌宠</div>
 </div>
+
+<div id="tvchip"></div>
+<div id="lvchip">Lv1 小肥鱼</div>
+
+<!-- [桌宠升级 v1.76.2·紧凑站位] 💬 迷你胶囊：footChat 默认隐藏，点它展开 -->
+<div id="chatChip" data-testid="pet-chat-chip" title="点击展开对话框"><span>💬</span><i class="conn-dot" id="chipDot"></i></div>
+
+<!-- 脚底直连对话框 -->
+<div id="footChat" data-testid="pet-foot-chat">
+  <div class="foot-top">
+    <span class="foot-conn" id="footConn" title="点击检查或打开工作台"><i class="conn-dot" id="connDot"></i><span id="connText">连接工作台…</span></span>
+    <div class="foot-pills">
+      <button type="button" class="foot-pill" id="pillWatchCode" title="开启/关闭旁观编程模式（看代码与运行）">👀旁观</button>
+      <button type="button" class="foot-pill" id="pillTasks" title="查看今日待办">📋清单</button>
+      <button type="button" class="foot-pill" id="pillSearch" title="触发浏览器深度搜索">🔍搜索</button>
+      <button type="button" class="foot-pill" id="pillStudy" title="开始或停止听课">📖学习</button>
+    </div>
+  </div>
+  <form class="foot-form" id="footForm">
+    <input id="footInput" type="text" maxlength="400" autocomplete="off" placeholder="问柳月虹…（记任务 / 搜一下 / 去学）" />
+    <button id="footSend" type="submit" title="发送（回车）">➤</button>
+  </form>
+</div>
+</div>
+
 <script>
+// ============================================================================
+// [桌宠v2·渲染层核心引擎] index.html（v1.76.3 · 紧凑站位重调：原尺寸鱼 + 竖排贴鱼布局）
+// 【给阿珑 & 千问 3.8 Flash 的速查说明】
+// 1. 6 级优先级动作状态机（requestAction）：彻底杜绝学习/漫步/点击/记笔记互相抢视频与抽搐
+// 2. 全量 41+ 动作编排 + 洗牌袋轮换 + 动作链（起承转合连贯衔接）
+// 3. 学习小书桌状态机（applyStudyCue）：听课坐桌前 / 捕获重点明显前倾动态落笔记笔记 / 搜索亮灯 / 结课庆祝
+// 4. 脚底直连对话框（#footChat）：直连 POST /api/pet/chat，支持快捷指令与自然对话并同步主聊天记录
+// 5. 点击手感升级：单击星光粒子+Q弹形变+不重样反应、双击大招、连戳3下彩蛋、右键窗内菜单（v1.76.1）
+// 6. 稳定性防呆：15s 工作台心跳与指数退避重连 + 视频卡死 6s 自动自愈 + 全局错误捕获
+// ============================================================================
 const { ipcRenderer } = require('electron');
+const path = require('path');
+const WORKBENCH = 'http://127.0.0.1:8787';
 const S = document.getElementById('stage');
-const V = document.getElementById('fish'), B = document.getElementById('bubble'),
-      W = document.getElementById('fishWrap'), chip = document.getElementById('tvchip'),
-      lv = document.getElementById('lvchip'), flash = document.getElementById('memeflash');
-const CLICKS = ['anim/c1.webm','anim/c2.webm','anim/c3.webm','anim/c4.webm','anim/c5.webm'];
-const MOVES = ['anim/move1.webm','anim/move2.webm','anim/move3.webm'];
-// ── 开源动作库（dsh-pet-indesktop/shenshen，16式）──
-const STUDY_ACTS = ['anim/code.webm','anim/think.webm','anim/busy.webm','anim/deepthink.webm'];
-const LEISURE = ['anim/gomoku.webm','anim/rubik.webm','anim/cat.webm','anim/flute.webm','anim/token.webm','anim/tidy.webm'];
-const MOODS = { win:'anim/sing.webm', rage:'anim/rage.webm', shock:'anim/shock.webm', yawn:'anim/yawn.webm', stretch:'anim/stretch.webm' };
-const FUN = [
-  {f:'anim/juggle.webm', line:['三球杂耍，一个都不能掉！🤹','看我的抛接绝活✨']},
-  {f:'anim/flower.webm', line:['凭空生花！这朵给你🌸','变个花戏法～🌸']},
-  {f:'anim/balloon.webm', line:['吹个大气球…要爆了！🎈','气球完成🎈不准扎！']},
-  {f:'anim/magic.webm', line:['扑克魔术，看好了🃏','牌牌去哪儿了？✨']},
-  {f:'anim/top.webm', line:['抽个陀螺～转转转🌀','陀螺转起来！']},
-  {f:'anim/dance.webm', line:['开心就跳宅舞！💃','来一段～🎵']},
-  {f:'anim/whale.webm', line:['蓝鲸现世！！！🐋','让开让开，大货出场🐋']},
-  {f:'anim/mirror.webm', line:['照照镜子～今天也好看🪞','嗯，可爱确认✔']},
-  {f:'anim/startle.webm', line:['哇啊！谁吓我！⚡','打…打盹被发现了😳']},
-  {f:'anim/brush.webm', line:['早上刷牙牙🪥','咕噜咕噜—呸!🫧']},
-  {f:'anim/firework.webm', line:['放烟花庆祝！🎆','砰——啪！✨✨']},
-  {f:'anim/dove.webm', line:['变！…我变鸽子了🕊️','扑棱扑棱～']},
-  {f:'anim/animals.webm', line:['小动物集合！🐾','今天有猫有狗🐾']},
-  {f:'anim/swing.webm', line:['荡秋千咯～起飞🎠','高一点再高一点！']},
+const VA = document.getElementById('fishA');
+const VB = document.getElementById('fishB');
+const B = document.getElementById('bubble');
+const W = document.getElementById('fishWrap');
+const chip = document.getElementById('tvchip');
+const lv = document.getElementById('lvchip');
+const flash = document.getElementById('memeflash');
+const fxLayer = document.getElementById('fxLayer');
+const studyBadge = document.getElementById('studyBadge');
+const faceAccent = document.getElementById('faceAccent');
+const codePeek = document.getElementById('codePeek');
+const cpTool = document.getElementById('cpTool');
+const cpTip = document.getElementById('cpTip');
+const cpReviewBtn = document.getElementById('cpReview');
+const cpLogBtn = document.getElementById('cpLog');
+const connDot = document.getElementById('connDot');
+const connText = document.getElementById('connText');
+const footForm = document.getElementById('footForm');
+const footInput = document.getElementById('footInput');
+const footSend = document.getElementById('footSend');
+
+// ── 全量 41 个动作素材编排（全部有明确语义、明显可见） ──
+const CLICKS = ['anim/c1.webm','anim/c2.webm','anim/c3.webm','anim/c4.webm','anim/c5.webm','anim/dance.webm','anim/sing.webm','anim/flower.webm','anim/magic.webm'];
+const DBL_CLICKS = [
+  { f: 'anim/whale.webm', line: '蓝鲸现世！给阿珑充个电🐋✨', fx: ['✨','🌊','💙'] },
+  { f: 'anim/firework.webm', line: '砰——放烟花给你看🎆', fx: ['🎆','✨','🌸'] },
+  { f: 'anim/swing.webm', line: '荡秋千起飞咯～🎠', fx: ['✨','🌸','⭐'] },
+  { f: 'anim/dove.webm', line: '变个小魔术，鸽子出来🕊️', fx: ['✨','🕊️','⭐'] },
+  { f: 'anim/animals.webm', line: '小动物集合开派对🐾', fx: ['🐾','💗','✨'] },
 ];
-let lastPerform = 0;
-function showPerform(){
-  const p = Math.random() < .65 ? FUN[Math.floor(Math.random()*FUN.length)]
-                                 : {f: LEISURE[Math.floor(Math.random()*LEISURE.length)]};
-  play(p.f, true);
-  if (p.line) say(p.line[Math.floor(Math.random()*p.line.length)], 5000);
-  lastPerform = Date.now();
+const MOVES = ['anim/move1.webm','anim/move2.webm','anim/move3.webm'];
+const STUDY_WATCH_ACTS = ['anim/code.webm','anim/think.webm','anim/busy.webm','anim/deepthink.webm'];
+const STUDY_NOTE_ACTS = ['anim/busy.webm','anim/tidy.webm','anim/code.webm'];
+const STUDY_THINK_ACTS = ['anim/deepthink.webm','anim/think.webm','anim/look.webm'];
+const LEISURE = ['anim/gomoku.webm','anim/rubik.webm','anim/cat.webm','anim/flute.webm','anim/token.webm','anim/tidy.webm'];
+const MOODS = { win:'anim/sing.webm', rage:'anim/rage.webm', shock:'anim/shock.webm', yawn:'anim/yawn.webm', stretch:'anim/stretch.webm', think:'anim/think.webm', note:'anim/busy.webm', search:'anim/look.webm' };
+const FUN = [
+  {f:'anim/juggle.webm', line:['三球杂耍，一个都不能掉！🤹','看我的抛接绝活✨'], fx:['🤹','✨','⭐']},
+  {f:'anim/flower.webm', line:['凭空生花！这朵给你🌸','变个花戏法～🌸'], fx:['🌸','✨','💗']},
+  {f:'anim/balloon.webm', line:['吹个大气球…要爆了！🎈','气球完成🎈不准扎！'], fx:['🎈','✨','💙']},
+  {f:'anim/magic.webm', line:['扑克魔术，看好了🃏','牌牌去哪儿了？✨'], fx:['🃏','✨','⭐']},
+  {f:'anim/top.webm', line:['抽个陀螺～转转转🌀','陀螺转起来！'], fx:['🌀','✨','⭐']},
+  {f:'anim/dance.webm', line:['开心就跳宅舞！💃','来一段～🎵'], fx:['🎵','💗','✨']},
+  {f:'anim/whale.webm', line:['蓝鲸现世！！！🐋','大货出场🐋'], fx:['🐋','✨','💙']},
+  {f:'anim/mirror.webm', line:['照照镜子～今天也好看🪞','嗯，可爱确认✔'], fx:['✨','🪞','💗']},
+  {f:'anim/startle.webm', line:['哇啊！谁吓我！⚡','打…打盹被发现了😳'], fx:['⚡','✨','💦']},
+  {f:'anim/brush.webm', line:['早上刷牙牙🪥','咕噜咕噜—呸!🫧'], fx:['🫧','✨','💙']},
+  {f:'anim/firework.webm', line:['放烟花庆祝！🎆','砰——啪！✨✨'], fx:['🎆','✨','🌸']},
+  {f:'anim/dove.webm', line:['变！…我变鸽子了🕊️','扑棱扑棱～'], fx:['🕊️','✨','⭐']},
+  {f:'anim/animals.webm', line:['小动物集合！🐾','今天有猫有狗🐾'], fx:['🐾','💗','✨']},
+  {f:'anim/swing.webm', line:['荡秋千咯～起飞🎠','高一点再高一点！'], fx:['🎠','✨','🌸']},
+];
+
+// ── [桌宠v2·6 级优先级动作仲裁状态机（绝不冲突、绝不抽搐）] ──
+const PRIORITY = {
+  BASE: 10,
+  PLAY: 20,
+  WALK: 40,
+  STUDY: 55,
+  CLICK: 70,
+  NOTE: 75,
+  CHAT: 85,
+  DRAG: 100,
+};
+let activeV = VA;
+let standbyV = VB;
+let cur = 'anim/idle.webm';
+let oneShot = false;
+let ending = false;
+let facingDir = 1;
+let swapSeq = 0;
+let curPriority = PRIORITY.BASE;
+let holdUntil = 0; // 高优先级动作保护截止时间，防止刚切过去就被低优动作顶掉
+let holdResetTimer = null;
+let studyPhase = 'idle'; // idle | watch | note | search | think | done
+let studyActive = false;
+let studyTopic = '';
+
+// ── [第二章·高清表情微章同步器] ──
+const FACE_MAP = {
+  idle: { icon: '✨', cls: 'mood-idle' },
+  happy: { icon: '😄', cls: 'mood-win' },
+  watch: { icon: '👀', cls: 'mood-code' },
+  code: { icon: '💻', cls: 'mood-code' },
+  note: { icon: '✍️', cls: 'mood-note' },
+  search: { icon: '🔍', cls: 'mood-code' },
+  think: { icon: '💡', cls: 'mood-study' },
+  win: { icon: '🌟', cls: 'mood-win' },
+  alert: { icon: '❗', cls: 'mood-alert' },
+  love: { icon: '💗', cls: 'mood-study' },
+  sleep: { icon: '💤', cls: 'mood-sleep' },
+};
+let curFace = '';
+function setFace(mood) {
+  const m = FACE_MAP[mood] || FACE_MAP.idle;
+  if (curFace === m.icon) return;
+  curFace = m.icon;
+  faceAccent.textContent = m.icon;
+  faceAccent.className = m.cls + ' pop';
+  setTimeout(() => faceAccent.classList.remove('pop'), 390);
 }
-let actTimer = null;
-function studyLoop(on){
-  clearInterval(actTimer);
-  if (on) { actTimer = setInterval(()=>{ if(!oneShot) play(STUDY_ACTS[Math.floor(Math.random()*STUDY_ACTS.length)], false); }, 26000); play('anim/code.webm', false); }
-  else play('anim/idle.webm', false);
+
+// ── [第二章·旁观编程模式控制器（看代码 / 代码运行 / 写法点评）] ──
+let watchCodeOn = false;
+let currentIdeLabel = '工作台代码区';
+let currentIdeKind = 'coding';
+let reviewBusy = false;
+
+function setWatchCode(on, silent = false) {
+  watchCodeOn = Boolean(on);
+  codePeek.classList.toggle('show', watchCodeOn);
+  const pill = document.getElementById('pillWatchCode');
+  if (pill) {
+    pill.style.background = watchCodeOn ? '#ffe9f3' : '';
+    pill.style.borderColor = watchCodeOn ? '#ef9fc6' : '';
+    pill.style.color = watchCodeOn ? '#a34472' : '';
+  }
+  if (watchCodeOn) {
+    setFace('code');
+    if (!studyActive) setBodyPose('act-code-peek');
+    if (!silent) {
+      say('👀 旁观编程已开！我盯着「' + currentIdeLabel + '」的写法和运行状态，随时叫我评~', 4600);
+      play('anim/code.webm', false, { priority: PRIORITY.STUDY, minHoldMs: 2600, force: true });
+    }
+  } else {
+    if (!studyActive) {
+      setBodyPose('');
+      setFace('idle');
+    }
+    if (!silent) say('🌸 已收起旁观编程面板，随时叫我再开~', 3000);
+  }
 }
-let cur = 'anim/idle.webm', oneShot = false, ending = false;
-V.addEventListener('error', ()=>{ if (cur !== 'anim/idle.webm') { cur='anim/idle.webm'; oneShot=false; V.src='anim/idle.webm'; V.style.opacity='1'; V.play().catch(()=>{}); } });
-let fadeT = null, swapT = null;
-function play(src, once){
-  if (cur === src && !once && !oneShot) return;
-  cur = src; oneShot = !!once; ending = false;
-  // v1.71.1 柔切：旧帧淡出→换源→新帧淡入，消除换姿势硬跳闪断；500ms 兜底保证画面必回
-  clearTimeout(fadeT); clearTimeout(swapT);
-  V.style.opacity = '0';
-  swapT = setTimeout(() => {
-    V.src = src; V.loop = !once;
-    const show = () => { V.style.opacity = '1'; };
-    V.addEventListener('loadeddata', show, { once: true });
-    V.play().catch(show);
-    fadeT = setTimeout(show, 500);
-  }, 110);
+
+async function runCodeReview(saveDetailedNote = false) {
+  if (reviewBusy) return;
+  reviewBusy = true;
+  cpReviewBtn.disabled = true;
+  cpLogBtn.disabled = true;
+  cpReviewBtn.textContent = '观察中…';
+  setFace('think');
+  try {
+    const rawInput = footInput.value.trim();
+    const hasErr = /error|exception|traceback|failed|enoent|ebusy|exit code/i.test(rawInput);
+    const payload = {
+      tool: currentIdeLabel || '工作台代码区',
+      language: /\.(py|pyw)$/i.test(rawInput) || /python/i.test(rawInput) ? 'Python' : /\b(const|let|async|interface)\b/.test(rawInput) ? 'JS/TS' : '通用代码',
+      focus: hasErr ? '代码运行报错排查' : rawInput ? '代码写法与结构点评' : '旁观编程进度与写法巡检',
+      snippet: hasErr ? '' : rawInput,
+      runOutput: hasErr ? rawInput : '',
+    };
+    const r = await fetch(WORKBENCH + '/api/pet/code-observe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    const obs = j.observation || {};
+    if (rawInput) footInput.value = '';
+    cpTool.textContent = `${obs.tool || currentIdeLabel} · ${obs.score || 92}分`;
+    cpTip.textContent = obs.summary || (obs.tips && obs.tips[0]) || '结构与写法很稳！';
+    setFace((obs.score || 90) >= 80 ? 'happy' : 'alert');
+    play('anim/code.webm', true, { priority: PRIORITY.CHAT, minHoldMs: 2800, force: true });
+    say('👀 ' + String(obs.summary || '看完啦，整体很稳！').slice(0, 68), 5600);
+
+    // 若用户点击「记观察」或提交了具体代码/报错，自动写 5 段式详细 Markdown 笔记并同步工作台
+    if (saveDetailedNote || rawInput) {
+      // [桌宠升级 v1.76.4] 根治"记观察永远落不了盘还误报连不上"：渲染层加载 ESM(.mjs) 拿不到
+      // Node 内置模块（require 抛 ERR_REQUIRE_ESM、动态 import 抛 Failed to fetch），落盘改走主进程 IPC；
+      // 独立 try/catch 诚实报错（落盘失败只报落盘，不再冤枉工作台）。
+      try {
+        await ipcRenderer.invoke('pet-save-note', {
+          tool: obs.tool || currentIdeLabel,
+          language: payload.language,
+          focus: payload.focus,
+          snippet: rawInput,
+          review: obs,
+        });
+        say('📝 观察笔记已存进学习笔记目录并同步工作台~', 4200);
+      } catch (noteErr) {
+        say('⚠️ 点评完成，但观察笔记落盘失败（' + String((noteErr && noteErr.message) || noteErr).slice(0, 40) + '）', 5200);
+      }
+    }
+  } catch (err) {
+    cpTip.textContent = '工作台未连接，先本地记录写法要点~';
+    setFace('alert');
+    say('⚠️ 旁观点评暂时连不上工作台（' + String(err.message || err).slice(0, 36) + '）', 4200);
+  } finally {
+    reviewBusy = false;
+    cpReviewBtn.disabled = false;
+    cpLogBtn.disabled = false;
+    cpReviewBtn.textContent = '✨评代码';
+  }
 }
-V.addEventListener('ended', ()=>{ if (oneShot && !ending){ ending = true; play('anim/idle.webm', false); } });
-function react(){ play(CLICKS[Math.floor(Math.random()*CLICKS.length)], true); }
-// ── 扇形菜单 ──
+
+document.getElementById('cpClose').addEventListener('click', (e) => { e.stopPropagation(); ipcRenderer.send('code-watch-set', false); setWatchCode(false); });
+cpReviewBtn.addEventListener('click', (e) => { e.stopPropagation(); void runCodeReview(false); });
+cpLogBtn.addEventListener('click', (e) => { e.stopPropagation(); void runCodeReview(true); });
+['pointerdown', 'mousedown', 'click'].forEach((ev) => {
+  codePeek.addEventListener(ev, (e) => e.stopPropagation());
+});
+ipcRenderer.on('code-watch-state', (e, st) => setWatchCode(Boolean(st && st.on)));
+ipcRenderer.on('code-review-trigger', () => { if (!watchCodeOn) setWatchCode(true, true); void runCodeReview(true); });
+
+function applyFacing(el, dir) {
+  el.style.transform = dir < 0 ? 'scaleX(-1)' : 'none';
+}
+
+function setBodyPose(cls, ms = 0) {
+  W.classList.remove('act-pop', 'act-lean-note', 'act-search-focus', 'act-think-tilt', 'act-bounce');
+  if (cls) {
+    void W.offsetWidth;
+    W.classList.add(cls);
+    if (ms > 0) {
+      setTimeout(() => { if (!down) W.classList.remove(cls); }, ms);
+    }
+  }
+}
+
+function bindVideoGuard(el) {
+  el.addEventListener('error', () => {
+    if (el === activeV && cur !== 'anim/idle.webm') {
+      cur = 'anim/idle.webm';
+      oneShot = false;
+      el.src = 'anim/idle.webm';
+      el.loop = true;
+      el.style.opacity = '1';
+      el.play().catch(() => {});
+    }
+  });
+  el.addEventListener('ended', () => {
+    if (el === activeV && oneShot && !ending) {
+      ending = true;
+      if (studyActive) {
+        playStudyLoopClip();
+      } else {
+        play('anim/idle.webm', false, { priority: PRIORITY.BASE, minHoldMs: 0 });
+      }
+    }
+  });
+}
+bindVideoGuard(VA);
+bindVideoGuard(VB);
+
+/**
+ * 统一动作入口：带优先级仲裁 + 最短保护时长 + 双 Video 交叉淡切
+ */
+function play(src, once = false, opts = {}) {
+  const priority = Number.isFinite(opts.priority) ? opts.priority : PRIORITY.BASE;
+  const minHoldMs = Number.isFinite(opts.minHoldMs) ? opts.minHoldMs : (once ? 2800 : 0);
+  const now = Date.now();
+
+  // 低优先级动作绝不打断正在保护期内的高优先级动作（彻底根治动作闪断与冲突）
+  if (!opts.force && priority < curPriority && now < holdUntil) {
+    return false;
+  }
+  if (!opts.force && cur === src && !once && !oneShot && priority === curPriority) return false;
+
+  curPriority = priority;
+  if (minHoldMs > 0) {
+    holdUntil = Math.max(holdUntil, now + minHoldMs);
+    clearTimeout(holdResetTimer);
+    holdResetTimer = setTimeout(() => {
+      if (Date.now() >= holdUntil - 20) curPriority = studyActive ? PRIORITY.STUDY : PRIORITY.BASE;
+    }, minHoldMs + 30);
+  } else {
+    curPriority = priority;
+  }
+
+  cur = src;
+  oneShot = !!once;
+  ending = false;
+  const seq = ++swapSeq;
+
+  const nextEl = standbyV;
+  const prevEl = activeV;
+  nextEl.style.opacity = '0';
+  nextEl.loop = !once;
+  applyFacing(nextEl, facingDir);
+  nextEl.src = src;
+
+  let committed = false;
+  const commit = () => {
+    if (committed || seq !== swapSeq) return;
+    committed = true;
+    nextEl.play().catch(() => {});
+    nextEl.style.opacity = '1';
+    prevEl.style.opacity = '0';
+    activeV = nextEl;
+    standbyV = prevEl;
+    setTimeout(() => {
+      if (standbyV === prevEl && activeV !== prevEl) {
+        try { prevEl.pause(); } catch {}
+      }
+    }, 220);
+  };
+
+  const onReady = () => {
+    nextEl.removeEventListener('loadeddata', onReady);
+    commit();
+  };
+  nextEl.addEventListener('loadeddata', onReady, { once: true });
+  nextEl.play().then(commit).catch(() => {});
+  setTimeout(commit, 450);
+  return true;
+}
+
+function playStudyLoopClip() {
+  if (studyPhase === 'note') {
+    play(STUDY_NOTE_ACTS[Math.floor(Math.random() * STUDY_NOTE_ACTS.length)], false, { priority: PRIORITY.STUDY, force: true });
+    setBodyPose('act-lean-note');
+  } else if (studyPhase === 'search') {
+    play(STUDY_THINK_ACTS[Math.floor(Math.random() * STUDY_THINK_ACTS.length)], false, { priority: PRIORITY.STUDY, force: true });
+    setBodyPose('act-search-focus');
+  } else if (studyPhase === 'think') {
+    play(STUDY_THINK_ACTS[Math.floor(Math.random() * STUDY_THINK_ACTS.length)], false, { priority: PRIORITY.STUDY, force: true });
+    setBodyPose('act-think-tilt');
+  } else {
+    play(STUDY_WATCH_ACTS[Math.floor(Math.random() * STUDY_WATCH_ACTS.length)], false, { priority: PRIORITY.STUDY, force: true });
+  }
+}
+
+// ── [桌宠v2·学习小书桌 & 记笔记状态机] ──
+function applyStudyCue(cue) {
+  if (!cue || !cue.phase) return;
+  const phase = String(cue.phase);
+  const detail = String(cue.detail || '').trim();
+  if (cue.topic) studyTopic = String(cue.topic);
+
+  if (phase === 'idle') {
+    studyActive = false;
+    studyPhase = 'idle';
+    S.classList.remove('studying', 'study-watch', 'study-note', 'study-search', 'study-think');
+    studyBadge.className = '';
+    setBodyPose(watchCodeOn ? 'act-code-peek' : '');
+    setFace(watchCodeOn ? 'code' : 'idle');
+    if (!oneShot && !down && !walking) play('anim/idle.webm', false, { priority: PRIORITY.BASE, force: true });
+    return;
+  }
+
+  if (phase === 'done') {
+    studyActive = false;
+    studyPhase = 'idle';
+    S.classList.remove('studying', 'study-watch', 'study-note', 'study-search', 'study-think');
+    studyBadge.className = '';
+    setBodyPose('act-bounce', 900);
+    setFace('win');
+    play('anim/sing.webm', true, { priority: PRIORITY.NOTE, minHoldMs: 4200, force: true });
+    { const [fx0, fy0] = fishPt(); spawnFx(fx0, fy0, ['🎉','✨','🌸','📚'], 7); }
+    if (detail) say(detail, 6000);
+    return;
+  }
+
+  studyActive = true;
+  studyPhase = phase;
+  S.classList.add('studying');
+  S.classList.remove('study-watch', 'study-note', 'study-search', 'study-think');
+
+  if (phase === 'note') {
+    S.classList.add('study-note');
+    studyBadge.textContent = '✍️ 记笔记：' + (detail.replace(/^记笔记[:：]?\s*/, '') || studyTopic || '重点摘录').slice(0, 24);
+    studyBadge.className = 'show note';
+    setFace('note');
+    play(STUDY_NOTE_ACTS[Math.floor(Math.random() * STUDY_NOTE_ACTS.length)], false, { priority: PRIORITY.NOTE, minHoldMs: 3600, force: true });
+    setBodyPose('act-lean-note');
+    { const [fx0, fy0] = fishPt(0.5, 0.8); spawnFx(fx0, fy0, ['✍️','✨','📝'], 4); }
+    if (detail && !B.classList.contains('show')) {
+      say('✍️ 认真记笔记：' + detail.replace(/^记笔记[:：]?\s*/, '').slice(0, 30), 3600);
+    }
+  } else if (phase === 'search') {
+    S.classList.add('study-search');
+    studyBadge.textContent = '🔍 ' + (detail || '浏览器深度搜索中…').slice(0, 26);
+    studyBadge.className = 'show search';
+    setFace('search');
+    play('anim/look.webm', true, { priority: PRIORITY.STUDY, minHoldMs: 3000, force: true });
+    setBodyPose('act-search-focus', 2600);
+  } else if (phase === 'think') {
+    S.classList.add('study-think');
+    studyBadge.textContent = '💡 ' + (detail || '深度分析整理中…').slice(0, 26);
+    studyBadge.className = 'show think';
+    setFace('think');
+    play('anim/deepthink.webm', false, { priority: PRIORITY.STUDY, minHoldMs: 3200, force: true });
+    setBodyPose('act-think-tilt');
+  } else {
+    S.classList.add('study-watch');
+    studyBadge.textContent = '📖 听课中：' + (studyTopic || detail || '专注学习').slice(0, 22);
+    studyBadge.className = 'show';
+    setFace('study');
+    if (!down && !oneShot) playStudyLoopClip();
+  }
+}
+ipcRenderer.on('study-cue', (e, cue) => applyStudyCue(cue));
+
+// ── 点击粒子与动作视觉强化 ──
+// [桌宠升级 v1.76.2] 粒子锚点跟随鱼身真实矩形（紧凑化后不再写死坐标，鱼身移动/缩放都自动贴合）
+function fishPt(fx = 0.5, fy = 0.45) {
+  const r = W.getBoundingClientRect();
+  return [r.left + r.width * fx, r.top + r.height * fy];
+}
+function spawnFx(cx, cy, icons = ['✨','💗','🌸'], count = 4) {
+  for (let i = 0; i < count; i++) {
+    const el = document.createElement('span');
+    el.className = 'fx-dot';
+    el.textContent = icons[i % icons.length];
+    const dx = Math.round((Math.random() - 0.5) * 90);
+    const dy = -28 - Math.round(Math.random() * 44);
+    const rot = Math.round((Math.random() - 0.5) * 44);
+    el.style.left = `${cx - 8}px`;
+    el.style.top = `${cy - 8}px`;
+    el.style.setProperty('--dx', `${dx}px`);
+    el.style.setProperty('--dy', `${dy}px`);
+    el.style.setProperty('--rot', `${rot}deg`);
+    fxLayer.appendChild(el);
+    setTimeout(() => el.remove(), 900);
+  }
+}
+
+// ── 洗牌袋：保证每次点击/闲玩动作不重样 ──
+function makeShuffleBag(list) {
+  let bag = [];
+  return () => {
+    if (!bag.length) bag = list.slice().sort(() => Math.random() - 0.5);
+    return bag.pop();
+  };
+}
+const nextClickClip = makeShuffleBag(CLICKS);
+const nextFunItem = makeShuffleBag(FUN);
+const nextLeisureClip = makeShuffleBag(LEISURE);
+
+// 预热高频动作进 Chromium 缓存
+(function warmupClips() {
+  const hot = ['anim/c1.webm', 'anim/c2.webm', 'anim/dance.webm', 'anim/drag.webm', 'anim/move1.webm', 'anim/code.webm', 'anim/busy.webm', 'anim/look.webm'];
+  let i = 0;
+  const step = () => {
+    if (i >= hot.length) return;
+    fetch(hot[i++]).catch(() => {}).finally(() => setTimeout(step, 550));
+  };
+  setTimeout(step, 2200);
+})();
+
+// ── 扇形菜单（点击防误拖、与脚底框和平共处） ──
 let menuOpen = false;
-function setMenu(open){
+let fanTimer = 0; // [桌宠升级 v1.76.1] 扇形自动收起保险：窗外点击传不进页面时靠定时兜底，绝不悬死
+function setMenu(open) {
   menuOpen = open;
   S.classList.toggle('open', open);
+  if (open) {
+    // [桌宠升级 v1.76.1 补丁] 根治左键扇形菜单"点开即死"：endDrag 发 pet-drag-end 后主进程会
+    // 单方面把窗口设回穿透，而渲染层 hitOn 还停在 true（去重变量与主进程实际状态失同步），
+    // evalHit 的 on===hitOn 去重便永远不再发 hit-set → 菜单看着在、左键全部穿透、关不掉。
+    // 开菜单必须显式接管鼠标（与 openCtx 同手法），绝不依赖 evalHit 补发。
+    hitOn = true;
+    ipcRenderer.send('hit-set', true);
+    if (fanTimer) clearTimeout(fanTimer);
+    fanTimer = setTimeout(() => setMenu(false), 8000);
+  } else {
+    if (fanTimer) { clearTimeout(fanTimer); fanTimer = 0; }
+    if (!down) {
+      setTimeout(() => evalHit(document.elementFromPoint(lastMouse.x, lastMouse.y), lastMouse.x, lastMouse.y), 80);
+    }
+  }
 }
-function toggleMenu(){ setMenu(!menuOpen); if (menuOpen) react(); }
-function bindFan(el, fn){
+function toggleMenu() {
+  setMenu(!menuOpen);
+  if (menuOpen) react();
+}
+function bindFan(el, fn) {
   let last = 0;
-  const go = e=>{ e.stopPropagation(); const n = Date.now(); if (n - last < 500) return; last = n; fn(); };
+  const go = (e) => {
+    e.stopPropagation();
+    const n = Date.now();
+    if (n - last < 420) return;
+    last = n;
+    fn();
+  };
   el.addEventListener('pointerdown', go);
-  el.addEventListener('click', e=>e.stopPropagation());
+  el.addEventListener('mousedown', (e) => e.stopPropagation());
+  el.addEventListener('click', (e) => e.stopPropagation());
 }
-bindFan(document.getElementById('f0'), ()=>{ ipcRenderer.send('tv-go','科技',4); setMenu(false); });
-bindFan(document.getElementById('f1'), ()=>{ ipcRenderer.send('tv-go','AUTO',25); setMenu(false); });
-bindFan(document.getElementById('f2'), ()=>{ speakTasks(true); setMenu(false); });
-bindFan(document.getElementById('f3'), ()=>{ ipcRenderer.send('open-url','http://127.0.0.1:8787/concept/'+encodeURIComponent('她的小桌子.html')); setMenu(false); });
-bindFan(document.getElementById('f4'), ()=>{ ipcRenderer.send('open-url','http://127.0.0.1:8787'); setMenu(false); });
-bindFan(document.getElementById('f5'), async ()=>{
+bindFan(document.getElementById('f0'), () => { ipcRenderer.send('tv-go', 'AUTO', 25); setMenu(false); });
+bindFan(document.getElementById('f1'), () => { ipcRenderer.send('search-go', '高等数学 极限与导数 核心总结'); setMenu(false); });
+bindFan(document.getElementById('f2'), () => { speakTasks(true); setMenu(false); });
+bindFan(document.getElementById('f3'), () => { ipcRenderer.send('open-url', WORKBENCH + '/concept/' + encodeURIComponent('她的小桌子.html')); setMenu(false); });
+bindFan(document.getElementById('f4'), () => { ipcRenderer.send('open-url', WORKBENCH); setMenu(false); });
+bindFan(document.getElementById('f5'), async () => {
   setMenu(false);
   const r = await ipcRenderer.invoke('shift-toggle');
   paintDuty(r.eff || r.shift);
   say((r.eff === 'her' ? '📖 开工！我去学习记录啦' : '👀 好的，我就安静看着，只记不打扰'), 5000);
 });
-// 班次同步：watch 时她站定不说话不闲逛，her 时活络起来
+
+// ── [桌宠升级 v1.76.1·窗内右键菜单] ──
+// 根治：旧版右键发 pet-show-menu → 主进程 tray.popUpContextMenu，原生弹层被
+// screen-saver 级置顶窗盖住（看着在、点不动）；且一次右键经 pointerdown+contextmenu
+// 双路（脚底框处三路）重复发 IPC 连弹叠加。新版窗内 HTML 绘制 + 三重防呆：
+// ① 只开不 toggle + 420ms 节流（同 bindFan 手法，重复事件只认第一次）
+// ② 自动收保险：8s 定时 + 光标出窗 mouseleave + ESC（窗口有焦点时才生效，辅助）
+// ③ ctxOpen 并入 evalHit 命中通道，菜单区域强制可点（否则 pixelHit 只认鱼身、点击穿透）
+let ctxOpen = false;
+let ctxTimer = 0;
+let ctxLastOpen = 0;
+const ctxMenu = document.getElementById('ctxMenu');
+function closeCtx() {
+  if (!ctxOpen) return;
+  ctxOpen = false;
+  ctxMenu.classList.remove('open');
+  if (ctxTimer) { clearTimeout(ctxTimer); ctxTimer = 0; }
+  if (!down) setTimeout(() => evalHit(document.elementFromPoint(lastMouse.x, lastMouse.y), lastMouse.x, lastMouse.y), 80);
+}
+function openCtx(x, y) {
+  const n = Date.now();
+  if (n - ctxLastOpen < 420) return; // 防重：一次右键的 2~3 路事件只认第一次
+  ctxLastOpen = n;
+  if (menuOpen) setMenu(false); // 扇形菜单与右键菜单互斥，绝不双弹叠加
+  ctxOpen = true;
+  ctxMenu.classList.add('open');
+  // [桌宠升级 v1.76.3] 不跟随点击坐标"随机"落点：固定紧贴鱼头正上方居中（底边离鱼顶 6px），位置永远可预期且紧挨桌宠
+  const fr = W.getBoundingClientRect();
+  const mw = ctxMenu.offsetWidth || 150;
+  const mh = ctxMenu.offsetHeight || 132;
+  const ax = Math.max(6, Math.min(224 - mw / 2, 448 - mw - 6));
+  const ay = Math.max(6, fr.top - mh - 6);
+  ctxMenu.style.left = Math.round(ax) + 'px';
+  ctxMenu.style.top = Math.round(ay) + 'px';
+  hitOn = true;
+  ipcRenderer.send('hit-set', true); // 菜单打开期间整窗接管鼠标
+  if (ctxTimer) clearTimeout(ctxTimer);
+  ctxTimer = setTimeout(closeCtx, 8000);
+}
+function bindCtx(el, fn) { // 同 bindFan：pointerdown 触发 + 420ms 节流 + mousedown/click 不冒泡
+  let last = 0;
+  el.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const n = Date.now();
+    if (n - last < 420) return;
+    last = n;
+    fn();
+  });
+  el.addEventListener('mousedown', (e) => e.stopPropagation());
+  el.addEventListener('click', (e) => e.stopPropagation());
+}
+bindCtx(document.getElementById('ctxSleep'), () => { closeCtx(); ipcRenderer.send('pet-ctx-sleep'); });
+bindCtx(document.getElementById('ctxCorner'), () => { closeCtx(); ipcRenderer.send('pet-ctx-corner'); });
+bindCtx(document.getElementById('ctxFocus'), () => { closeCtx(); ipcRenderer.send('pet-ctx-focus'); });
+bindCtx(document.getElementById('ctxQuit'), () => { closeCtx(); ipcRenderer.send('pet-quit'); });
+ctxMenu.addEventListener('pointermove', () => { // 鼠标在菜单里停留就续期，不自动收
+  if (ctxTimer) { clearTimeout(ctxTimer); ctxTimer = setTimeout(closeCtx, 8000); }
+});
+document.addEventListener('mouseleave', () => {
+  // [桌宠升级 v1.76.1 补丁] 光标已出窗：先作废过期坐标再收菜单，
+  // 让 closeCtx/setMenu 的延迟 evalHit 不会用旧 lastMouse 误判"还在鱼身上"而保持接管、吞掉窗下应用点击
+  lastMouse = { x: -999, y: -999 };
+  closeCtx();
+  if (menuOpen) setMenu(false);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeCtx(); if (menuOpen) setMenu(false); } });
+
+// ── 班次同步 ──
 let duty = 'watch';
-function paintDuty(d){
+function paintDuty(d) {
   duty = d;
   const f5 = document.getElementById('f5');
-  if (duty === 'her') { f5.textContent = '📖'; f5.setAttribute('data-l', '在学习'); }
-  else { f5.textContent = '🫧'; f5.setAttribute('data-l', '旁观中'); }
+  if (!f5) return;
+  const icon = f5.querySelector('.fan-in');
+  if (duty === 'her') {
+    if (icon) icon.textContent = '📖';
+    f5.setAttribute('data-l', '在学习');
+  } else {
+    if (icon) icon.textContent = '🫧';
+    f5.setAttribute('data-l', '旁观中');
+  }
 }
-ipcRenderer.on('shift-state', (e, s)=>{ paintDuty(s.eff); });
-// 开局对齐一次状态
-fetch('http://127.0.0.1:8787/api/shift').then(r=>r.json()).then(j=>{
-  const m = j.shift;
-  paintDuty(m === 'her' ? 'her' : (m === 'watch' ? 'watch' : duty));
-}).catch(()=>{});
-window.__toggleMenu = (v)=>setMenu(v===undefined?!menuOpen:!!v);
-window.__drag = (dx,dy)=>ipcRenderer.send('pet-move', dx, dy);
-window.speakTasks = speakTasks;
-window.__walk = goWalk;
-// ── 桌面漫步 & 大件事引擎 ──
-let walking = false, lastQuip = 0;
-ipcRenderer.on('facing', (e, dir)=>{ V.style.transform = dir < 0 ? 'scaleX(-1)' : 'none'; });
-ipcRenderer.on('pet-arrived', ()=>{ walking = false; play('anim/idle.webm', false); });
-function goWalk(){
-  const tw = (screen.availWidth || 1280) - 260;
-  const tx = Math.round(20 + Math.random() * Math.max(100, tw - 20));
+ipcRenderer.on('shift-state', (e, s) => { paintDuty(s.eff); });
+
+// ── [桌宠v2·连贯行为剧本引擎（漫步→停步→自己玩）] ──
+let walking = false;
+let actTimer = null;
+ipcRenderer.on('facing', (e, dir) => {
+  facingDir = dir < 0 ? -1 : 1;
+  applyFacing(VA, facingDir);
+  applyFacing(VB, facingDir);
+});
+ipcRenderer.on('pet-arrived', () => {
+  walking = false;
+  facingDir = 1;
+  applyFacing(VA, 1);
+  applyFacing(VB, 1);
+  // 走到目的地后自然衔接一个明显闲玩动作，保证「移动→做事」完整连贯
+  if (!down && !studyActive && !oneShot) {
+    setTimeout(() => {
+      if (!walking && !down && !studyActive) performIdlePlay();
+    }, 350);
+  }
+});
+
+function goWalk() {
+  if (walking || down || studyActive || chatBusy) return;
+  const tw = (screen.availWidth || 1280) - 340;
+  const tx = Math.round(40 + Math.random() * Math.max(120, tw - 40));
   walking = true;
-  play(['anim/move1.webm','anim/move2.webm','anim/move3.webm'][Math.floor(Math.random()*3)], false);
-  setTimeout(()=>{ if (walking) { play('anim/idle.webm', false); walking = false; } }, 14000); // 安全阀
-  ipcRenderer.send('pet-walk', tx);
+  // 起步前先左右张望 0.7s 再迈步，连贯自然
+  play('anim/look.webm', false, { priority: PRIORITY.WALK, minHoldMs: 1200 });
+  setTimeout(() => {
+    if (!walking || down) return;
+    play(MOVES[Math.floor(Math.random() * MOVES.length)], false, { priority: PRIORITY.WALK, force: true });
+    ipcRenderer.send('pet-walk', tx);
+    setTimeout(() => { if (walking) { play('anim/idle.webm', false, { priority: PRIORITY.BASE, force: true }); walking = false; } }, 15000);
+  }, 650);
 }
-async function doCreate(){
-  try{
-    const r = await fetch('http://127.0.0.1:8787/api/creations/make', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' });
+
+function performIdlePlay() {
+  if (down || walking || studyActive || chatBusy) return;
+  const useFun = Math.random() < 0.72;
+  if (useFun) {
+    const p = nextFunItem();
+    play(p.f, true, { priority: PRIORITY.PLAY, minHoldMs: 4200 });
+    setBodyPose('act-pop', 520);
+    { const [fx0, fy0] = fishPt(); spawnFx(fx0, fy0, p.fx || ['✨','🌸'], 4); }
+    if (p.line) say(p.line[Math.floor(Math.random() * p.line.length)], 4800);
+  } else {
+    const f = nextLeisureClip();
+    play(f, true, { priority: PRIORITY.PLAY, minHoldMs: 3800 });
+    setBodyPose('act-bounce', 600);
+  }
+}
+
+function studyLoop(on) {
+  clearInterval(actTimer);
+  if (on) {
+    applyStudyCue({ phase: 'watch', topic: studyTopic || '自习课程' });
+    actTimer = setInterval(() => {
+      if (!oneShot && !down && studyActive) playStudyLoopClip();
+    }, 24000);
+  } else {
+    applyStudyCue({ phase: 'idle' });
+  }
+}
+
+// ── [桌宠v2·脚底直连对话框（直接输入询问柳月虹）] ──
+let chatBusy = false;
+async function sendFootQuestion(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text || chatBusy) return;
+  chatBusy = true;
+  footSend.disabled = true;
+  footSend.textContent = '⏳';
+  footInput.value = '';
+  setMenu(false);
+  closeCtx(); // [桌宠升级 v1.76.1] 发消息时两种菜单都收起
+  say('💭 让我想想…', 12000);
+  play('anim/think.webm', true, { priority: PRIORITY.CHAT, minHoldMs: 2200, force: true });
+  setBodyPose('act-think-tilt');
+
+  try {
+    const r = await fetch(WORKBENCH + '/api/pet/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, saveToChat: true }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error(j.error || `工作台返回 ${r.status}`);
+    const reply = String(j.reply || '收到啦~');
+    const showMs = Math.max(4500, Math.min(12000, reply.length * 140));
+    say(reply, showMs);
+
+    // 联动动作：发起学习 / 搜索 / 旁观编程 / 记账成功 / 正常回复各配最贴切的明显动作与表情微章
+    if (j.action === 'search' && j.kw) {
+      setFace('search');
+      ipcRenderer.send('search-go', j.kw);
+    } else if (j.action === 'study') {
+      setFace('study');
+      ipcRenderer.send('tv-go', j.kw || 'AUTO', 25);
+    } else if (j.action === 'watch-code-on') {
+      ipcRenderer.send('code-watch-set', true);
+      setWatchCode(true, true);
+    } else if (j.action === 'watch-code-off') {
+      ipcRenderer.send('code-watch-set', false);
+      setWatchCode(false, true);
+    } else if (j.mood === 'win') {
+      setFace('win');
+      play(MOODS.win, true, { priority: PRIORITY.CHAT, minHoldMs: 3500, force: true });
+      setBodyPose('act-bounce', 700);
+      { const [fx0, fy0] = fishPt(); spawnFx(fx0, fy0, ['✨','💗','🌸'], 5); }
+    } else {
+      const reactClip = nextClickClip();
+      setFace('happy');
+      play(reactClip, true, { priority: PRIORITY.CHAT, minHoldMs: 3200, force: true });
+      setBodyPose('act-pop', 480);
+      { const [fx0, fy0] = fishPt(); spawnFx(fx0, fy0, ['💬','✨','🌸'], 4); }
+    }
+    setConnState(true, '已连工作台');
+    setTimeout(grow, 500);
+  } catch (err) {
+    setConnState(false, '工作台离线');
+    play(MOODS.shock, true, { priority: PRIORITY.CHAT, minHoldMs: 2600, force: true });
+    say('⚠️ 没连上工作台大脑（' + String(err.message || err).slice(0, 42) + '），点左下角绿点可打开工作台', 6000);
+  } finally {
+    chatBusy = false;
+    footSend.disabled = false;
+    footSend.textContent = '➤';
+  }
+}
+
+// ── [桌宠升级 v1.76.2·紧凑站位] footChat 默认隐藏，点 💬 胶囊展开 ──
+// 展开入口：胶囊点击 / 右键菜单「聚焦脚底对话框」/ focus-foot-input IPC；
+// 收起出口：再点胶囊 / 点窗外区域 / ESC / 60 秒无输入自动收（正在输入或对话中绝不收）。
+let footShown = false;
+let footHideTimer = 0;
+const chatChip = document.getElementById('chatChip');
+function setFoot(show) {
+  footShown = Boolean(show);
+  document.getElementById('footChat').classList.toggle('show', footShown);
+  chatChip.classList.toggle('hid', footShown); // 展开后胶囊隐去，避免双入口重复
+  if (footHideTimer) { clearTimeout(footHideTimer); footHideTimer = 0; }
+  if (footShown) {
+    hitOn = true;
+    ipcRenderer.send('hit-set', true);
+    footInput.focus();
+    setTimeout(() => { if (footShown) { try { footInput.focus({ preventScroll: true }); } catch {} } }, 60); // 防呆：整串鼠标事件走完后补焦，绝不被 mousedown 默认行为抢走
+    footHideTimer = setTimeout(() => {
+      // 防呆：正在输入 / 对话进行中 / 输入框仍有焦点 → 不自动收
+      if (!chatBusy && document.activeElement !== footInput) setFoot(false);
+    }, 60000);
+  } else {
+    footInput.blur();
+  }
+  if (!down) setTimeout(() => evalHit(document.elementFromPoint(lastMouse.x, lastMouse.y), lastMouse.x, lastMouse.y), 80);
+}
+{ // 胶囊点击：同 bindFan 手法（pointerdown 触发 + 420ms 节流 + 不冒泡防误拖）
+  let chipLast = 0;
+  chatChip.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const n = Date.now();
+    if (n - chipLast < 420) return;
+    chipLast = n;
+    setFoot(!footShown);
+  });
+  chatChip.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); }); // preventDefault 阻止 mousedown 默认焦点转移，否则会把刚 focus 的输入框焦点抢回 body
+  chatChip.addEventListener('click', (e) => e.stopPropagation());
+}
+
+footForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  void sendFootQuestion(footInput.value);
+});
+footInput.addEventListener('keydown', (e) => {
+  if (e.isComposing || e.keyCode === 229) {
+    e.stopPropagation();
+    return;
+  }
+  if (e.key === 'Escape') {
+    setFoot(false); // [桌宠升级 v1.76.2] ESC 连脚底输入框一起收（内部已含 blur）
+    setMenu(false);
+    closeCtx(); // [桌宠升级 v1.76.1]
+  }
+  e.stopPropagation();
+});
+// 防止点击脚底框、旁观面板或气泡触发鱼身拖拽
+['pointerdown', 'mousedown', 'click'].forEach((ev) => {
+  document.getElementById('footChat').addEventListener(ev, (e) => e.stopPropagation());
+  B.addEventListener(ev, (e) => e.stopPropagation());
+});
+document.getElementById('pillWatchCode').addEventListener('click', () => {
+  ipcRenderer.send('code-watch-set', !watchCodeOn);
+  setWatchCode(!watchCodeOn);
+});
+document.getElementById('pillTasks').addEventListener('click', () => void sendFootQuestion('今日清单'));
+document.getElementById('pillSearch').addEventListener('click', () => {
+  footInput.focus();
+  if (!footInput.value.trim()) footInput.value = '搜一下 ';
+});
+document.getElementById('pillStudy').addEventListener('click', () => {
+  if (studyActive) {
+    ipcRenderer.send('tv-stop');
+    say('📖 好的，先下课收书桌休息会儿~');
+  } else {
+    void sendFootQuestion('开始学习');
+  }
+});
+document.getElementById('footConn').addEventListener('click', () => {
+  ipcRenderer.send('open-url', WORKBENCH);
+});
+ipcRenderer.on('focus-foot-input', () => {
+  setFoot(true); // [桌宠升级 v1.76.2] 展开脚底输入框（内含接管鼠标+聚焦+60s 自动收保险）
+});
+
+// ── 自主行为（活跃期每 20~32 秒灵动切换：漫步连玩 / 自己玩 / 张望 / 创造） ──
+async function doCreate() {
+  try {
+    const r = await fetch(WORKBENCH + '/api/creations/make', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     const j = await r.json();
-    if (j.ok) { say('我做了个《'+j.title+'》🎨'); play('anim/c4.webm', true); }
-    else if (j.error) say(j.error.slice(0,28));
-  }catch(e){}
+    if (j.ok) { say('我做了个《' + j.title + '》🎨'); play('anim/c4.webm', true, { priority: PRIORITY.PLAY, minHoldMs: 3200 }); }
+    else if (j.error) say(j.error.slice(0, 28));
+  } catch {}
 }
-async function readOwnWork(){
-  try{
-    const rows = await fetch('http://127.0.0.1:8787/api/creations').then(r=>r.json());
-    if (rows.length){ const w = rows[rows.length-1]; say('回看我做的《'+w.title+'》~');
-      ipcRenderer.send('open-url','http://127.0.0.1:8787/api/creations/file/'+encodeURIComponent(w.file)); }
-  }catch(e){}
+async function readOwnWork() {
+  try {
+    const rows = await fetch(WORKBENCH + '/api/creations').then((r) => r.json());
+    if (rows.length) {
+      const w = rows[rows.length - 1];
+      say('回看我做的《' + w.title + '》~');
+      ipcRenderer.send('open-url', WORKBENCH + '/api/creations/file/' + encodeURIComponent(w.file));
+    }
+  } catch {}
 }
-// 每 4~9 分钟挑一件"自己想做的事"
-setInterval(()=>{
-  if (menuOpen || walking || oneShot || duty === 'watch') return;
-  const h = new Date().getHours(); if (h < 9 || h >= 23) return;
+setInterval(() => {
+  if (menuOpen || ctxOpen || walking || oneShot || down || studyActive || chatBusy || footInput.matches(':focus')) return;
+  if (duty === 'watch' && Math.random() > 0.35) return; // 旁观时安静些，偶尔也会自己玩一下保持鲜活
+  const h = new Date().getHours();
+  if (h < 8 || h >= 23) return;
+  // [桌宠升级 v1.76.3] 不再随机漫步乱跑（阿珑反馈"一打开就乱跑"）；原地动作/创造/回看保留
   const r = Math.random();
-  if (r < .34) goWalk();
-  else if (r < .52) doCreate();
-  else if (r < .64) readOwnWork();
-  else if (r < .84) showPerform();
-  else play('anim/look.webm', true);
-}, 240000 + Math.random()*300000);
-// 主人打开了什么 App：轻互动（5分钟最多一次；只认 App 名，不碰内容）
+  if (r < 0.60) performIdlePlay();
+  else if (r < 0.85) doCreate();
+  else readOwnWork();
+}, 24000);
+
+// 主人打开 App 轻互动
+let lastQuip = 0;
 const QUIPS = {
-  chrome:['陪我冲浪呀🌊','浏览器开啦'], msedge:['陪我冲浪呀🌊','这个浏览器我也熟'],
-  Code:['阿珑写代码，我安静游'], python:['跑东西啦？加油'],
-  bilibili:['一起看！','B站！我知道我知道'], JianyingPro:['又要剪大片了🎬'],
-  WeChat:['（我不看内容，就哼哼两声）','哼唧'], QQ:['（我什么都不看！）','咕噜'],
+  chrome: ['陪我冲浪呀🌊', '浏览器开啦'],
+  msedge: ['陪我冲浪呀🌊', '这个浏览器我也熟'],
+  Code: ['阿珑写代码，我安静游'],
+  python: ['跑东西啦？加油'],
+  bilibili: ['一起看！', 'B站！我知道我知道'],
+  JianyingPro: ['又要剪大片了🎬'],
+  WeChat: ['（我不看内容，就哼哼两声）', '哼唧'],
+  QQ: ['（我什么都不看！）', '咕噜'],
 };
-ipcRenderer.on('fg-app', (e, app)=>{
-  const now = Date.now(); if (now - lastQuip < 5*60*1000) return;
-  const k = Object.keys(QUIPS).find(x => app && app.toLowerCase().includes(x.toLowerCase()));
-  if (k){ lastQuip = now; const q = QUIPS[k]; say(q[Math.floor(Math.random()*q.length)]); if (Math.random()<.5) play('anim/c2.webm', true); }
-});
-ipcRenderer.on('habit-hit', (e, app)=>{ say('发现习惯：你常开「'+app+'」，写进知识库待审啦📖', 6000); play('anim/c4.webm', true); });
-// 自主行为
-setInterval(()=>{
-  if (oneShot || walking || duty === 'watch') return;
-  const r = Math.random();
-  if (r < .38) play('anim/look.webm', true);
-  else if (r < .62) play(MOVES[Math.floor(Math.random()*3)], true);
-}, 26000 + Math.random()*8000);
-// 小气泡
-let hideT=null;
-function say(t,ms){ B.textContent=t; B.classList.add('show'); clearTimeout(hideT); hideT=setTimeout(()=>B.classList.remove('show'), ms||3800); }
-const idleCh=['咕嘟…','摇摇尾巴','想学新东西','阿珑阿珑','翻个跟头','思考AGI中'];
-setInterval(()=>{ if(duty!=='watch' && !B.classList.contains('show') && Math.random()<.5) say(idleCh[Math.floor(Math.random()*idleCh.length)]); }, 15000);
-setTimeout(()=>say('点我有菜单🐟', 4000), 900);
-// 拖拽 vs 点击（v1.71.1 绝对锚定：按下取窗口原点，之后按光标屏幕位移直接落位，残差不累积）
-let down=null, moved=0, anchor=null, rafId=0, pending=null;
-W.addEventListener('mousedown', async e=>{
-  if (e.button !== 0) return;
-  down={x:e.clientX,y:e.clientY}; moved=0; W.classList.add('dragging'); play('anim/drag.webm', false);
-  anchor=null;
-  try { const [wx,wy]=await ipcRenderer.invoke('pet-anchor'); anchor={sx:e.screenX,sy:e.screenY,wx,wy}; } catch { /* 拿不到就退回增量法 */ }
-});
-addEventListener('mousemove', e=>{
-  if(!down) return;
-  moved+=Math.abs(e.movementX||0)+Math.abs(e.movementY||0);
-  if(moved<=6) return;
-  if (anchor) {
-    pending={x:anchor.wx+(e.screenX-anchor.sx), y:anchor.wy+(e.screenY-anchor.sy)};
-    if(!rafId) rafId=requestAnimationFrame(()=>{ rafId=0; if(pending){ ipcRenderer.send('pet-move-to', pending.x, pending.y); pending=null; } });
-  } else ipcRenderer.send('pet-move', e.movementX||0, e.movementY||0);
-});
-addEventListener('mouseup', ()=>{
-  if(down){
-    if(moved<=6) toggleMenu();
-    else if(menuOpen) setMenu(false);
-    down=null; anchor=null; pending=null; if(rafId){ cancelAnimationFrame(rafId); rafId=0; }
-    W.classList.remove('dragging'); play('anim/idle.webm', false);
+ipcRenderer.on('fg-app', (e, info) => {
+  const appName = typeof info === 'string' ? info : String((info && info.app) || '');
+  const kind = typeof info === 'object' && info ? String(info.kind || 'app') : 'app';
+  const label = typeof info === 'object' && info ? String(info.label || appName) : appName;
+  const isCoding = kind === 'coding' || kind === 'run' || /^(Code|Cursor|ZCode|Trae|pycharm|idea|WindowsTerminal|powershell|pwsh|python|node)/i.test(appName);
+
+  // [第二章·旁观编程自动感应] 当主人在写代码/跑程序且处于旁观状态，自动弹出或更新旁观编程小看板
+  if (isCoding) {
+    currentIdeLabel = label || appName;
+    currentIdeKind = kind;
+    cpTool.textContent = (kind === 'run' ? '▶ 运行：' : '💻 编辑：') + currentIdeLabel;
+    if (duty === 'watch' && !studyActive && !down) {
+      if (!watchCodeOn) setWatchCode(true, true);
+      setFace('code');
+      if (!oneShot) play('anim/code.webm', false, { priority: PRIORITY.PLAY, minHoldMs: 3600 });
+    }
   }
-});
-// 点空白处收起菜单
-document.body.addEventListener('mousedown', e=>{ if(menuOpen && !e.target.closest('#fishWrap') && !e.target.closest('.fan')) setMenu(false); });
-// ── 实体化感应：像素级轮廓判定——只有碰到她画出来的身体/按钮/气泡才接收点击，透明边全部穿透 ──
-let hitOn = true, pinned = false;
-const _hc = document.createElement('canvas');
-let _hd = null, _hw = 0, _hh = 0, _hgAt = 0;
-function pixelHit(x, y) {
+
   const now = Date.now();
-  if (!_hd || now - _hgAt > 130) { // ~8fps 刷新轮廓采样
-    _hgAt = now;
-    try {
-      const ar = (V.videoHeight && V.videoWidth) ? V.videoHeight / V.videoWidth : 1.3;
-      _hw = 110; _hh = Math.max(1, Math.round(_hw * ar));
-      _hc.width = _hw; _hc.height = _hh;
-      const cx = _hc.getContext('2d', { willReadFrequently: true });
-      cx.clearRect(0, 0, _hw, _hh);
-      cx.drawImage(V, 0, 0, _hw, _hh);
-      _hd = cx.getImageData(0, 0, _hw, _hh).data;
-    } catch (e) { _hd = null; } // 画布被污染→退回矩形判定，不报错
+  if (now - lastQuip < 5 * 60 * 1000 || studyActive || chatBusy || down) return;
+  const k = Object.keys(QUIPS).find((x) => appName && appName.toLowerCase().includes(x.toLowerCase()));
+  if (k) {
+    lastQuip = now;
+    const q = isCoding
+      ? ['👀 我在旁边看你写「' + currentIdeLabel + '」，写完一段随时点「评代码」~', '💻 正在旁观「' + currentIdeLabel + '」，注意边界判空和运行日志哦✨']
+      : QUIPS[k];
+    say(q[Math.floor(Math.random() * q.length)]);
+    setFace(isCoding ? 'code' : 'happy');
+    if (Math.random() < 0.5) play(isCoding ? 'anim/code.webm' : 'anim/c2.webm', true, { priority: PRIORITY.PLAY, minHoldMs: 2600 });
   }
+});
+ipcRenderer.on('habit-hit', (e, appName) => {
+  say('发现习惯：你常开「' + appName + '」，写进知识库待审啦📖', 6000);
+  play('anim/c4.webm', true, { priority: PRIORITY.PLAY, minHoldMs: 3200 });
+});
+
+// ── 小气泡 ──
+let hideT = null;
+function say(t, ms) {
+  B.textContent = t;
+  B.classList.add('show');
+  clearTimeout(hideT);
+  const dur = ms || Math.max(3600, Math.min(9000, String(t || '').length * 140));
+  hideT = setTimeout(() => B.classList.remove('show'), dur);
+}
+const idleCh = ['咕嘟…', '摇摇尾巴✨', '脚底框可以直接问我哦💬', '想学新东西📖', '阿珑阿珑🌸', '要不要搜点资料🔍'];
+// [桌宠升级 v1.76.3] 碎碎念降频 18s→5min、概率下调；开机招呼气泡取消（阿珑反馈"一打开很多气泡"）
+setInterval(() => {
+  if (duty !== 'watch' && !down && !studyActive && !chatBusy && !B.classList.contains('show') && Math.random() < 0.3) {
+    say(idleCh[Math.floor(Math.random() * idleCh.length)]);
+  }
+}, 300000);
+
+// ── [桌宠v2·零延迟防粘连丝滑拖拽 + 优化单击/双击/右键手感] ──
+let down = null;
+let moved = 0;
+let dragRaf = 0;
+
+function startDrag(x, y) {
+  if (down) return;
+  down = { x, y };
+  moved = 0;
+  walking = false;
+  pinned = true;
+  hitOn = true;
+  ipcRenderer.send('hit-set', true);
+  ipcRenderer.send('pet-drag-start');
+  W.classList.add('dragging');
+  play('anim/drag.webm', false, { priority: PRIORITY.DRAG, force: true });
+}
+
+function tickDrag() {
+  dragRaf = 0;
+  if (!down || moved <= 6) return;
+  ipcRenderer.send('pet-drag-tick');
+  dragRaf = requestAnimationFrame(tickDrag);
+}
+
+function moveDrag(x, y, dx, dy) {
+  if (!down) return;
+  moved += Math.abs(dx || 0) + Math.abs(dy || 0) + Math.abs(x - down.x) * 0.05 + Math.abs(y - down.y) * 0.05;
+  if (moved <= 6) return;
+  if (menuOpen) setMenu(false);
+  if (ctxOpen) closeCtx(); // [桌宠升级 v1.76.1] 拖鱼身即收右键菜单
+  if (!dragRaf) dragRaf = requestAnimationFrame(tickDrag);
+}
+
+function endDrag(commitClick) {
+  if (!down) return;
+  const wasClick = commitClick && moved <= 6;
+  down = null;
+  if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
+  ipcRenderer.send('pet-drag-end');
+  hitOn = false; // [桌宠升级 v1.76.1 补丁] 主进程 pet-drag-end 已强制窗口穿透，渲染层同步归零，杜绝 hitOn 假真导致 evalHit 永不重发 hit-set
+  W.classList.remove('dragging');
+  if (studyActive) playStudyLoopClip();
+  else play('anim/idle.webm', false, { priority: PRIORITY.BASE });
+  if (wasClick) {
+    setBodyPose('act-pop', 450);
+    { const [fx0, fy0] = fishPt(); spawnFx(lastMouse.x > 0 ? lastMouse.x : fx0, lastMouse.y > 0 ? lastMouse.y : fy0, ['✨','💗','⭐'], 4); }
+    toggleMenu();
+  } else {
+    setTimeout(() => {
+      pinned = false;
+      evalHit(document.elementFromPoint(lastMouse.x, lastMouse.y), lastMouse.x, lastMouse.y);
+    }, 180);
+  }
+}
+
+W.addEventListener('pointerdown', (e) => {
+  if (e.button === 2) {
+    e.stopPropagation();
+    openCtx(e.clientX, e.clientY); // [桌宠升级 v1.76.1] 窗内菜单，不再发 pet-show-menu
+    return;
+  }
+  if (e.button !== 0) return;
+  startDrag(e.clientX, e.clientY);
+});
+W.addEventListener('dblclick', (e) => {
+  e.stopPropagation();
+  setMenu(false);
+  closeCtx(); // [桌宠升级 v1.76.1]
+  const big = DBL_CLICKS[Math.floor(Math.random() * DBL_CLICKS.length)];
+  play(big.f, true, { priority: PRIORITY.CLICK, minHoldMs: 4200, force: true });
+  setBodyPose('act-bounce', 750);
+  { const [fx0, fy0] = fishPt(); spawnFx(e.clientX || fx0, e.clientY || fy0, big.fx, 7); }
+  say(big.line, 4800);
+});
+W.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  openCtx(e.clientX, e.clientY); // [桌宠升级 v1.76.1] 与上面 pointerdown 的重复派发由 openCtx 420ms 节流吸收
+});
+document.getElementById('footChat').addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  openCtx(e.clientX, e.clientY); // [桌宠升级 v1.76.1]
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!down) return;
+  moveDrag(e.clientX, e.clientY, e.movementX, e.movementY);
+});
+window.addEventListener('pointerup', () => endDrag(true));
+window.addEventListener('pointercancel', () => endDrag(false));
+W.addEventListener('mousedown', (e) => {
+  if (e.button !== 0) return;
+  startDrag(e.clientX, e.clientY);
+});
+window.addEventListener('mousemove', (e) => {
+  lastMouse = { x: e.clientX, y: e.clientY };
+  lastMouseAt = Date.now();
+  if (down) moveDrag(e.clientX, e.clientY, e.movementX, e.movementY);
+});
+window.addEventListener('mouseup', () => endDrag(true));
+window.addEventListener('blur', () => endDrag(false));
+document.addEventListener('visibilitychange', () => { if (document.hidden) endDrag(false); });
+document.body.addEventListener('mousedown', (e) => {
+  // [桌宠升级 v1.76.1 补丁] 只认左键收起：右键自身也会产生 mousedown(button=2)，
+  // 不过滤会把 pointerdown 刚打开的窗内菜单同一次按压内又关掉（开了 0 秒就自我关闭）
+  if (e.button !== 0) return;
+  if (ctxOpen && !(e.target.closest && e.target.closest('#ctxMenu'))) { closeCtx(); return; } // [桌宠升级 v1.76.1] 点菜单外即收
+  if (menuOpen && !e.target.closest('#fishWrap') && !e.target.closest('.fan')) setMenu(false);
+  // [桌宠升级 v1.76.2] 点输入框与胶囊之外收起 footChat（输入框聚焦中不打扰）
+  if (footShown && document.activeElement !== footInput && !(e.target.closest && e.target.closest('#footChat,#chatChip'))) setFoot(false);
+});
+
+// ── [第三章·低占用自适应轮廓采样（活跃 480ms / 空闲或学习 2400ms / 隐藏暂停，大幅降 CPU/GPU）] ──
+let hitOn = true;
+let pinned = false;
+let lastMouse = { x: -999, y: -999 };
+let lastMouseAt = 0;
+const _hc = document.createElement('canvas');
+let _hd = null;
+let _hw = 0;
+let _hh = 0;
+let _lastSampleAt = 0;
+
+function sampleContour() {
+  if (down || document.hidden) return;
+  const now = Date.now();
+  const activeHover = now - lastMouseAt < 3500;
+  const minGap = activeHover ? 480 : 2400;
+  if (now - _lastSampleAt < minGap) return;
+  _lastSampleAt = now;
+  try {
+    const ar = (activeV.videoHeight && activeV.videoWidth) ? activeV.videoHeight / activeV.videoWidth : 1.3;
+    _hw = 84;
+    _hh = Math.max(1, Math.round(_hw * ar));
+    _hc.width = _hw;
+    _hc.height = _hh;
+    const cx = _hc.getContext('2d', { willReadFrequently: true });
+    cx.clearRect(0, 0, _hw, _hh);
+    cx.drawImage(activeV, 0, 0, _hw, _hh);
+    _hd = cx.getImageData(0, 0, _hw, _hh).data;
+  } catch {
+    _hd = null;
+  }
+}
+setInterval(sampleContour, 600);
+
+function pixelHit(x, y) {
   if (!_hd) return true;
-  const r = V.getBoundingClientRect();
+  const r = activeV.getBoundingClientRect();
   if (!r.width || !r.height) return false;
-  // v1.71.1：#fish 是 object-fit:contain，画面在元素里居中留边——判定必须先换算
-  // 真实画面矩形（原先把采样网格直接铺满元素框，判定区整体错位=身子旁幽灵受击框）
-  const vr = (V.videoWidth && V.videoHeight) ? V.videoWidth / V.videoHeight : _hw / _hh;
-  let cw = r.width, ch = cw / vr;
+  const vr = (activeV.videoWidth && activeV.videoHeight) ? activeV.videoWidth / activeV.videoHeight : _hw / _hh;
+  let cw = r.width;
+  let ch = cw / vr;
   if (ch > r.height) { ch = r.height; cw = ch * vr; }
-  const cl = r.left + (r.width - cw) / 2, ct = r.top + (r.height - ch) / 2;
-  const px = Math.floor((x - cl) / cw * _hw);
-  const py = Math.floor((y - ct) / ch * _hh);
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-    const ix = px + dx, iy = py + dy;
-    if (ix < 0 || iy < 0 || ix >= _hw || iy >= _hh) continue;
-    if (_hd[(iy * _hw + ix) * 4 + 3] > 20) return true; // 3x3容差
+  const cl = r.left + (r.width - cw) / 2;
+  const ct = r.top + (r.height - ch) / 2;
+  if (x < cl - 4 || x > cl + cw + 4 || y < ct - 4 || y > ct + ch + 4) return false;
+  const px = Math.floor(((x - cl) / cw) * _hw);
+  const py = Math.floor(((y - ct) / ch) * _hh);
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const ix = px + dx;
+      const iy = py + dy;
+      if (ix < 0 || iy < 0 || ix >= _hw || iy >= _hh) continue;
+      if (_hd[(iy * _hw + ix) * 4 + 3] > 20) return true;
+    }
   }
   return false;
 }
+
 function evalHit(target, x, y) {
+  if (down) return;
   let over = false;
   if (target && target.closest) {
-    if (target.closest('.fan,#bubble,#tvchip,#lvchip')) over = true;
-    else if (target.closest('#fishWrap')) over = pixelHit(x, y); // 按她的真实轮廓
+    if (target.closest('.fan,#bubble,#tvchip,#footChat,#studyDesk,#codePeek,#ctxMenu,#chatChip')) over = true;
+    else if (target.closest('#fishWrap')) over = pixelHit(x, y);
   }
-  const on = over || pinned || menuOpen;
-  if (on !== hitOn) { hitOn = on; ipcRenderer.send('hit-set', on); }
+  // [桌宠升级 v1.76.1] ctxOpen 并入命中通道：右键菜单打开期间整窗接管鼠标，菜单区域绝不点击穿透
+  const on = over || pinned || menuOpen || ctxOpen || document.activeElement === footInput;
+  if (on !== hitOn) {
+    hitOn = on;
+    ipcRenderer.send('hit-set', on);
+  }
 }
-document.addEventListener('mousemove', e => evalHit(e.target, e.clientX, e.clientY), { passive: true });
-document.addEventListener('mousedown', e => {
+
+let hitRaf = 0;
+let lastHitEval = 0;
+document.addEventListener('mousemove', (e) => {
+  if (down) return;
+  const now = performance.now();
+  if (now - lastHitEval < 32 || hitRaf) return;
+  const target = e.target;
+  const x = e.clientX;
+  const y = e.clientY;
+  hitRaf = requestAnimationFrame(() => {
+    hitRaf = 0;
+    lastHitEval = performance.now();
+    evalHit(target, x, y);
+  });
+}, { passive: true });
+document.addEventListener('mousedown', (e) => {
   if (e.target.closest && e.target.closest('#fishWrap') && pixelHit(e.clientX, e.clientY)) pinned = true;
 }, true);
-document.addEventListener('mouseup', e => { setTimeout(() => { pinned = false; evalHit(document.elementFromPoint(e.clientX, e.clientY), e.clientX, e.clientY); }, 400); });
-ipcRenderer.on('tv-status', (e,t)=>{
-  chip.style.display='block'; chip.textContent='📺 '+t;
-  if(t.indexOf('在看')>=0 || t.indexOf('接着上次')>=0){ studyLoop(true); say('我上课去了，别偷看📖'); }
-  else if(t.indexOf('看完啦')>=0 || t.indexOf('完结')>=0){ studyLoop(false); play(MOODS.win, true); say('结课啦！🎉'); }
-  else if(t.indexOf('入账')>=0){ play(MOODS.win, true); say('观后感记进小本本📓'); }
-  else if(t.indexOf('小差')>=0 || t.indexOf('跑偏')>=0){ play(MOODS.rage, true); }
-  else if(/回来|失败|别急|继续这部/.test(t)){ studyLoop(false); setTimeout(()=>chip.style.display='none',8000); }
-  if(t) say('电视:'+t);
+document.addEventListener('mouseup', (e) => {
+  setTimeout(() => {
+    if (!down) {
+      pinned = false;
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      evalHit(el, e.clientX, e.clientY);
+    }
+  }, 220);
 });
-// ── 任务 & 记忆接入 ──
-let myTasks = [], myMems = [], lastTaskSpeak = 0, lastMemSpeak = 0, saidIdx = { t: -1, m: -1 };
-function todayStr(){ return new Date().toISOString().slice(0, 10); }
-function dueSoon(t){ const d = String(t.date || ''); if (!d) return false; return d <= todayStr(); }
-function speakTasks(force){
-  const pend = myTasks.filter(t => !t.done);
+
+// ── 电视/学习状态反馈 ──
+ipcRenderer.on('tv-status', (e, t) => {
+  chip.style.display = 'block';
+  chip.textContent = '📺 ' + t;
+  if (t.indexOf('在看') >= 0 || t.indexOf('接着上次') >= 0 || t.indexOf('筛到高质课') >= 0) {
+    if (!studyActive) applyStudyCue({ phase: 'watch', topic: studyTopic || '课程' });
+    say('📖 坐好啦，我认真听课记笔记~');
+  } else if (t.indexOf('浏览器深度搜索') >= 0 || t.indexOf('精读完') >= 0) {
+    applyStudyCue({ phase: 'search', detail: t });
+  } else if (t.indexOf('看完啦') >= 0 || t.indexOf('听完啦') >= 0 || t.indexOf('入库完成') >= 0) {
+    applyStudyCue({ phase: 'done', detail: t });
+    setTimeout(() => { chip.style.display = 'none'; }, 8000);
+  } else if (t.indexOf('小差') >= 0 || t.indexOf('跑偏') >= 0) {
+    play(MOODS.rage, true, { priority: PRIORITY.NOTE, minHoldMs: 3000 });
+  } else if (/回来|失败|别急|继续这部|找不到/.test(t)) {
+    if (t.indexOf('回来啦') >= 0) applyStudyCue({ phase: 'idle' });
+    setTimeout(() => { chip.style.display = 'none'; }, 8000);
+  }
+});
+
+// ── [桌宠v2·轻量摘要 + 心跳连接自愈 + 本地日期] ──
+const STAGES = [{ n: 0, name: '小肥鱼' }, { n: 6, name: '大肥鱼' }, { n: 15, name: '饱读诗书鱼' }, { n: 30, name: 'AGI锦鲤' }];
+let myTasks = [];
+let myMems = [];
+let lastTaskSpeak = 0;
+let lastMemSpeak = 0;
+let saidIdx = { t: -1, m: -1 };
+let lastLv = +(localStorage.getItem('fish-lv') || 0);
+let connOnline = true;
+let failStreak = 0;
+
+function setConnState(online, label) {
+  connOnline = online;
+  connDot.classList.toggle('off', !online);
+  connText.textContent = label || (online ? '已连工作台' : '重连中…');
+  const cd = document.getElementById('chipDot'); // [桌宠升级 v1.76.2] 💬 胶囊角标同步连接状态
+  if (cd) cd.classList.toggle('off', !online);
+}
+
+function todayStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function dueSoon(t) {
+  const d = String((t && t.date) || '');
+  return Boolean(d && d <= todayStr());
+}
+function speakTasks(force) {
+  const pend = myTasks.filter((t) => !t.done);
   const urgent = pend.filter(dueSoon);
   const now = Date.now();
   if (force) {
     if (!pend.length) { say('今天没有待办，轻松🌊'); }
-    else if (urgent.length) { const ts = urgent.slice(0, 2).map(t => '「' + String(t.title).slice(0, 16) + '」').join(''); say('⚠️到期:' + ts + ' 共' + pend.length + '件待办'); }
-    else { say('待办' + pend.length + '件：「' + String(pend[0].title).slice(0, 14) + '」…'); }
+    else if (urgent.length) {
+      const ts = urgent.slice(0, 2).map((t) => '「' + String(t.title).slice(0, 16) + '」').join('');
+      say('⚠️到期:' + ts + ' 共' + pend.length + '件待办', 5500);
+    } else {
+      say('待办' + pend.length + '件：「' + String(pend[0].title).slice(0, 14) + '」…');
+    }
     if (urgent.length) react();
     return;
   }
   if (now - lastTaskSpeak < 22 * 60 * 1000) return;
-  const h = new Date().getHours(); if (h < 9 || h >= 23) return;
-  if (!pend.length) return;
+  const h = new Date().getHours();
+  if (h < 9 || h >= 23 || !pend.length) return;
   saidIdx.t = (saidIdx.t + 1) % Math.min(pend.length, 3);
   const pick = pend[saidIdx.t];
   lastTaskSpeak = now;
   if (dueSoon(pick)) { say('提醒：「' + String(pick.title).slice(0, 18) + '」到期啦'); react(); }
   else say('还有' + pend.length + '件事，先啃「' + String(pick.title).slice(0, 12) + '」？');
 }
-function speakMem(){
+function speakMem() {
   const now = Date.now();
   if (now - lastMemSpeak < 40 * 60 * 1000 || !myMems.length) return;
-  const h = new Date().getHours(); if (h < 10 || h >= 22) return;
+  const h = new Date().getHours();
+  if (h < 10 || h >= 22) return;
   lastMemSpeak = now;
   saidIdx.m = Math.floor(Math.random() * Math.min(myMems.length, 8));
   const m = myMems[saidIdx.m] || myMems[0];
-  say('我记得：' + String(m.text).slice(0, 26), 5000);
+  say('我记得：' + String(m.text).slice(0, 28), 5000);
 }
-// ── 进化插件 ──
-const STAGES=[{n:0,name:'小肥鱼'},{n:6,name:'大肥鱼'},{n:15,name:'饱读诗书鱼'},{n:30,name:'AGI锦鲤'}];
-let lastLv = +(localStorage.getItem('fish-lv')||0);
-function memeFlash(src, ms){ flash.src=src; flash.style.display='block'; V.style.display='none'; setTimeout(()=>{ flash.style.display='none'; V.style.display='block'; }, ms||4000); }
-async function grow(){
-  try{
-    const [cr, msgs, scr, tk, mm] = await Promise.all([
-      fetch('http://127.0.0.1:8787/api/creations').then(r=>r.json()),
-      fetch('http://127.0.0.1:8787/api/chatMessages').then(r=>r.json()),
-      fetch('http://127.0.0.1:8787/api/screenQueue').then(r=>r.json()).catch(()=>[]),
-      fetch('http://127.0.0.1:8787/api/tasks').then(r=>r.json()).catch(()=>[]),
-      fetch('http://127.0.0.1:8787/api/memories').then(r=>r.json()).catch(()=>[]),
-    ]);
-    myTasks = Array.isArray(tk) ? tk : [];
-    myMems = (Array.isArray(mm) ? mm : []).slice().sort((a,b)=> (b.pinned?1:0)-(a.pinned?1:0) || (+b.weight||0)-(+a.weight||0));
-    const dueN = myTasks.filter(t=>!t.done && dueSoon(t)).length;
-    const xp = cr.length + msgs.filter(m=>{const c=String(m.content||'');return c.indexOf('📺')===0||c.indexOf('📖')===0||c.indexOf('⏳')===0;}).length*2 + (Array.isArray(scr)?scr.length:0);
-    let s=0; for(let i=0;i<STAGES.length;i++) if(xp>=STAGES[i].n) s=i;
-    S.classList.remove('lv1','lv2','lv3','lv4');
-    if (s >= 2) S.classList.add('lv' + (s + 1)); // Lv3起戴冠发光
-    lv.textContent = 'Lv'+(s+1)+' '+STAGES[s].name+'·'+xp+' [v9|t'+msgs.filter(m=>{const c=String(m.content||'');return c.indexOf('📺')===0||c.indexOf('📖')===0||c.indexOf('⏳')===0;}).length+']'+(dueN ? ' ⚠️'+dueN : '');
-    if (s>=1) S.classList.add('lv'+(s+1));
-    if(s>lastLv){ play('anim/firework.webm', true); say('🎆 进化！我是「'+STAGES[s].name+'」！'); }
-    localStorage.setItem('fish-lv', s); lastLv=s;
-    const asst=msgs.filter(m=>m.role==='assistant'); const la=asst[asst.length-1];
-    if(la && la.id!==window.__ls){ if(window.__ls && !B.classList.contains('show')){ const c=String(la.content||''); say(c.length>28?c.slice(0,28)+'…':c,5000); } window.__ls=la.id; }
-  }catch(e){}
+function memeFlash(src, ms) {
+  flash.src = src;
+  flash.style.display = 'block';
+  VA.style.visibility = 'hidden';
+  VB.style.visibility = 'hidden';
+  setTimeout(() => {
+    flash.style.display = 'none';
+    VA.style.visibility = 'visible';
+    VB.style.visibility = 'visible';
+  }, ms || 4000);
 }
-grow(); setInterval(grow, 60000);
-// 深夜打盹/清晨起床气
+
+function applyGrowthUi(s, xp, studyCount, dueN, notesCount) {
+  S.classList.remove('lv1', 'lv2', 'lv3', 'lv4');
+  S.classList.add('lv' + (s + 1));
+  lv.textContent = `Lv${s + 1} ${STAGES[s].name}·${xp} [笔记${notesCount ?? studyCount}]${dueN ? ' ⚠️' + dueN : ''}`;
+}
+
+async function grow() {
+  try {
+    const r = await fetch(WORKBENCH + '/api/pet/summary');
+    if (r.ok) {
+      const j = await r.json();
+      if (j && j.ok) {
+        failStreak = 0;
+        setConnState(true, j.activeModel ? `在线 · ${String(j.activeModel).slice(0, 10)}` : '已连工作台');
+        myTasks = Array.isArray(j.pendingTasks) ? j.pendingTasks : [];
+        myMems = Array.isArray(j.pinnedMems) ? j.pinnedMems : [];
+        const s = Number.isInteger(j.stageIndex) ? j.stageIndex : 0;
+        const dueN = Number(j.dueCount) || 0;
+        applyGrowthUi(s, Number(j.xp) || 0, Number(j.studyCount) || 0, dueN, Number(j.studyNotesCount) || 0);
+        if (s > lastLv) {
+          play('anim/firework.webm', true, { priority: PRIORITY.NOTE, minHoldMs: 4200, force: true });
+          { const [fx0, fy0] = fishPt(); spawnFx(fx0, fy0, ['🎆','✨','👑'], 6); }
+          say('🎆 进化！我是「' + STAGES[s].name + '」！');
+        }
+        localStorage.setItem('fish-lv', String(s));
+        lastLv = s;
+        // 若外部（如命令行/工作台）正在跑学习引擎，桌宠同步切入学习书桌
+        if (j.study && j.study.active && !studyActive && !down) {
+          applyStudyCue(j.study);
+        }
+        const la = j.lastAssistant;
+        if (la && la.id !== window.__ls) {
+          if (window.__ls && !B.classList.contains('show') && !chatBusy) {
+            const c = String(la.preview || '');
+            say(c.length > 34 ? c.slice(0, 34) + '…' : c, 5000);
+          }
+          window.__ls = la.id;
+        }
+        return;
+      }
+    }
+    throw new Error('bad status');
+  } catch {
+    failStreak += 1;
+    setConnState(false, failStreak > 1 ? `重连中(${failStreak})` : '工作台离线');
+  }
+}
+grow();
+setInterval(grow, 18000);
+
+// ── 视频解码卡死自愈看门狗（永不黑屏假死） ──
+let lastVideoTime = -1;
+let stalledTicks = 0;
+setInterval(() => {
+  if (!activeV || down) return;
+  const t = activeV.currentTime || 0;
+  if (Math.abs(t - lastVideoTime) < 0.001 && !activeV.paused) {
+    stalledTicks += 1;
+    if (stalledTicks >= 3) {
+      stalledTicks = 0;
+      play('anim/idle.webm', false, { priority: PRIORITY.BASE, force: true });
+    }
+  } else {
+    stalledTicks = 0;
+  }
+  lastVideoTime = t;
+}, 2500);
+
+// ── 深夜打盹 / 清晨起床气 ──
 let napping = false;
-setInterval(()=>{
+setInterval(() => {
+  if (studyActive || down) return;
   const h = new Date().getHours();
   const night = h >= 23 || h < 7;
-  if (night && !napping && !oneShot && !walking) { napping = true; play('anim/nap.webm', false); }
-  else if (!night && napping) { napping = false; play(MOODS.stretch, true); say('睡饱了！'+(Math.random()<.5?'早啊🌅':'伸个懒腰～')); }
+  if (night && !napping && !oneShot && !walking) { napping = true; setFace('sleep'); play('anim/nap.webm', false, { priority: PRIORITY.PLAY, minHoldMs: 4000 }); }
+  else if (!night && napping) { napping = false; setFace('happy'); play(MOODS.stretch, true, { priority: PRIORITY.PLAY, minHoldMs: 3500 }); say('睡饱了！' + (Math.random() < 0.5 ? '早啊🌅' : '伸个懒腰～')); }
 }, 5 * 60 * 1000);
-// 连戳彩蛋：戳→撒娇，连戳2下→受惊，连戳3下→蓝鲸大招+烟花
-let poke = 0, pokeT = 0;
-const _origReact = react;
-react = function(){
-  poke = (Date.now()-pokeT < 5000) ? poke+1 : 1; pokeT = Date.now();
-  if (poke >= 3) { poke = 0; play('anim/whale.webm', true); say('看！蓝鲸现世！！🐋✨', 6000); setTimeout(()=>{ play('anim/firework.webm', true); say('🎆 惊动烟花了！'); }, 5200); }
-  else if (poke == 2) { play(MOODS.shock, true); say('呀！别乱戳😳'); }
-  else _origReact();
-};
-// 主动提醒节拍：每60秒判断一次该提醒任务还是复述记忆
-setInterval(()=>{
-  if (B.classList.contains('show') || menuOpen) return;
-  const pend = myTasks.filter(t=>!t.done);
+
+// ── 点击反应与连戳彩蛋 ──
+let poke = 0;
+let pokeT = 0;
+function react() {
+  poke = (Date.now() - pokeT < 5000) ? poke + 1 : 1;
+  pokeT = Date.now();
+  if (poke >= 3) {
+    poke = 0;
+    play('anim/whale.webm', true, { priority: PRIORITY.CLICK, minHoldMs: 4600, force: true });
+    { const [fx0, fy0] = fishPt(); spawnFx(fx0, fy0, ['🐋','✨','💗'], 7); }
+    say('看！蓝鲸现世！！🐋✨', 5500);
+    setTimeout(() => { play('anim/firework.webm', true, { priority: PRIORITY.CLICK, minHoldMs: 4200, force: true }); say('🎆 惊动烟花了！'); }, 4800);
+  } else if (poke === 2) {
+    play(MOODS.shock, true, { priority: PRIORITY.CLICK, minHoldMs: 3200, force: true });
+    say('呀！别乱戳😳');
+  } else {
+    play(nextClickClip(), true, { priority: PRIORITY.CLICK, minHoldMs: 3200, force: true });
+  }
+}
+
+// ── 主动提醒节拍 ──
+setInterval(() => {
+  if (B.classList.contains('show') || menuOpen || ctxOpen || down || chatBusy) return;
+  const pend = myTasks.filter((t) => !t.done);
   if (pend.some(dueSoon)) { speakTasks(false); return; }
-  if (Math.random() < .3) speakMem();
+  if (Math.random() < 0.15) speakMem(); // [桌宠升级 v1.76.3] 记忆碎碎念概率减半，少打扰
 }, 60000);
+
+// ── 全局错误兜底（永不白屏静默崩溃） ──
+window.addEventListener('error', () => {});
+window.addEventListener('unhandledrejection', () => {});
+
+// ── 调试与自动验收接口 ──
+window.__toggleMenu = (v) => setMenu(v === undefined ? !menuOpen : !!v);
+window.__toggleCtx = (v) => { if (v === undefined) { ctxOpen ? closeCtx() : openCtx(224, 300); } else if (v) openCtx(224, 300); else closeCtx(); }; // [桌宠升级 v1.76.1]
+window.__setFoot = (v) => setFoot(v === undefined ? !footShown : !!v); // [桌宠升级 v1.76.2]
+window.__drag = (dx, dy) => ipcRenderer.send('pet-move', dx, dy);
+window.__studyCue = (cue) => applyStudyCue(cue);
+window.speakTasks = speakTasks;
+window.__walk = goWalk;
+window.__petDiag = () => ({
+  cur,
+  priority: curPriority,
+  studyActive,
+  studyPhase,
+  menuOpen,
+  ctxOpen,
+  footShown,
+  walking,
+  dragging: Boolean(down),
+  connOnline,
+  stage: { w: S.offsetWidth, h: S.offsetHeight },
+  hasFootInput: Boolean(footInput),
+  hasDesk: Boolean(document.getElementById('studyDesk')),
+});
 </script></body></html>

@@ -85,6 +85,14 @@ interface DirectStatus {
   syncing: boolean;
 }
 
+interface DiagnoseReport {
+  ok: boolean;
+  overall: 'healthy' | 'need_login' | 'degraded' | 'disconnected';
+  verdict: string;
+  checks: Array<{ id: string; label: string; status: 'ok' | 'warn' | 'error'; detail: string }>;
+  checkedAt?: number;
+}
+
 const courseKey = (c: Course) => (c.courseid ? String(c.courseid) + (c.clazzid ? ':' + c.clazzid : '') : String(c.name || ''));
 
 export default function XxtCard() {
@@ -105,6 +113,8 @@ export default function XxtCard() {
   const [redoNote, setRedoNote] = useState<Record<string, string>>({});
   const [simMail, setSimMail] = useState('');
   const [direct, setDirect] = useState<DirectStatus | null>(null);
+  const [diag, setDiag] = useState<DiagnoseReport | null>(null);
+  const [diagBusy, setDiagBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -310,9 +320,27 @@ export default function XxtCard() {
     }
   };
 
+  /* ---- v1.78 快速只读连接体检：3 秒内查清 Cookie / 1882 课表门户 / 作业空间是否全通 ---- */
+  const doDiagnose = async () => {
+    if (diagBusy) return;
+    setDiagBusy(true);
+    try {
+      const r = await pFetch('/api/xxt/diagnose');
+      const j = (await r.json()) as DiagnoseReport;
+      setDiag(j);
+      setToast(j.verdict || '体检完成');
+      await load();
+    } catch {
+      setToast('连接体检失败：工作台服务没在跑？');
+    } finally {
+      setDiagBusy(false);
+    }
+  };
+
   const doDisconnect = async () => {
     try {
       await pFetch('/api/xxt/disconnect', { method: 'POST' });
+      setDiag(null);
       setToast('已退出学习通连接 ✓（已入库的作业记录保留）');
       await load();
     } catch {
@@ -392,11 +420,46 @@ export default function XxtCard() {
             </button>
           )}
           {direct?.connected && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={busy || diagBusy}
+              data-testid="xxt-diagnose-btn"
+              onClick={() => void doDiagnose()}
+            >
+              {diagBusy ? '⏳ 体检中…' : '🩺 连接体检'}
+            </button>
+          )}
+          {direct?.connected && (
             <button type="button" className="btn btn-ghost btn-sm" disabled={busy} data-testid="xxt-drop-btn" onClick={() => void doDisconnect()}>
               退出连接
             </button>
           )}
         </div>
+        {diag && (
+          <div
+            data-testid="xxt-diagnose-panel"
+            style={{
+              marginTop: 8,
+              padding: '8px 10px',
+              borderRadius: 10,
+              background: 'var(--pink-mist)',
+              fontSize: 12,
+              display: 'grid',
+              gap: 4,
+            }}
+          >
+            <div style={{ fontWeight: 700 }}>{diag.verdict}</div>
+            {diag.checks.map((ck) => (
+              <div key={ck.id} style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span className={`chip ${ck.status === 'ok' ? 'chip-mint' : ck.status === 'warn' ? 'chip-pink' : 'chip-gray'}`}>
+                  {ck.label}
+                </span>
+                <span className="row-sub">{ck.detail}</span>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="row-sub" style={{ marginTop: 4 }}>
           登录后每 30 分钟自动"看"一遍你的课程/作业/考试通知（只读：不提交、不代签、不刷课；提交永远停在你按两下确认之后）。密码只在你自己弹出的浏览器里输，工作台不留存。
           {direct?.syncMsg ? ` · ${direct.syncMsg}` : ''}

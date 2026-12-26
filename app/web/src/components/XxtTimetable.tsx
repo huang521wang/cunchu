@@ -179,6 +179,7 @@ export default function XxtTimetable() {
           <div className="row-sub" style={{ marginTop: 6 }} data-testid="xxt-tt-foot">
             今天：{p.todayLessons.length ? p.todayLessons.map((l) => `第${l.begin}节 ${l.name}${l.location ? `@${l.location}` : ''}`).join('、') : '没课'}
             {p.scheduleAt ? ` · 课表更新 ${new Date(p.scheduleAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
+            {p.portalStatus && p.portalStatus !== 'ok' && p.portalMsg ? ` · ⚠️ 最近一次刷新异常（${p.portalMsg}），可点「立即刷新」重试` : ''}
           </div>
         </>
       )}
